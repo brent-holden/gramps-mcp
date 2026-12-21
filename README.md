@@ -101,6 +101,24 @@ Config locations:
 Fully quit and restart Claude Desktop after saving. If Claude Desktop runs on a
 different machine, the command and env-file paths must exist on that machine.
 
+#### Hermes Agent
+
+Hermes Agent supports stdio MCP servers through `mcp_servers` in `config.yaml`.
+See **[hermes/README.md](hermes/README.md)** for local and Nomad install
+scripts. A typical entry is:
+
+```yaml
+mcp_servers:
+  gramps:
+    command: "/path/to/gramps-mcp/.venv/bin/gramps-mcp"
+    env:
+      GRAMPS_MCP_CONFIG: "/path/to/gramps.env"
+    enabled: true
+    timeout: 30
+```
+
+Verify with `hermes mcp test gramps`; Hermes should report **7 tools**.
+
 ### Reusable prompt for Claude or ChatGPT
 
 Give this prompt to an AI assistant that can edit files and run commands:
@@ -132,6 +150,8 @@ Repository: https://github.com/brent-holden/gramps-mcp
 4. Verify the server connects, then list the available gramps_* tools. The
    object_type/type values are singular: person, family, event, place, source,
    citation, note, media, repository, tag.
+
+For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 ```
 
 ## Tools

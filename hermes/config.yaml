@@ -1,0 +1,10 @@
+# Merge this under the top-level mcp_servers key in Hermes config.yaml.
+mcp_servers:
+  gramps:
+    command: "/absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp"
+    env:
+      GRAMPS_MCP_CONFIG: "/absolute/path/to/gramps.env"
+    enabled: true
+    timeout: 30
+    # Optional: start the server on first use rather than at Hermes startup.
+    # lazy: true
