@@ -96,28 +96,7 @@ Config locations:
 
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-- Linux (standard): `~/.config/Claude/claude_desktop_config.json`
-- Linux (Flatpak): `~/.var/app/com.anthropic.ClaudeDesktop/config/Claude/claude_desktop_config.json`
-
-For the Flatpak app, the server must be launchable inside the sandbox. If the
-repository and virtualenv live on the host, use `flatpak-spawn --host`:
-
-```json
-{
-  "mcpServers": {
-    "gramps": {
-      "command": "flatpak-spawn",
-      "args": [
-        "--host",
-        "/absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp"
-      ],
-      "env": {
-        "GRAMPS_MCP_CONFIG": "/absolute/path/to/gramps.env"
-      }
-    }
-  }
-}
-```
+- Linux: `~/.config/Claude/claude_desktop_config.json`
 
 Fully quit and restart Claude Desktop after saving. If Claude Desktop runs on a
 different machine, the command and env-file paths must exist on that machine.
@@ -149,8 +128,6 @@ Repository: https://github.com/brent-holden/gramps-mcp
    - For Claude Desktop, merge a "gramps" entry into claude_desktop_config.json
      using /absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp as the command and
      GRAMPS_MCP_CONFIG=/absolute/path/to/gramps.env in its environment.
-     Use the Flatpak config path and flatpak-spawn --host form if Claude
-     Desktop is installed as a Flatpak.
 
 4. Verify the server connects, then list the available gramps_* tools. The
    object_type/type values are singular: person, family, event, place, source,

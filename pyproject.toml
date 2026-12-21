@@ -1,6 +1,6 @@
 [project]
 name = "gramps-mcp"
-version = "0.1.1"
+version = "0.1.2"
 description = "Model Context Protocol server for Gramps Web"
 readme = "README.md"
 requires-python = ">=3.11"
