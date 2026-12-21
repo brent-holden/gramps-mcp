@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Local configuration and credentials
+.env
+.claude/
+
+# OS/editor
+.DS_Store
+*.swp
