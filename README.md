@@ -142,7 +142,7 @@ Repository: https://github.com/brent-holden/gramps-mcp
 | `gramps_list` | Paginated listing of one object type, with optional Gramps ID filtering |
 | `gramps_get` | Fetch one object by its opaque handle |
 | `gramps_get_relationship` | Find direct or all relationships between two people |
-| `gramps_get_person_timeline` | Get a person's timeline, optionally including relatives |
+| `gramps_get_person_timeline` | Get a person's timeline, plus events of 1–5 generations of ancestors and descendants |
 | `gramps_query_people` | Run Gramps' structured query language for advanced filtering |
 | `gramps_get_tree_stats` | Get object counts and version information |
 
@@ -181,7 +181,7 @@ errors, deterministic read-only tool registration, live search/get calls, and
 invalid-input/unknown-tool errors. Tests that need a Gramps instance are skipped
 when no credentials are configured.
 
-Current status: **9 tests passing**, plus a live sweep of every object type and
+Current status: **10 tests passing**, plus a live sweep of every object type and
 tool against Gramps Web 3.27.2.
 
 ## Example prompts

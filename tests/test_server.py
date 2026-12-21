@@ -95,6 +95,36 @@ async def test_search_then_get_person(client):
 
 
 @pytest.mark.anyio
+async def test_timeline_generation_range_matches_gramps_web(client):
+    tools = await client.list_tools()
+    timeline = next(
+        tool for tool in tools.tools if tool.name == "gramps_get_person_timeline"
+    )
+    for key in ("ancestors", "offspring"):
+        schema = timeline.input_schema["properties"][key]
+        assert schema["minimum"] == 1
+        assert schema["maximum"] == 5
+
+    listing = await client.call_tool(
+        "gramps_list", {"object_type": "person", "pagesize": 1}
+    )
+    items = listing.structured_content["items"]
+    if not items:
+        pytest.skip("The configured tree has no people")
+    handle = items[0]["handle"]
+
+    result = await client.call_tool("gramps_get_person_timeline", {"handle": handle})
+    assert result.is_error is False
+    assert result.structured_content["handle"] == handle
+
+    rejected = await client.call_tool(
+        "gramps_get_person_timeline", {"handle": handle, "ancestors": 0}
+    )
+    assert rejected.is_error is True
+    assert "ancestors" in rejected.content[0].text
+
+
+@pytest.mark.anyio
 async def test_invalid_handle_is_tool_error(client):
     result = await client.call_tool(
         "gramps_get",

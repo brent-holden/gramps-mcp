@@ -309,12 +309,30 @@ async def gramps_get_relationship(
 async def gramps_get_person_timeline(
     ctx: Context,
     handle: Handle,
-    ancestors: Annotated[int, Field(ge=0, le=5)] = 1,
-    offspring: Annotated[int, Field(ge=0, le=5)] = 1,
+    ancestors: Annotated[
+        int,
+        Field(
+            ge=1,
+            le=5,
+            description="Generations of ancestors whose events to include (1-5).",
+        ),
+    ] = 1,
+    offspring: Annotated[
+        int,
+        Field(
+            ge=1,
+            le=5,
+            description="Generations of descendants whose events to include (1-5).",
+        ),
+    ] = 1,
     page: Page = 1,
     pagesize: PageSize = 50,
 ) -> dict[str, Any]:
-    """Get events in a person's timeline, optionally including relatives."""
+    """Get events in a person's timeline, plus their relatives' events.
+
+    Gramps Web always includes at least one generation of ancestors and
+    descendants; 0 is not accepted for either.
+    """
 
     params = {
         "ancestors": ancestors,
