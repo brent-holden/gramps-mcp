@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
-from gramps_mcp.server import mcp
+from gramps_mcp.server import READ_TOOLS, mcp
 
 CONFIG_PATH = Path(
     os.environ.get("GRAMPS_MCP_CONFIG", "~/.config/gramps-mcp/gramps.env")
@@ -35,28 +35,7 @@ async def test_tools_are_deterministic_and_read_only(client):
     second = await client.list_tools()
     assert [tool.name for tool in first.tools] == [tool.name for tool in second.tools]
     assert {tool.name for tool in first.tools} == {
-        "gramps_search",
-        "gramps_list",
-        "gramps_get",
-        "gramps_get_relationship",
-        "gramps_get_relationship_paths",
-        "gramps_get_person_timeline",
-        "gramps_get_family_timeline",
-        "gramps_get_event_span",
-        "gramps_get_ancestors",
-        "gramps_get_descendants",
-        "gramps_get_common_ancestors",
-        "gramps_query",
-        "gramps_query_people",
-        "gramps_filter",
-        "gramps_get_recent_changes",
-        "gramps_get_object_history",
-        "gramps_get_tree_stats",
-        "gramps_get_types",
-        "gramps_list_reports",
-        "gramps_generate_report",
-        "gramps_get_dna_matches",
-        "gramps_get_living",
+        func.__name__ for func in READ_TOOLS
     }
     for tool in first.tools:
         assert tool.input_schema["type"] == "object"

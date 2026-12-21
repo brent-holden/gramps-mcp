@@ -6,6 +6,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      # Optional: only needed for gramps_upload_media.
+      # Optional: only needed for file upload/import tools.
       - ./media:/media:ro
+      - ./imports:/imports:ro
     restart: unless-stopped

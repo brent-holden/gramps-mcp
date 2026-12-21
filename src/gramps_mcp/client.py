@@ -239,19 +239,46 @@ class GrampsClient:
         response = await self._request("PUT", path, json=json)
         return self._decode(response)
 
-    async def delete_json(self, path: str) -> Any:
-        response = await self._request("DELETE", path)
+    async def delete_json(
+        self, path: str, *, params: dict[str, Any] | None = None
+    ) -> Any:
+        response = await self._request("DELETE", path, params=params)
         return self._decode(response)
 
     async def post_content(
-        self, path: str, *, content: bytes, content_type: str
+        self,
+        path: str,
+        *,
+        content: bytes,
+        content_type: str,
+        params: dict[str, Any] | None = None,
     ) -> Any:
-        """POST raw bytes, used for media uploads."""
+        """POST raw bytes, used for media and file uploads."""
 
         response = await self._request(
             "POST",
             path,
             content=content,
+            params=params,
+            extra_headers={"Content-Type": content_type},
+        )
+        return self._decode(response)
+
+    async def put_content(
+        self,
+        path: str,
+        *,
+        content: bytes,
+        content_type: str,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        """PUT raw bytes, used to replace a media file."""
+
+        response = await self._request(
+            "PUT",
+            path,
+            content=content,
+            params=params,
             extra_headers={"Content-Type": content_type},
         )
         return self._decode(response)

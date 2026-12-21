@@ -8,7 +8,9 @@ import pytest
 from mcp import Client
 
 from gramps_mcp.client import GrampsClient
-from gramps_mcp.server import build_server
+from gramps_mcp.server import READ_TOOLS, build_server
+from gramps_mcp.extras_write import EXTRA_WRITE_TOOLS
+from gramps_mcp.shared import CLASS_NAMES
 import gramps_mcp.server as server_module
 
 
@@ -54,13 +56,23 @@ def test_write_tools_are_opt_in(gramps_env):
     with_writes = {
         tool.name for tool in anyio.run(build_server(enable_writes=True).list_tools)
     }
-    assert len(read_only) == 22
-    assert len(with_writes) == 45
+    expected_writes = {
+        f"gramps_{operation}_{object_type}"
+        for object_type in CLASS_NAMES
+        for operation in ("create", "update")
+    } | {
+        "gramps_delete_object",
+        "gramps_upload_media",
+        "gramps_undo_transaction",
+        *(func.__name__ for func in EXTRA_WRITE_TOOLS),
+    }
+    assert read_only == {func.__name__ for func in READ_TOOLS}
+    assert with_writes - read_only == expected_writes
     assert not any(name.startswith("gramps_create_") for name in read_only)
     assert "gramps_delete_object" not in read_only
     assert "gramps_create_person" in with_writes
-    assert "gramps_update_tag" in with_writes
-    assert "gramps_upload_media" in with_writes
+    assert "gramps_merge_objects" in with_writes
+    assert "gramps_import_file" in with_writes
 
 
 @pytest.mark.anyio
@@ -328,3 +340,200 @@ async def test_media_upload_is_confined_to_media_root(
         )
         assert rejected.is_error is True
         assert "must stay inside" in rejected.content[0].text
+
+def test_relationship_path_depth_matches_api(gramps_env):
+    tools = {
+        tool.name: tool
+        for tool in anyio.run(build_server(enable_writes=False).list_tools)
+    }
+    schema = tools["gramps_get_relationship_paths"].input_schema
+    assert schema["properties"]["depth"]["maximum"] == 15
+
+
+@pytest.mark.anyio
+async def test_extra_read_endpoints(gramps_env, monkeypatch):
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.url.path == "/api/timelines/people/":
+            seen["handles"] = request.url.params["handles"]
+            return httpx.Response(
+                200,
+                json=[{"handle": "event1"}],
+                headers={"X-Total-Count": "1"},
+            )
+        if request.url.path == "/api/exporters/ged/file":
+            seen["private"] = request.url.params["private"]
+            return httpx.Response(
+                200,
+                text="0 HEAD",
+                headers={"Content-Type": "application/x-gedcom"},
+            )
+        if request.url.path == "/api/trees/-/verify":
+            seen["verify"] = request.url.params["oldage"]
+            return httpx.Response(202, json={"task": {"id": "task1"}})
+        return httpx.Response(404, json={"message": "unexpected"})
+
+    async with connect(monkeypatch, handler) as client:
+        timeline = await client.call_tool(
+            "gramps_get_people_timeline", {"handles": ["p1", "p2"]}
+        )
+        assert timeline.is_error is False
+        assert timeline.structured_content["total"] == 1
+        assert seen["handles"] == "p1,p2"
+
+        exported = await client.call_tool(
+            "gramps_export_tree",
+            {"extension": "ged", "options": {"private": True}},
+        )
+        assert exported.is_error is False
+        assert exported.structured_content["encoding"] == "utf-8"
+        assert exported.structured_content["content"] == "0 HEAD"
+        assert seen["private"] == "true"
+
+        verified = await client.call_tool(
+            "gramps_verify_tree", {"options": {"oldage": 100}}
+        )
+        assert verified.is_error is False
+        assert verified.structured_content["result"] == {"task": {"id": "task1"}}
+        assert seen["verify"] == "100"
+
+
+@pytest.mark.anyio
+async def test_extra_write_endpoints(gramps_env, monkeypatch):
+    requests: list[tuple[str, str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        body = json.loads(request.content or b"{}")
+        requests.append((request.method, request.url.path, body))
+        if request.url.path == "/api/objects/":
+            assert body[0]["_class"] == "Note"
+            return httpx.Response(201, json=[{"new": {"_class": "Note"}}])
+        if request.url.path == "/api/notes/p1/merge/p2":
+            return httpx.Response(200, json={})
+        if request.url.path == "/api/bookmarks/notes/n1":
+            return httpx.Response(200, json={})
+        if request.url.path == "/api/objects/edit-by-handle/":
+            assert body["operations"] == [{"op": "set_private", "value": True}]
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/objects/delete-by-handle/":
+            assert body["handles"] == ["n1", "n2"]
+            return httpx.Response(200, json=[])
+        return httpx.Response(404, json={"message": "unexpected"})
+
+    async with connect(monkeypatch, handler, writes=True) as client:
+        created = await client.call_tool(
+            "gramps_create_objects",
+            {
+                "objects": [
+                    {
+                        "_class": "Note",
+                        "text": {"_class": "StyledText", "string": "Bulk"},
+                        "type": "Research",
+                    }
+                ],
+                "confirm": True,
+            },
+        )
+        assert created.is_error is False
+        assert created.structured_content["requested"] == 1
+
+        merged = await client.call_tool(
+            "gramps_merge_objects",
+            {
+                "object_type": "note",
+                "phoenix_handle": "p1",
+                "titanic_handle": "p2",
+                "confirm": True,
+            },
+        )
+        assert merged.is_error is False
+        assert merged.structured_content["operation"] == "merged"
+
+        bookmarked = await client.call_tool(
+            "gramps_set_bookmark",
+            {"namespace": "notes", "handle": "n1", "bookmarked": True},
+        )
+        assert bookmarked.is_error is False
+
+        edited = await client.call_tool(
+            "gramps_edit_objects_by_handle",
+            {
+                "object_type": "note",
+                "handles": ["n1"],
+                "operations": [{"op": "set_private", "value": True}],
+                "confirm": True,
+            },
+        )
+        assert edited.is_error is False
+
+        deleted = await client.call_tool(
+            "gramps_delete_objects_by_handle",
+            {
+                "object_type": "note",
+                "handles": ["n1", "n2"],
+                "confirm": True,
+            },
+        )
+        assert deleted.is_error is False
+        assert [entry[1] for entry in requests] == [
+            "/api/objects/",
+            "/api/notes/p1/merge/p2",
+            "/api/bookmarks/notes/n1",
+            "/api/objects/edit-by-handle/",
+            "/api/objects/delete-by-handle/",
+        ]
+
+
+@pytest.mark.anyio
+async def test_import_requires_confirmation_and_import_root(
+    gramps_env, monkeypatch, tmp_path
+):
+    import_root = tmp_path / "imports"
+    import_root.mkdir()
+    (import_root / "tree.ged").write_text("0 HEAD\n")
+    monkeypatch.setenv("GRAMPS_MCP_IMPORT_ROOT", str(import_root))
+    uploads: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.url.path == "/api/importers/ged/file":
+            uploads.append(request.content)
+            return httpx.Response(201, json={"ok": True})
+        return httpx.Response(404, json={"message": "unexpected"})
+
+    async with connect(monkeypatch, handler, writes=True) as client:
+        preview = await client.call_tool(
+            "gramps_import_file",
+            {"extension": "ged", "file_path": "tree.ged", "dry_run": True},
+        )
+        assert preview.is_error is False
+        assert preview.structured_content["dry_run"] is True
+
+        rejected = await client.call_tool(
+            "gramps_import_file",
+            {"extension": "ged", "file_path": "tree.ged", "dry_run": False},
+        )
+        assert rejected.is_error is True
+        assert "confirm=true" in rejected.content[0].text
+        assert uploads == [b"0 HEAD\n"]
+
+        imported = await client.call_tool(
+            "gramps_import_file",
+            {
+                "extension": "ged",
+                "file_path": "tree.ged",
+                "dry_run": False,
+                "confirm": True,
+            },
+        )
+        assert imported.is_error is False
+        assert uploads == [b"0 HEAD\n", b"0 HEAD\n"]
