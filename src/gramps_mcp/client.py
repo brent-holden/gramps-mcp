@@ -155,25 +155,35 @@ class GrampsClient:
         *,
         params: dict[str, Any] | None = None,
         json: Any = None,
+        content: bytes | None = None,
+        extra_headers: dict[str, str] | None = None,
         retry_on_401: bool = True,
         retry_on_429: int = 3,
     ) -> httpx.Response:
         await self._throttle()
         token = await self._token()
+        headers = {"Authorization": f"Bearer {token}"}
+        if extra_headers:
+            headers.update(extra_headers)
         response = await self._client.request(
             method,
             self._url(path),
             params=params,
             json=json,
-            headers={"Authorization": f"Bearer {token}"},
+            content=content,
+            headers=headers,
         )
-        if response.status_code == 401 and retry_on_401 and method.upper() == "GET":
+        if response.status_code == 401 and retry_on_401:
+            # A 401 means the request was not authenticated, so it is safe to
+            # refresh the token and replay it, including for writes.
             self._access_token = None
             return await self._request(
                 method,
                 path,
                 params=params,
                 json=json,
+                content=content,
+                extra_headers=extra_headers,
                 retry_on_401=False,
                 retry_on_429=retry_on_429,
             )
@@ -184,6 +194,8 @@ class GrampsClient:
                 path,
                 params=params,
                 json=json,
+                content=content,
+                extra_headers=extra_headers,
                 retry_on_401=retry_on_401,
                 retry_on_429=retry_on_429 - 1,
             )
@@ -191,21 +203,64 @@ class GrampsClient:
             raise self._error_from_response(response)
         return response
 
+    @staticmethod
+    def _decode(response: httpx.Response) -> Any:
+        if not response.content:
+            return {}
+        try:
+            return response.json()
+        except ValueError:
+            return {"content": response.text}
+
     async def get_json(
         self, path: str, *, params: dict[str, Any] | None = None
     ) -> Any:
         response = await self._request("GET", path, params=params)
-        return response.json()
+        return self._decode(response)
 
-    async def post_json(self, path: str, *, json: Any) -> Any:
-        response = await self._request("POST", path, json=json)
-        return response.json()
+    async def get_response(
+        self, path: str, *, params: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        """Return the raw response, for report and file downloads."""
+
+        return await self._request("GET", path, params=params)
+
+    async def post_json(
+        self,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        response = await self._request("POST", path, json=json, params=params)
+        return self._decode(response)
+
+    async def put_json(self, path: str, *, json: Any) -> Any:
+        response = await self._request("PUT", path, json=json)
+        return self._decode(response)
+
+    async def delete_json(self, path: str) -> Any:
+        response = await self._request("DELETE", path)
+        return self._decode(response)
+
+    async def post_content(
+        self, path: str, *, content: bytes, content_type: str
+    ) -> Any:
+        """POST raw bytes, used for media uploads."""
+
+        response = await self._request(
+            "POST",
+            path,
+            content=content,
+            extra_headers={"Content-Type": content_type},
+        )
+        return self._decode(response)
 
     async def get_list(
         self, path: str, *, params: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         response = await self._request("GET", path, params=params)
-        payload = response.json()
+        payload = self._decode(response)
         if isinstance(payload, list):
             items = payload
         elif isinstance(payload, dict) and isinstance(payload.get("items"), list):

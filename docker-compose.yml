@@ -1,0 +1,11 @@
+services:
+  gramps-mcp:
+    build: .
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # Optional: only needed for gramps_upload_media.
+      - ./media:/media:ro
+    restart: unless-stopped
