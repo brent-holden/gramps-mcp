@@ -2,7 +2,121 @@
 
 A read-only [Model Context Protocol](https://modelcontextprotocol.io/) server
 for [Gramps Web](https://www.grampsweb.org/). It lets an MCP client search and
-inspect the family tree through the Gramps Web REST API.
+inspect a family tree through the Gramps Web REST API.
+
+## Quick start
+
+### Prerequisites
+
+- Python 3.11+
+- [uv](https://docs.astral.sh/uv/)
+- A Gramps Web URL and a user with read access
+
+### 1. Install
+
+```bash
+git clone https://github.com/brent-holden/gramps-mcp.git
+cd gramps-mcp
+uv venv --python 3.11 .venv
+uv pip install --python .venv/bin/python -e .
+```
+
+### 2. Configure credentials
+
+Create the config directory and open the env file in your editor:
+
+```bash
+install -d -m 700 ~/.config/gramps-mcp
+${EDITOR:-nano} ~/.config/gramps-mcp/gramps.env
+```
+
+Add:
+
+```dotenv
+GRAMPS_API_URL=https://gramps.example.com
+GRAMPS_USERNAME=your-username
+GRAMPS_PASSWORD=your-password
+```
+
+Then restrict permissions:
+
+```bash
+chmod 600 ~/.config/gramps-mcp/gramps.env
+```
+
+Environment variables take precedence over the file. Instead of a username and
+password, you can set `GRAMPS_ACCESS_TOKEN` or `GRAMPS_REFRESH_TOKEN`.
+
+### 3. Add it to your MCP client
+
+#### Claude Code
+
+From the cloned `gramps-mcp` directory:
+
+```bash
+claude mcp add --scope user gramps -- "$PWD/.venv/bin/gramps-mcp"
+claude mcp get gramps
+```
+
+Restart Claude Code after registering the server. The server reads
+`~/.config/gramps-mcp/gramps.env`, so no secret is stored in Claude's MCP
+configuration.
+
+#### Claude Desktop
+
+Merge this into `claude_desktop_config.json`, replacing the paths:
+
+```json
+{
+  "mcpServers": {
+    "gramps": {
+      "command": "/absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp",
+      "args": [],
+      "env": {
+        "GRAMPS_MCP_CONFIG": "/absolute/path/to/gramps.env"
+      }
+    }
+  }
+}
+```
+
+Config locations:
+
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+- Linux: `~/.config/Claude/claude_desktop_config.json`
+
+Fully quit and restart Claude Desktop after saving. If Claude Desktop runs on a
+different machine, the command and env-file paths must exist on that machine.
+
+### Reusable prompt for Claude or ChatGPT
+
+Give this prompt to an AI assistant that can edit files and run commands:
+
+```text
+Configure the Gramps MCP server for my MCP client.
+
+Repository: https://github.com/brent-holden/gramps-mcp
+
+1. Clone the repository and install it with Python 3.11+ and uv:
+   git clone https://github.com/brent-holden/gramps-mcp.git
+   cd gramps-mcp
+   uv venv --python 3.11 .venv
+   uv pip install --python .venv/bin/python -e .
+
+2. Ask me for my Gramps Web URL, username, and password. Create
+   ~/.config/gramps-mcp/gramps.env with those values and chmod 600 it.
+   Do not print or commit the password.
+
+3. Add a stdio MCP server named "gramps":
+   - For Claude Code, run:
+     claude mcp add --scope user gramps -- /absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp
+   - For Claude Desktop, merge a "gramps" entry into claude_desktop_config.json
+     using /absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp as the command and
+     GRAMPS_MCP_CONFIG=/absolute/path/to/gramps.env in its environment.
+
+4. Verify the server connects, then list the available gramps_* tools.
+```
 
 ## Tools
 
@@ -23,77 +137,30 @@ arbitrary URL fetching, shell commands, or write endpoints.
 
 - **Transport:** stdio, appropriate for a single-user local MCP server.
 - **Credentials:** read from the environment or a mode-0600 env file; they are
-  never embedded in Claude's MCP configuration.
-- **Least privilege:** the provided setup creates a `claude-mcp` user with the
-  `member` role (read access, including private records). It cannot modify the
-  tree.
+  never embedded in the MCP client configuration.
+- **Least privilege:** use a Gramps user with read access. The server cannot
+  modify the tree.
 - **Input validation:** handles, object types, sort keys, profile names, and
   pagination values are constrained before any API request.
 - **Output limits:** list and search tools are paginated (maximum 100 items per
   page) and request stripped responses.
-- **Rate limiting:** outbound API calls are throttled to avoid overwhelming
-  Gramps Web.
+- **Rate limiting:** outbound API calls are throttled and back off on HTTP 429.
 - **Errors:** API failures become MCP tool errors with actionable messages; stack
   traces and credentials are not returned to the model.
-
-## Configuration
-
-The server reads `~/.config/gramps-mcp/gramps.env` by default. Override the path
-with `GRAMPS_MCP_CONFIG`.
-
-```dotenv
-GRAMPS_API_URL=http://localhost:5001
-GRAMPS_USERNAME=claude-mcp
-GRAMPS_PASSWORD=<generated-password>
-GRAMPS_MCP_ENABLE_WRITES=false
-```
-
-Environment variables take precedence over the file. Instead of a username and
-password, you can set `GRAMPS_ACCESS_TOKEN` or `GRAMPS_REFRESH_TOKEN`.
-
-`GRAMPS_MCP_ENABLE_WRITES` is reserved for future write tools; the current
-server is read-only regardless of its value.
-
-## Install
-
-```bash
-cd mcp
-uv venv --python 3.11 .venv
-uv pip install --python .venv/bin/python -e '.[dev]'
-```
-
-Run directly:
-
-```bash
-.venv/bin/gramps-mcp
-```
-
-## Register with Claude Code
-
-```bash
-claude mcp add --scope user gramps -- \
-  /absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp
-```
-
-The server reads `~/.config/gramps-mcp/gramps.env`, so no secret needs to be
-passed to `claude mcp add`. Restart Claude Code after registering a new server.
 
 ## Development
 
 ```bash
-cd mcp
+uv pip install --python .venv/bin/python -e '.[dev]'
 .venv/bin/python -m pytest -q
 ```
 
-The test suite covers:
+The suite covers token login, refresh, 429 backoff, pagination, actionable API
+errors, deterministic read-only tool registration, live search/get calls, and
+invalid-input/unknown-tool errors. Tests that need a Gramps instance are skipped
+when no credentials are configured.
 
-- token login, refresh, and 429 backoff behavior;
-- pagination and actionable API errors;
-- deterministic, read-only tool registration;
-- live search/get calls against the configured Gramps Web instance;
-- invalid-input and unknown-tool errors.
-
-Current status: **8 tests passing**, plus a live sweep of every object type and
+Current status: **9 tests passing**, plus a live sweep of every object type and
 tool against Gramps Web 3.27.2.
 
 ## Example prompts
@@ -112,3 +179,5 @@ tool against Gramps Web 3.27.2.
   `QueryBodyArgs` schema for `where_expr`, `select`, and `order_by` syntax.
 - This server is read-only by design. Write tools should be added separately
   with explicit user confirmation and a credential that has write permissions.
+- `GRAMPS_MCP_ENABLE_WRITES` is reserved for future write tools; the current
+  server is read-only regardless of its value.
