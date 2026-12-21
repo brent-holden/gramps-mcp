@@ -51,7 +51,9 @@ class Settings:
     enable_writes: bool = False
     timeout: float = 30.0
     media_root: Path | None = None
+    import_root: Path | None = None
     max_upload_bytes: int = 25 * 1024 * 1024
+    max_download_bytes: int = 25 * 1024 * 1024
 
     @property
     def has_credentials(self) -> bool:
@@ -83,6 +85,12 @@ def load_settings() -> Settings:
         if media_root_value
         else None
     )
+    import_root_value = os.environ.get("GRAMPS_MCP_IMPORT_ROOT")
+    import_root = (
+        Path(import_root_value).expanduser().resolve()
+        if import_root_value
+        else None
+    )
 
     settings = Settings(
         api_url=api_url,
@@ -94,8 +102,14 @@ def load_settings() -> Settings:
         enable_writes=_env_bool("GRAMPS_MCP_ENABLE_WRITES", False),
         timeout=float(os.environ.get("GRAMPS_MCP_TIMEOUT", "30")),
         media_root=media_root,
+        import_root=import_root,
         max_upload_bytes=int(
             os.environ.get("GRAMPS_MCP_MAX_UPLOAD_BYTES", str(25 * 1024 * 1024))
+        ),
+        max_download_bytes=int(
+            os.environ.get(
+                "GRAMPS_MCP_MAX_DOWNLOAD_BYTES", str(25 * 1024 * 1024)
+            )
         ),
     )
     if not settings.has_credentials:

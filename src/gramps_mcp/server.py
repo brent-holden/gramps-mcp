@@ -18,6 +18,8 @@ from starlette.responses import JSONResponse
 
 from . import __version__
 from .client import GrampsClient
+from .extras_read import EXTRA_READ_TITLES, EXTRA_READ_TOOLS
+from .extras_write import register_extra_write_tools
 from .config import load_settings, writes_enabled
 from .shared import (
     CLASS_NAMES,
@@ -156,7 +158,7 @@ async def gramps_get_relationship_paths(
     ctx: Context,
     handle1: Handle,
     handle2: Handle,
-    depth: Annotated[int, Field(ge=1, le=20)] = 6,
+    depth: Annotated[int, Field(ge=1, le=15)] = 10,
     max_paths: Annotated[int, Field(ge=1, le=50)] = 5,
     blood_only: bool = False,
 ) -> dict[str, Any]:
@@ -802,6 +804,7 @@ READ_TOOL_TITLES = {
     "gramps_get_dna_matches": "Get DNA matches",
     "gramps_get_living": "Estimate living status",
 }
+READ_TOOL_TITLES.update(EXTRA_READ_TITLES)
 
 READ_TOOLS = [
     gramps_search,
@@ -827,6 +830,7 @@ READ_TOOLS = [
     gramps_get_dna_matches,
     gramps_get_living,
 ]
+READ_TOOLS.extend(EXTRA_READ_TOOLS)
 
 
 def register_read_tools(mcp: MCPServer) -> None:
@@ -866,6 +870,7 @@ def build_server(enable_writes: bool | None = None) -> MCPServer:
     writes = enable_writes if enable_writes is not None else writes_enabled()
     if writes:
         register_write_tools(server)
+        register_extra_write_tools(server)
 
     @server.custom_route("/", ["GET"], include_in_schema=False)
     async def root(_request: Any) -> JSONResponse:

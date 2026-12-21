@@ -3,18 +3,20 @@
 A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 [Gramps Web](https://www.grampsweb.org/). It gives an MCP client structured
 access to a family tree: search, query, relationships, timelines, ancestors,
-descendants, reports, DNA matches, and change history. Write tools are
-available for every Gramps object type but are **disabled by default**.
+descendants, reports, DNA matches, change history, exports, backups, media
+processing, and more. The server covers the Gramps Web API broadly, including
+63 read/analysis tools and 49 write tools. Write tools are **disabled by
+default**.
 
 ## Why this server?
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **22 read + 23 opt-in write = 45** | 16 documented tools |
+| Tools | **63 read + 49 opt-in write = 112** | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
 | Search and retrieval | Full-text search, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
-| Analysis | Relationship paths, ancestors, descendants, common ancestors, person/family timelines, event spans, living estimates, DNA matches, report generation | Ancestors, descendants, recent changes |
-| Writes | Create/update all 10 types, delete, media upload, transaction undo; **off by default** | Create/update for 9 types |
+| Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
+| Writes | Create/update all 10 types, merge, bulk edit/delete, bookmarks, custom filters, imports, backups, media processing, tree administration; **off by default** | Create/update for 9 types |
 | Safety | Read-only default, explicit write gate, delete/undo confirmation, media-root confinement, output limits | JWT auth, environment config, Pydantic validation |
 | Transports | stdio, streamable HTTP, SSE | stdio, streamable HTTP |
 | Deployment | pip/venv, uv, Docker, Docker Compose | Docker, Docker Compose, uv |
@@ -145,7 +147,7 @@ mcp_servers:
     timeout: 30
 ```
 
-Verify with `hermes mcp test gramps`; Hermes should report **22 tools** with
+Verify with `hermes mcp test gramps`; Hermes should report **63 tools** with
 the read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
@@ -214,6 +216,47 @@ For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 | `gramps_generate_report` | Generate a report as text or base64-encoded binary |
 | `gramps_get_dna_matches` | Get DNA matches and segments for a person |
 | `gramps_get_living` | Estimate living status, optionally with date ranges |
+| `gramps_get_person_ydna` | Get Y-DNA clade information for a person |
+| `gramps_get_people_timeline` | Get a consolidated timeline for many people |
+| `gramps_get_families_timeline` | Get a consolidated timeline for many families |
+| `gramps_get_place_coordinates` | Get names and coordinates for all places |
+| `gramps_get_facts` | Get record facts and statistics |
+| `gramps_get_name_formats` | List configured name formats |
+| `gramps_get_name_groups` | List surname-to-group mappings |
+| `gramps_get_bookmarks` | List bookmarks |
+| `gramps_get_custom_filters` | List custom filters and their rules |
+| `gramps_get_translations` | List available translations |
+| `gramps_translate` | Translate strings into a Gramps locale |
+| `gramps_get_holidays` | List holiday calendars |
+| `gramps_get_holiday` | Get holiday names for a country and date |
+| `gramps_get_date_formats` | List locale date formats |
+| `gramps_get_metadata` | Get full database, search, researcher, and server metadata |
+| `gramps_get_researcher` | Get researcher information |
+| `gramps_get_server_metadata` | Get tree-independent server metadata |
+| `gramps_list_tasks` | List background tasks |
+| `gramps_get_task` | Get a background task's status and result |
+| `gramps_list_trees` | List trees visible to the user |
+| `gramps_get_tree` | Get details for one tree |
+| `gramps_get_tree_config` | Get a tree's configuration blob |
+| `gramps_get_transaction` | Get one transaction with its changes |
+| `gramps_get_transaction_users` | List users in the transaction history |
+| `gramps_get_report` | Get one report's metadata and options |
+| `gramps_list_exporters` | List export formats |
+| `gramps_get_exporter` | Get one export format's options |
+| `gramps_export_tree` | Export the tree as text or base64 |
+| `gramps_download_export` | Download a generated export |
+| `gramps_list_importers` | List import formats |
+| `gramps_get_importer` | Get one import format's options |
+| `gramps_list_backups` | List stored backups |
+| `gramps_download_backup` | Download a stored backup |
+| `gramps_get_media_file` | Download a media file as text or base64 |
+| `gramps_get_media_faces` | Get detected face regions |
+| `gramps_get_media_thumbnail` | Get a media thumbnail |
+| `gramps_get_media_cropped` | Get a cropped media image |
+| `gramps_get_media_tile` | Get a map tile for georeferenced media |
+| `gramps_download_media_archive` | Download a generated media ZIP |
+| `gramps_parse_dna_match` | Parse a raw DNA match string |
+| `gramps_verify_tree` | Run Gramps' data verification checks |
 
 All read tools are annotated read-only and idempotent.
 
@@ -236,6 +279,32 @@ Additional write tools:
 | `gramps_delete_object` | Delete an object; requires `confirm=true` |
 | `gramps_upload_media` | Upload a file from `GRAMPS_MCP_MEDIA_ROOT` and create its media record |
 | `gramps_undo_transaction` | Undo a transaction; requires `confirm=true` |
+| `gramps_merge_objects` | Merge two records; the survivor is `phoenix`, the deleted duplicate is `titanic` |
+| `gramps_set_bookmark` | Add or remove a bookmark |
+| `gramps_set_name_group` | Map a surname to a canonical name group |
+| `gramps_save_custom_filter` | Create or update a custom filter |
+| `gramps_delete_custom_filter` | Delete a custom filter; requires `confirm=true` |
+| `gramps_update_researcher` | Update the tree's researcher information |
+| `gramps_reindex_search` | Trigger a full or incremental search reindex |
+| `gramps_upload_media_file` | Replace or restore a media record's file |
+| `gramps_ocr_media` | Run OCR on a media file |
+| `gramps_create_media_archive` | Create a ZIP archive of media files |
+| `gramps_upload_media_archive_zip` | Import a ZIP of media files |
+| `gramps_import_file` | Import a file, with `dry_run=true` by default |
+| `gramps_restore_file` | Replace tree contents from a file, with `dry_run=true` by default |
+| `gramps_create_backup` | Create a stored backup |
+| `gramps_delete_backup` | Delete a stored backup; requires `confirm=true` |
+| `gramps_restore_backup` | Restore a stored backup, with `dry_run=true` by default |
+| `gramps_restore_uploaded_backup` | Restore an uploaded backup, with `dry_run=true` by default |
+| `gramps_create_objects` | Create up to 100 objects in one transaction |
+| `gramps_delete_objects_by_handle` | Delete specific objects in bulk |
+| `gramps_edit_objects_by_handle` | Add/remove tags or set privacy on many objects |
+| `gramps_create_tree` | Create a tree in multi-tree setups |
+| `gramps_update_tree` | Update a tree's name or quotas |
+| `gramps_set_tree_enabled` | Enable or disable a tree |
+| `gramps_repair_tree` | Run Gramps' database check and repair |
+| `gramps_migrate_tree` | Upgrade a tree's database schema |
+| `gramps_set_tree_config` | Replace a tree's configuration blob |
 
 The write tools accept native Gramps object dictionaries, with a few friendly
 aliases such as `given_name`/`surname`, `text` for notes, `name` for places,
@@ -251,6 +320,16 @@ GRAMPS_MCP_MAX_UPLOAD_BYTES=26214400
 ```
 
 Paths outside that directory, including symlink escapes, are rejected.
+
+Imports and backup restores use a separate root, which falls back to
+`GRAMPS_MCP_MEDIA_ROOT` when unset:
+
+```dotenv
+GRAMPS_MCP_IMPORT_ROOT=/srv/genealogy/imports
+```
+
+Imports, restores, and media ZIP uploads default to `dry_run=true` where the
+API supports it. Non-dry-run imports/restores require `confirm=true`.
 
 ### Object type names
 
@@ -286,6 +365,31 @@ Native filter rules:
   }
 }
 ```
+
+## API coverage
+
+The tools cover the genealogy-relevant parts of the Gramps Web API:
+
+- All object collections: people, families, events, places, sources,
+  citations, notes, media, repositories, and tags, including list, get,
+  create, update, delete, structured query, search, and native filters.
+- Person and family timelines, consolidated timelines, relationship paths,
+  ancestors/descendants, common ancestors, event spans, living estimates,
+  DNA matches, Y-DNA, and the DNA match parser.
+- Record facts, place coordinates, name formats/groups, bookmarks, custom
+  filters, translations, holidays, date formats, metadata, researcher, and
+  server information.
+- Reports, exporters, importers, backups, tasks, trees, tree configuration,
+  tree verification, transaction history, and search reindexing.
+- Media files, thumbnails, crops, map tiles, face detection, OCR, and media
+  archives.
+- Merges, bulk create/edit/delete, and transaction undo.
+
+Deliberately not exposed: raw transaction replay and bulk deletion of entire
+namespaces (both can corrupt a tree), user/OIDC/token administration, server
+configuration, chat, and the anniversaries feed (which needs a separately
+scoped access token). These are administrative, authentication-related, or
+dangerous low-level endpoints rather than genealogy research tools.
 
 ## HTTP transport and Docker
 
@@ -351,13 +455,18 @@ docker run --rm -i \
 - **Explicit destructive actions:** delete and undo require `confirm=true`.
 - **Input validation:** handles, object types, sort keys, profile names,
   query limits, and pagination values are constrained before any API request.
-- **Media safety:** uploads are confined to `GRAMPS_MCP_MEDIA_ROOT` and a
-  configurable size limit.
+- **File safety:** uploads/imports are confined to `GRAMPS_MCP_MEDIA_ROOT` and
+  `GRAMPS_MCP_IMPORT_ROOT`, with configurable size limits. Symlink escapes are
+  rejected.
 - **Output limits:** list/search tools are paginated (maximum 100 items per
-  page) and reports are capped at 5 MiB.
+  page), reports are capped at 5 MiB, and downloads are capped at 25 MiB by
+  default (`GRAMPS_MCP_MAX_DOWNLOAD_BYTES`).
 - **Rate limiting:** outbound API calls are throttled and back off on HTTP 429.
 - **Errors:** API failures become MCP tool errors with actionable messages;
   stack traces and credentials are not returned to the model.
+- **Destructive operations:** imports, restores, repairs, migrations, tree
+  availability changes, and bulk edits require explicit confirmation. Raw
+  transaction replay and namespace-wide deletion are not exposed.
 
 ## Development
 
@@ -372,7 +481,7 @@ payloads, ancestor filters, report generation, media-root confinement, live
 search/get calls, and invalid-input/unknown-tool errors. Tests that need a
 Gramps instance are skipped when no credentials are configured.
 
-Current status: **17 tests passing**, plus live read and write sweeps against
+Current status: **21 tests passing**, plus live read and write sweeps against
 Gramps Web 3.27.2.
 
 ## Example prompts
