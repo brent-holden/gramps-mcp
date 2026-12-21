@@ -8,8 +8,7 @@ inspect a family tree through the Gramps Web REST API.
 
 ### Prerequisites
 
-- Python 3.11+
-- [uv](https://docs.astral.sh/uv/)
+- Python 3.11+ with `venv` and `pip` (or [uv](https://docs.astral.sh/uv/))
 - A Gramps Web URL and a user with read access
 
 ### 1. Install
@@ -17,6 +16,14 @@ inspect a family tree through the Gramps Web REST API.
 ```bash
 git clone https://github.com/brent-holden/gramps-mcp.git
 cd gramps-mcp
+python3.11 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -e .
+```
+
+If you prefer `uv`:
+
+```bash
 uv venv --python 3.11 .venv
 uv pip install --python .venv/bin/python -e .
 ```
@@ -55,8 +62,13 @@ From the cloned `gramps-mcp` directory:
 
 ```bash
 claude mcp add --scope user gramps -- "$PWD/.venv/bin/gramps-mcp"
+cd ~
 claude mcp get gramps
 ```
+
+Run the verification from a trusted directory such as your home directory.
+From an untrusted project folder, Claude Code may report `Not checked (folder
+not trusted)` instead of actually connecting to the server.
 
 Restart Claude Code after registering the server. The server reads
 `~/.config/gramps-mcp/gramps.env`, so no secret is stored in Claude's MCP
@@ -84,7 +96,28 @@ Config locations:
 
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-- Linux: `~/.config/Claude/claude_desktop_config.json`
+- Linux (standard): `~/.config/Claude/claude_desktop_config.json`
+- Linux (Flatpak): `~/.var/app/com.anthropic.ClaudeDesktop/config/Claude/claude_desktop_config.json`
+
+For the Flatpak app, the server must be launchable inside the sandbox. If the
+repository and virtualenv live on the host, use `flatpak-spawn --host`:
+
+```json
+{
+  "mcpServers": {
+    "gramps": {
+      "command": "flatpak-spawn",
+      "args": [
+        "--host",
+        "/absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp"
+      ],
+      "env": {
+        "GRAMPS_MCP_CONFIG": "/absolute/path/to/gramps.env"
+      }
+    }
+  }
+}
+```
 
 Fully quit and restart Claude Desktop after saving. If Claude Desktop runs on a
 different machine, the command and env-file paths must exist on that machine.
@@ -98,11 +131,12 @@ Configure the Gramps MCP server for my MCP client.
 
 Repository: https://github.com/brent-holden/gramps-mcp
 
-1. Clone the repository and install it with Python 3.11+ and uv:
+1. Clone the repository and install it with Python 3.11+ (no uv required):
    git clone https://github.com/brent-holden/gramps-mcp.git
    cd gramps-mcp
-   uv venv --python 3.11 .venv
-   uv pip install --python .venv/bin/python -e .
+   python3.11 -m venv .venv
+   .venv/bin/python -m pip install --upgrade pip
+   .venv/bin/python -m pip install -e .
 
 2. Ask me for my Gramps Web URL, username, and password. Create
    ~/.config/gramps-mcp/gramps.env with those values and chmod 600 it.
@@ -111,11 +145,16 @@ Repository: https://github.com/brent-holden/gramps-mcp
 3. Add a stdio MCP server named "gramps":
    - For Claude Code, run:
      claude mcp add --scope user gramps -- /absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp
+     Then verify from a trusted directory: cd ~ && claude mcp get gramps
    - For Claude Desktop, merge a "gramps" entry into claude_desktop_config.json
      using /absolute/path/to/gramps-mcp/.venv/bin/gramps-mcp as the command and
      GRAMPS_MCP_CONFIG=/absolute/path/to/gramps.env in its environment.
+     Use the Flatpak config path and flatpak-spawn --host form if Claude
+     Desktop is installed as a Flatpak.
 
-4. Verify the server connects, then list the available gramps_* tools.
+4. Verify the server connects, then list the available gramps_* tools. The
+   object_type/type values are singular: person, family, event, place, source,
+   citation, note, media, repository, tag.
 ```
 
 ## Tools
@@ -132,6 +171,11 @@ Repository: https://github.com/brent-holden/gramps-mcp
 
 All tools are annotated read-only and idempotent. The server never exposes
 arbitrary URL fetching, shell commands, or write endpoints.
+
+`gramps_list` and `gramps_get` take an `object_type`, and `gramps_search` takes
+optional `types`. Use the **singular** values `person`, `family`, `event`,
+`place`, `source`, `citation`, `note`, `media`, `repository`, and `tag`—not
+plural forms like `people` or `families`.
 
 ## Security model
 
@@ -151,7 +195,7 @@ arbitrary URL fetching, shell commands, or write endpoints.
 ## Development
 
 ```bash
-uv pip install --python .venv/bin/python -e '.[dev]'
+.venv/bin/python -m pip install -e '.[dev]'
 .venv/bin/python -m pytest -q
 ```
 

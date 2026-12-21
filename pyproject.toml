@@ -1,10 +1,11 @@
 [project]
 name = "gramps-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "Model Context Protocol server for Gramps Web"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "AGPL-3.0-or-later"}
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 keywords = ["mcp", "gramps", "genealogy", "family-tree"]
 dependencies = [
   "mcp>=2.4,<3",
@@ -28,7 +29,7 @@ dev = [
 gramps-mcp = "gramps_mcp.server:main"
 
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
