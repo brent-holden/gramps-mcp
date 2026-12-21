@@ -12,3 +12,5 @@ jobs:
           python-version: "3.11"
       - run: pip install -e '.[dev]'
       - run: pytest -q
+      - name: Build Docker image
+        run: docker build -t gramps-mcp:test .
