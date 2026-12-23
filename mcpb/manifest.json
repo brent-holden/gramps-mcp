@@ -1,0 +1,95 @@
+{
+  "manifest_version": "0.4",
+  "name": "gramps-mcp",
+  "display_name": "Gramps Web MCP",
+  "version": "0.4.0",
+  "description": "Read, query, analyze, and optionally edit a Gramps Web family tree.",
+  "long_description": "A Model Context Protocol server for Gramps Web with broad API coverage: search, structured queries, relationships, timelines, DNA, reports, exports, media, and opt-in write tools. Read-only by default.",
+  "author": {
+    "name": "Brent Holden"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/brent-holden/gramps-mcp.git"
+  },
+  "homepage": "https://github.com/brent-holden/gramps-mcp",
+  "documentation": "https://github.com/brent-holden/gramps-mcp#readme",
+  "support": "https://github.com/brent-holden/gramps-mcp/issues",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/gramps_mcp/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "gramps-mcp"],
+      "env": {
+        "GRAMPS_API_URL": "${user_config.api_url}",
+        "GRAMPS_USERNAME": "${user_config.username}",
+        "GRAMPS_PASSWORD": "${user_config.password}",
+        "GRAMPS_ACCESS_TOKEN": "${user_config.access_token}",
+        "GRAMPS_MCP_ENABLE_WRITES": "${user_config.enable_writes}",
+        "GRAMPS_MCP_ENABLE_ADMIN": "${user_config.enable_admin}",
+        "GRAMPS_MCP_TOOLSETS": "${user_config.toolsets}"
+      }
+    }
+  },
+  "user_config": {
+    "api_url": {
+      "type": "string",
+      "title": "Gramps Web URL",
+      "description": "Base URL of your Gramps Web instance, without /api.",
+      "default": "http://localhost:5001",
+      "required": true
+    },
+    "username": {
+      "type": "string",
+      "title": "Username",
+      "description": "Gramps Web username. Leave blank when using an access token.",
+      "required": false
+    },
+    "password": {
+      "type": "string",
+      "title": "Password",
+      "description": "Gramps Web password. Leave blank when using an access token.",
+      "sensitive": true,
+      "required": false
+    },
+    "access_token": {
+      "type": "string",
+      "title": "Access token",
+      "description": "Optional Gramps Web access token instead of username/password.",
+      "sensitive": true,
+      "required": false
+    },
+    "enable_writes": {
+      "type": "boolean",
+      "title": "Enable write tools",
+      "description": "Allow create/update/delete tools. Requires a Gramps user with write permissions.",
+      "default": false,
+      "required": false
+    },
+    "enable_admin": {
+      "type": "boolean",
+      "title": "Enable administrative tools",
+      "description": "Allow imports, restores, backups, and tree administration. Requires write tools too.",
+      "default": false,
+      "required": false
+    },
+    "toolsets": {
+      "type": "string",
+      "title": "Toolsets",
+      "description": "Comma-delimited tool categories: all, core, research, media, writes, admin.",
+      "default": "all",
+      "required": false
+    }
+  },
+  "tools_generated": true,
+  "prompts_generated": true,
+  "keywords": ["gramps", "genealogy", "family-tree", "mcp"],
+  "license": "AGPL-3.0-or-later",
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  }
+}

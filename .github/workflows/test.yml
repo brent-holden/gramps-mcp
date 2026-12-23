@@ -5,12 +5,21 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - run: pip install -e '.[dev]'
+      - run: ruff check src tests
+      - run: mypy src/gramps_mcp --ignore-missing-imports
       - run: pytest -q
+      - name: Build wheel and sdist
+        run: python -m build
       - name: Build Docker image
+        if: matrix.python-version == '3.12'
         run: docker build -t gramps-mcp:test .

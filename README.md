@@ -5,18 +5,18 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 access to a family tree: search, query, relationships, timelines, ancestors,
 descendants, reports, DNA matches, change history, exports, backups, media
 processing, and more. The server covers the Gramps Web API broadly, including
-63 read/analysis tools and 49 write tools. Write tools are **disabled by
+70 read/analysis tools and 55 write tools. Write tools are **disabled by
 default**.
 
 ## Why this server?
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **63 read + 49 opt-in write = 112** | 16 documented tools |
+| Tools | **70 read + 55 opt-in write = 125** | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
 | Search and retrieval | Full-text search, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
 | Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
-| Writes | Create/update all 10 types, merge, bulk edit/delete, bookmarks, custom filters, imports, backups, media processing, tree administration; **off by default** | Create/update for 9 types |
+| Writes | Create/update all 10 types, guided workflows, merge, bulk edit/delete, bookmarks, custom filters, imports, backups, media processing, tree administration; **off by default** | Create/update for 9 types |
 | Safety | Read-only default, explicit write gate, delete/undo confirmation, media-root confinement, output limits | JWT auth, environment config, Pydantic validation |
 | Transports | stdio, streamable HTTP, SSE | stdio, streamable HTTP |
 | Deployment | pip/venv, uv, Docker, Docker Compose | Docker, Docker Compose, uv |
@@ -84,6 +84,32 @@ GRAMPS_MCP_ENABLE_WRITES=true
 Only enable that with a Gramps Web user that is allowed to edit. See
 [Write tools](#write-tools) for the additional media-upload setting.
 
+Administrative tools (imports, restores, backups, tree repair/migration, and
+search reindexing) have a second gate:
+
+```dotenv
+GRAMPS_MCP_ENABLE_ADMIN=true
+```
+
+Both gates must be enabled for those tools. To reduce tool overload, select
+only the categories a client needs:
+
+```dotenv
+# all (default), core, research, media, writes, admin
+GRAMPS_MCP_TOOLSETS=core,research
+```
+
+Optional settings:
+
+```dotenv
+# Require a bearer token for streamable HTTP/SSE
+GRAMPS_MCP_HTTP_TOKEN=replace-with-a-long-random-token
+# Append redacted write audit events
+GRAMPS_MCP_AUDIT_LOG=~/.local/state/gramps-mcp/audit.log
+# Save exports/backups/media to disk instead of returning base64
+GRAMPS_MCP_DOWNLOAD_DIR=~/Downloads/gramps-mcp
+```
+
 ### 3. Add it to your MCP client
 
 #### Claude Code
@@ -147,7 +173,7 @@ mcp_servers:
     timeout: 30
 ```
 
-Verify with `hermes mcp test gramps`; Hermes should report **63 tools** with
+Verify with `hermes mcp test gramps`; Hermes should report **70 tools** with
 the read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
@@ -257,6 +283,13 @@ For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 | `gramps_download_media_archive` | Download a generated media ZIP |
 | `gramps_parse_dna_match` | Parse a raw DNA match string |
 | `gramps_verify_tree` | Run Gramps' data verification checks |
+| `gramps_find_duplicate_people` | Find possible duplicate people with evidence scores |
+| `gramps_find_uncited_records` | List records that have no citations |
+| `gramps_find_broken_media` | List media records whose files are missing |
+| `gramps_wait_for_task` | Wait for a background task to finish |
+| `gramps_get_data_quality_report` | Run verification and return parsed findings |
+| `gramps_check_undo_transaction` | Check whether a transaction can be undone cleanly |
+| `gramps_get_capabilities` | Report server version, toolsets, and write/admin gates |
 
 All read tools are annotated read-only and idempotent.
 
@@ -305,6 +338,12 @@ Additional write tools:
 | `gramps_repair_tree` | Run Gramps' database check and repair |
 | `gramps_migrate_tree` | Upgrade a tree's database schema |
 | `gramps_set_tree_config` | Replace a tree's configuration blob |
+| `gramps_create_person_with_birth_death` | Create a person and optional birth/death events |
+| `gramps_add_event_to_person` | Create an event and attach it to a person |
+| `gramps_link_family` | Create a family from parent and child handles |
+| `gramps_create_source_and_citation` | Create a source and citation, optionally attached |
+| `gramps_attach_note` | Create a note and attach it to any object |
+| `gramps_attach_media` | Attach existing media to any object |
 
 The write tools accept native Gramps object dictionaries, with a few friendly
 aliases such as `given_name`/`surname`, `text` for notes, `name` for places,
@@ -330,6 +369,20 @@ GRAMPS_MCP_IMPORT_ROOT=/srv/genealogy/imports
 
 Imports, restores, and media ZIP uploads default to `dry_run=true` where the
 API supports it. Non-dry-run imports/restores require `confirm=true`.
+
+### Write safety and previews
+
+- Every write is validated before it reaches Gramps. Common field types,
+  handles, Gramps IDs, gender, and confidence values are checked locally.
+- Updates fetch the current object and send its `ETag` as `If-Match`, so a
+  concurrent edit produces a conflict instead of a silent overwrite.
+- `gramps_create_<type>` and `gramps_update_<type>` accept `dry_run=true`.
+  Updates return a structural diff; creates return the normalized object.
+- Destructive tools require `confirm=true`. Clients that support MCP
+  elicitation can instead set `interactive_confirm=true` to approve the action
+  interactively.
+- Write audit events can be appended to `GRAMPS_MCP_AUDIT_LOG` with payloads
+  redacted.
 
 ### Object type names
 
@@ -410,8 +463,16 @@ Add it to Claude Code:
 claude mcp add --transport http gramps http://127.0.0.1:8000/mcp
 ```
 
-The HTTP server has no MCP-level authentication. Keep it on localhost, or put
-it behind an authenticating reverse proxy before exposing it to a network.
+By default the HTTP server has no MCP-level authentication. Keep it on
+localhost, or set `GRAMPS_MCP_HTTP_TOKEN` to require a bearer token:
+
+```bash
+export GRAMPS_MCP_HTTP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+gramps-mcp --transport streamable-http --host 127.0.0.1 --port 8000
+```
+
+Clients must then send `Authorization: Bearer <token>`. For internet-facing
+ deployments, use an authenticating reverse proxy as well.
 
 ### Docker Compose
 
@@ -442,12 +503,33 @@ docker run --rm -i \
   gramps-mcp stdio
 ```
 
+## Distribution
+
+- **PyPI:** the release workflow builds and publishes with trusted publishing.
+  After the first release, `pip install gramps-web-mcp` or
+  `uvx --from gramps-web-mcp gramps-mcp` will be the shortest install path.
+  The distribution name is `gramps-web-mcp`; the command remains `gramps-mcp`.
+- **Container:** the release workflow publishes
+  `ghcr.io/brent-holden/gramps-mcp`.
+- **Claude Desktop bundle:** `./scripts/build-mcpb.sh` creates a `.mcpb` using
+  the UV runtime. The release workflow attaches it to GitHub releases.
+- **Diagnostics:** run `gramps-mcp-doctor` to check configuration,
+  connectivity, API version, toolsets, and enabled gates.
+- **Release process:** see [RELEASING.md](RELEASING.md) for versioning,
+  checks, and the one-time PyPI trusted-publisher setup.
+
 ## Security model
 
 - **Read-only default:** write tools are not registered unless explicitly
   enabled. The server never exposes arbitrary URL fetching or shell commands.
 - **Transport:** stdio is appropriate for a single-user local server. HTTP
-  binds to localhost by default and has no built-in authentication.
+  binds to localhost by default. Set `GRAMPS_MCP_HTTP_TOKEN` to require a
+  bearer token; use a reverse proxy for internet-facing deployments.
+- **Toolsets and admin gate:** `GRAMPS_MCP_TOOLSETS` limits exposed
+  categories. Administrative writes also require `GRAMPS_MCP_ENABLE_ADMIN`.
+- **Write integrity:** common fields are validated locally, updates use
+  ETag/`If-Match` to prevent lost updates, and dry-run diffs are available.
+- **Audit:** `GRAMPS_MCP_AUDIT_LOG` records redacted write events.
 - **Credentials:** read from the environment or a mode-0600 env file; never
   embedded in the MCP client configuration.
 - **Least privilege:** use a read-only Gramps user for normal use and a
@@ -476,13 +558,41 @@ docker run --rm -i \
 ```
 
 The suite covers token login/refresh, 429 backoff, pagination, actionable API
-errors, deterministic tool registration, write gating, create/update/delete
-payloads, ancestor filters, report generation, media-root confinement, live
-search/get calls, and invalid-input/unknown-tool errors. Tests that need a
-Gramps instance are skipped when no credentials are configured.
+errors, deterministic tool registration, write/admin gating, toolsets,
+validation, ETag concurrency, dry-run diffs, audit redaction, concise output,
+download directories, resources/prompts, quality tools, interactive
+confirmation, and API contract coverage against a bundled OpenAPI 3.27.2
+spec. Tests that need a Gramps instance are skipped when no credentials are
+configured.
 
-Current status: **21 tests passing**, plus live read and write sweeps against
-Gramps Web 3.27.2.
+```bash
+ruff check src tests
+pytest -q
+python -m build
+./scripts/build-mcpb.sh
+```
+
+For an end-to-end run against a disposable Gramps Web stack (Docker or
+Podman), use:
+
+```bash
+./scripts/integration-test.sh
+# or, with Podman Compose:
+COMPOSE=podman-compose ./scripts/integration-test.sh
+```
+
+To run the opt-in live regression suite against an existing instance:
+
+```bash
+GRAMPS_MCP_LIVE_TESTS=1 .venv/bin/python -m pytest tests/test_live_regression.py -q
+# Include the write round-trip test only with a writable Gramps user:
+GRAMPS_MCP_LIVE_TESTS=1 GRAMPS_MCP_LIVE_WRITE_TESTS=1 \
+  .venv/bin/python -m pytest tests/test_live_regression.py -q
+```
+
+Current status: **40 tests passing, 4 live tests skipped by default**, plus
+live read and write sweeps against Gramps Web 3.27.2 and a seeded disposable
+integration stack.
 
 ## Example prompts
 

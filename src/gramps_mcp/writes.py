@@ -11,6 +11,9 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from .audit import audit_tool
+from .toolsets import tool_enabled
+from .validation import validate_object
 from .shared import (
     CLASS_NAMES,
     OBJECT_PATHS,
@@ -78,10 +81,12 @@ def _normalize(data: dict[str, Any], object_type: str, handle: str | None) -> di
         given = result.pop("given_name", None) or result.pop("first_name", None)
         surname = result.pop("surname", None)
         if "primary_name" not in result and (given or surname):
-            result["primary_name"] = {
-                "first_name": given or "",
-                "surname_list": [{"surname": surname}] if surname else [],
-            }
+            primary_name: dict[str, Any] = {}
+            if given:
+                primary_name["first_name"] = given
+            if surname:
+                primary_name["surname_list"] = [{"surname": surname}]
+            result["primary_name"] = primary_name
         if isinstance(result.get("primary_name"), str):
             result["primary_name"] = {"first_name": result["primary_name"]}
         if isinstance(result.get("gender"), str):
@@ -158,6 +163,7 @@ def _normalize(data: dict[str, Any], object_type: str, handle: str | None) -> di
     if not result:
         raise ValueError("data must contain at least one Gramps field")
     result["_class"] = CLASS_NAMES[object_type]
+    validate_object(object_type, result)
     return result
 
 
@@ -218,10 +224,47 @@ def _summary(
     }
 
 
+def _diff_value(value: Any, limit: int = 300) -> Any:
+    text = repr(value)
+    if len(text) > limit:
+        return text[:limit] + "..."
+    return value
+
+
+def _diff(old: Any, new: Any, path: str = "") -> list[dict[str, Any]]:
+    """Return a compact structural diff for dry-run write previews."""
+
+    if isinstance(old, dict) and isinstance(new, dict):
+        changes: list[dict[str, Any]] = []
+        for key in sorted(set(old) | set(new)):
+            child = f"{path}.{key}" if path else key
+            if key not in old:
+                changes.append({"path": child, "added": _diff_value(new[key])})
+            elif key not in new:
+                changes.append({"path": child, "removed": _diff_value(old[key])})
+            else:
+                changes.extend(_diff(old[key], new[key], child))
+        return changes
+    if old != new:
+        return [
+            {
+                "path": path,
+                "from": _diff_value(old),
+                "to": _diff_value(new),
+            }
+        ]
+    return []
+
+
 async def _create(
-    ctx: Context, object_type: WritableObjectType, data: dict[str, Any]
+    ctx: Context,
+    object_type: WritableObjectType,
+    data: dict[str, Any],
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     obj = _normalize(data, object_type, None)
+    if dry_run:
+        return {"dry_run": True, "object_type": object_type, "object": obj}
     payload = await client(ctx).post_json(
         f"/api/{OBJECT_PATHS[object_type]}/", json=obj
     )
@@ -234,21 +277,40 @@ async def _update(
     handle: str,
     data: dict[str, Any],
     merge: bool,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     updates = _normalize(data, object_type, handle)
     path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+    # Fetch without query parameters: Gramps Web only emits an ETag for a
+    # plain object request. Sending it back as If-Match prevents lost updates.
+    response = await client(ctx).get_response(path)
+    existing = response.json()
+    if not isinstance(existing, dict):
+        raise ToolError(f"Could not read {object_type} {handle} before updating")
+    etag = response.headers.get("ETag")
+    current = dict(existing)
+    for field_name in _READ_ONLY_FIELDS | {"_class"}:
+        current.pop(field_name, None)
     if merge:
-        existing = await client(ctx).get_json(path, params={"strip": "false"})
-        if not isinstance(existing, dict):
-            raise ToolError(f"Could not read {object_type} {handle} before updating")
-        for field_name in _READ_ONLY_FIELDS | {"_class"}:
-            existing.pop(field_name, None)
-        obj = _merge(existing, updates)
+        obj = _merge(current, updates)
         obj["_class"] = CLASS_NAMES[object_type]
         obj["handle"] = handle
     else:
         obj = updates
-    payload = await client(ctx).put_json(path, json=obj)
+    if dry_run:
+        return {
+            "dry_run": True,
+            "object_type": object_type,
+            "handle": handle,
+            "changes": _diff(
+                current, {key: value for key, value in obj.items() if key != "_class"}
+            ),
+        }
+    payload = await client(ctx).put_json(
+        path,
+        json=obj,
+        extra_headers={"If-Match": etag} if etag else None,
+    )
     return _summary(payload, object_type, "updated", handle=handle)
 
 
@@ -332,8 +394,11 @@ def _make_create_tool(object_type: WritableObjectType):
             dict[str, Any],
             Field(description="Gramps object fields; see the tool description."),
         ],
+        dry_run: Annotated[
+            bool, Field(description="Validate and preview without writing.")
+        ] = False,
     ) -> dict[str, Any]:
-        return await _create(ctx, object_type, data)
+        return await _create(ctx, object_type, data, dry_run)
 
     return create_tool
 
@@ -355,14 +420,33 @@ def _make_update_tool(object_type: WritableObjectType):
                 )
             ),
         ] = True,
+        dry_run: Annotated[
+            bool,
+            Field(description="Return a structural diff without writing."),
+        ] = False,
     ) -> dict[str, Any]:
-        return await _update(ctx, object_type, handle, data, merge)
+        return await _update(ctx, object_type, handle, data, merge, dry_run)
 
     return update_tool
 
 
-def register_write_tools(mcp: MCPServer) -> None:
-    """Register all write tools. Only call this when writes are enabled."""
+def register_write_tools(
+    mcp: MCPServer,
+    *,
+    toolsets: frozenset[str] = frozenset({"all"}),
+    admin_enabled: bool = False,
+    extra_write_names: frozenset[str] = frozenset(),
+) -> None:
+    """Register write tools allowed by the current toolsets."""
+
+    def enabled(name: str) -> bool:
+        return tool_enabled(
+            name,
+            toolsets=toolsets,
+            writes_enabled=True,
+            admin_enabled=admin_enabled,
+            extra_write_names=set(extra_write_names),
+        )
 
     for object_type in CLASS_NAMES:
         example = _EXAMPLES[object_type]
@@ -381,18 +465,20 @@ def register_write_tools(mcp: MCPServer) -> None:
             f"unless merge=false. Example data: {example} Returns the handle "
             "and Gramps ID."
         )
-        mcp.tool(
-            name=f"gramps_create_{object_type}",
-            title=f"Create {object_type}",
-            description=create_tool.__doc__,
-            annotations=WRITE,
-        )(tool_errors(create_tool))
-        mcp.tool(
-            name=f"gramps_update_{object_type}",
-            title=f"Update {object_type}",
-            description=update_tool.__doc__,
-            annotations=UPDATE,
-        )(tool_errors(update_tool))
+        if enabled(create_tool.__name__):
+            mcp.tool(
+                name=f"gramps_create_{object_type}",
+                title=f"Create {object_type}",
+                description=create_tool.__doc__,
+                annotations=WRITE,
+            )(audit_tool(tool_errors(create_tool)))
+        if enabled(update_tool.__name__):
+            mcp.tool(
+                name=f"gramps_update_{object_type}",
+                title=f"Update {object_type}",
+                description=update_tool.__doc__,
+                annotations=UPDATE,
+            )(audit_tool(tool_errors(update_tool)))
 
     async def gramps_delete_object(
         ctx: Context,
@@ -401,6 +487,10 @@ def register_write_tools(mcp: MCPServer) -> None:
         confirm: Annotated[
             bool,
             Field(description="Must be true after verifying the object handle."),
+        ] = False,
+        interactive_confirm: Annotated[
+            bool,
+            Field(description="Ask the client to confirm interactively."),
         ] = False,
     ) -> dict[str, Any]:
         """Delete one Gramps object. Requires confirm=true."""
@@ -439,6 +529,10 @@ def register_write_tools(mcp: MCPServer) -> None:
             bool,
             Field(description="Must be true after reviewing the transaction."),
         ] = False,
+        interactive_confirm: Annotated[
+            bool,
+            Field(description="Ask the client to confirm interactively."),
+        ] = False,
         force: Annotated[
             bool, Field(description="Undo even if later changes conflict.")
         ] = False,
@@ -464,16 +558,16 @@ def register_write_tools(mcp: MCPServer) -> None:
         title="Delete a Gramps object",
         description=gramps_delete_object.__doc__,
         annotations=DELETE,
-    )(tool_errors(gramps_delete_object))
+    )(audit_tool(tool_errors(gramps_delete_object)))
     mcp.tool(
         name="gramps_upload_media",
         title="Upload a media file",
         description=gramps_upload_media.__doc__,
         annotations=WRITE,
-    )(tool_errors(gramps_upload_media))
+    )(audit_tool(tool_errors(gramps_upload_media)))
     mcp.tool(
         name="gramps_undo_transaction",
         title="Undo a transaction",
         description=gramps_undo_transaction.__doc__,
         annotations=DELETE,
-    )(tool_errors(gramps_undo_transaction))
+    )(audit_tool(tool_errors(gramps_undo_transaction)))

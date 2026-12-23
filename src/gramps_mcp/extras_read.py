@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import base64
 import json
+import mimetypes
+import os
+import uuid
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -105,12 +109,31 @@ async def _download(
     *,
     params: dict[str, Any] | None = None,
     force_text: bool = False,
+    filename: str | None = None,
 ) -> dict[str, Any]:
     runtime = settings(ctx)
     response = await client(ctx).get_response(path, params=params)
-    return _binary_payload(
+    payload = _binary_payload(
         response, runtime.max_download_bytes, force_text=force_text
     )
+    if runtime.download_dir is None:
+        return payload
+    directory = runtime.download_dir
+    directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    name = Path(filename).name if filename else f"gramps-{uuid.uuid4().hex}"
+    if not Path(name).suffix:
+        name += mimetypes.guess_extension(payload["mime_type"]) or ".bin"
+    destination = directory / name
+    if destination.exists():
+        destination = directory / f"{destination.stem}-{uuid.uuid4().hex[:8]}{destination.suffix}"
+    fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(response.content)
+    return {
+        "saved_to": str(destination),
+        "mime_type": payload["mime_type"],
+        "size": payload["size"],
+    }
 
 
 async def gramps_get_person_ydna(
@@ -256,10 +279,15 @@ async def gramps_get_name_formats(ctx: Context) -> dict[str, Any]:
 async def gramps_get_name_groups(
     ctx: Context,
     surname: Annotated[str | None, Field(min_length=1, max_length=200)] = None,
+    group: Annotated[str | None, Field(min_length=1, max_length=200)] = None,
 ) -> dict[str, Any]:
     """List surname-to-group mappings, or look up one surname."""
 
-    if surname:
+    if surname and group:
+        payload = await client(ctx).get_json(
+            f"/api/name-groups/{quote(surname, safe='')}/{quote(group, safe='')}"
+        )
+    elif surname:
         payload = await client(ctx).get_json(
             f"/api/name-groups/{quote(surname, safe='')}"
         )
@@ -470,6 +498,18 @@ async def gramps_get_transaction_users(ctx: Context) -> dict[str, Any]:
     return {"users": await client(ctx).get_json("/api/transactions/history/users/")}
 
 
+async def gramps_check_undo_transaction(
+    ctx: Context,
+    transaction_id: Annotated[int, Field(ge=1)],
+) -> dict[str, Any]:
+    """Check whether a transaction can be undone without conflicts."""
+
+    payload = await client(ctx).get_json(
+        f"/api/transactions/history/{transaction_id}/undo"
+    )
+    return {"transaction_id": transaction_id, "result": payload}
+
+
 async def gramps_get_report(
     ctx: Context,
     report_id: Annotated[
@@ -525,14 +565,19 @@ async def gramps_export_tree(
     params = _params(**(options or {}))
     path = f"/api/exporters/{quote(extension, safe='')}/file"
     if background:
+        await ctx.report_progress(0, 1, "Starting export")
         payload = await client(ctx).post_json(path, params=params)
+        await ctx.report_progress(1, 1, "Export task started")
         return {"extension": extension, "task": payload}
+    await ctx.report_progress(0, 1, "Exporting tree")
     result = await _download(
         ctx,
         path,
         params=params,
         force_text=extension in {"ged", "csv", "json", "xml", "txt"},
+        filename=f"gramps-export.{extension}",
     )
+    await ctx.report_progress(1, 1, "Export complete")
     return {"extension": extension, **result}
 
 
@@ -556,6 +601,7 @@ async def gramps_download_export(
     result = await _download(
         ctx,
         f"/api/exporters/{quote(extension, safe='')}/file/processed/{quote(filename, safe='')}",
+        filename=filename,
     )
     return {"extension": extension, "filename": filename, **result}
 
@@ -596,7 +642,11 @@ async def gramps_download_backup(
 ) -> dict[str, Any]:
     """Download a stored backup archive."""
 
-    result = await _download(ctx, f"/api/backups/{quote(backup_id, safe='')}")
+    result = await _download(
+        ctx,
+        f"/api/backups/{quote(backup_id, safe='')}",
+        filename=f"backup-{backup_id}.tar",
+    )
     return {"backup_id": backup_id, **result}
 
 
@@ -609,6 +659,7 @@ async def gramps_get_media_file(
         ctx,
         f"/api/media/{quote(handle, safe='')}/file",
         params=_params(download=download),
+        filename=f"media-{handle}",
     )
     return {"handle": handle, **result}
 
@@ -634,6 +685,7 @@ async def gramps_get_media_thumbnail(
         ctx,
         f"/api/media/{quote(handle, safe='')}/thumbnail/{size}",
         params=_params(square=square),
+        filename=f"media-{handle}-thumbnail-{size}",
     )
     return {"handle": handle, "size": size, **result}
 
@@ -657,6 +709,7 @@ async def gramps_get_media_cropped(
         ctx,
         f"/api/media/{quote(handle, safe='')}/cropped/{x1}/{y1}/{x2}/{y2}{suffix}",
         params=_params(square=square),
+        filename=f"media-{handle}-crop",
     )
     return {"handle": handle, "crop": [x1, y1, x2, y2], **result}
 
@@ -677,6 +730,7 @@ async def gramps_get_media_tile(
         ctx,
         f"/api/media/{quote(handle, safe='')}/tile/{z}/{x}/{y}",
         params=_params(max_zoom=max_zoom),
+        filename=f"media-{handle}-tile-{z}-{x}-{y}",
     )
     return {"handle": handle, "tile": [z, x, y], **result}
 
@@ -696,7 +750,9 @@ async def gramps_download_media_archive(
     """Download a generated media archive."""
 
     result = await _download(
-        ctx, f"/api/media/archive/{quote(filename, safe='')}"
+        ctx,
+        f"/api/media/archive/{quote(filename, safe='')}",
+        filename=filename,
     )
     return {"filename": filename, **result}
 
@@ -788,6 +844,7 @@ EXTRA_READ_TOOLS = [
     gramps_get_tree_config,
     gramps_get_transaction,
     gramps_get_transaction_users,
+    gramps_check_undo_transaction,
     gramps_get_report,
     gramps_list_exporters,
     gramps_get_exporter,
@@ -832,6 +889,7 @@ EXTRA_READ_TITLES = {
     "gramps_get_tree_config": "Get tree configuration",
     "gramps_get_transaction": "Get a transaction",
     "gramps_get_transaction_users": "List transaction users",
+    "gramps_check_undo_transaction": "Check if a transaction can be undone",
     "gramps_get_report": "Get report details",
     "gramps_list_exporters": "List export formats",
     "gramps_get_exporter": "Get export format details",

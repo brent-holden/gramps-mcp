@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+from .shared import CLASS_NAMES
+
+BASE_WRITE_TOOL_NAMES = {
+    f"gramps_{operation}_{object_type}"
+    for object_type in CLASS_NAMES
+    for operation in ("create", "update")
+} | {
+    "gramps_delete_object",
+    "gramps_upload_media",
+    "gramps_undo_transaction",
+}
+
+ADMIN_TOOL_NAMES = {
+    "gramps_list_backups",
+    "gramps_download_backup",
+    "gramps_get_tree_config",
+    "gramps_import_file",
+    "gramps_restore_file",
+    "gramps_upload_media_archive_zip",
+    "gramps_create_backup",
+    "gramps_delete_backup",
+    "gramps_restore_backup",
+    "gramps_restore_uploaded_backup",
+    "gramps_reindex_search",
+    "gramps_update_researcher",
+    "gramps_create_tree",
+    "gramps_update_tree",
+    "gramps_set_tree_enabled",
+    "gramps_repair_tree",
+    "gramps_migrate_tree",
+    "gramps_set_tree_config",
+}
+
+CORE_TOOL_NAMES = {
+    "gramps_search",
+    "gramps_list",
+    "gramps_get",
+    "gramps_query",
+    "gramps_query_people",
+    "gramps_filter",
+    "gramps_get_tree_stats",
+    "gramps_get_types",
+    "gramps_get_metadata",
+    "gramps_get_researcher",
+    "gramps_get_server_metadata",
+    "gramps_list_tasks",
+    "gramps_get_task",
+    "gramps_wait_for_task",
+    "gramps_list_trees",
+    "gramps_get_tree",
+    "gramps_get_transaction",
+    "gramps_get_transaction_users",
+    "gramps_get_report",
+    "gramps_list_reports",
+    "gramps_get_capabilities",
+}
+
+MEDIA_MARKERS = (
+    "media",
+    "ocr",
+    "thumbnail",
+    "cropped",
+    "tile",
+    "faces",
+)
+
+
+def category_for(
+    tool_name: str, extra_write_names: set[str] | frozenset[str]
+) -> str:
+    if tool_name in ADMIN_TOOL_NAMES:
+        return "admin"
+    if any(marker in tool_name for marker in MEDIA_MARKERS):
+        return "media"
+    if tool_name in BASE_WRITE_TOOL_NAMES or tool_name in extra_write_names:
+        return "writes"
+    if tool_name in CORE_TOOL_NAMES:
+        return "core"
+    return "research"
+
+
+def tool_enabled(
+    tool_name: str,
+    *,
+    toolsets: frozenset[str],
+    writes_enabled: bool,
+    admin_enabled: bool,
+    extra_write_names: set[str] | frozenset[str],
+) -> bool:
+    """Return whether a tool should be registered for this configuration."""
+
+    is_write = (
+        tool_name in BASE_WRITE_TOOL_NAMES or tool_name in extra_write_names
+    )
+    if is_write:
+        if not writes_enabled:
+            return False
+        if tool_name in ADMIN_TOOL_NAMES and not admin_enabled:
+            return False
+    if "all" in toolsets:
+        return True
+    categories = {category_for(tool_name, extra_write_names)}
+    if is_write:
+        categories.add("writes")
+        if tool_name in ADMIN_TOOL_NAMES:
+            categories.add("admin")
+    return bool(categories & toolsets)

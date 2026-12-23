@@ -71,6 +71,7 @@ class GrampsClient:
             if response.status_code != 429:
                 return response
             await asyncio.sleep(self._retry_delay(response, attempt))
+        assert response is not None
         return response
 
     async def _throttle(self) -> None:
@@ -104,6 +105,7 @@ class GrampsClient:
             404: "Not found",
             405: "Operation not allowed",
             409: "Conflict",
+            412: "Resource changed since it was read",
             422: "Invalid request",
             429: "Rate limited by Gramps Web",
         }
@@ -235,8 +237,16 @@ class GrampsClient:
         response = await self._request("POST", path, json=json, params=params)
         return self._decode(response)
 
-    async def put_json(self, path: str, *, json: Any) -> Any:
-        response = await self._request("PUT", path, json=json)
+    async def put_json(
+        self,
+        path: str,
+        *,
+        json: Any,
+        extra_headers: dict[str, str] | None = None,
+    ) -> Any:
+        response = await self._request(
+            "PUT", path, json=json, extra_headers=extra_headers
+        )
         return self._decode(response)
 
     async def delete_json(
