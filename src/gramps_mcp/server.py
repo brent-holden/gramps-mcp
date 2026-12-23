@@ -22,6 +22,7 @@ from .extras_read import EXTRA_READ_TITLES, EXTRA_READ_TOOLS
 from .extras_write import EXTRA_WRITE_TOOL_NAMES
 from .quality import QUALITY_TITLES, QUALITY_TOOLS
 from .resources import register_resources
+from .review import register_review_tools
 from .formatting import summarize_items, summarize_object
 from .extras_write import register_extra_write_tools
 from .config import load_settings, writes_enabled
@@ -44,6 +45,7 @@ from .shared import (
     Sort,
     client,
     pagination,
+    settings,
     tool_errors,
 )
 from .toolsets import tool_enabled
@@ -854,11 +856,16 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
     """Report server version, enabled toolsets, and write/admin gates."""
 
     config = ctx.request_context.lifespan_context.get("server_config", {})
+    runtime = settings(ctx)
     return {
         "server_version": __version__,
         "writes_enabled": bool(config.get("writes_enabled")),
         "admin_enabled": bool(config.get("admin_enabled")),
         "toolsets": config.get("toolsets", []),
+        "review": {
+            "directory": str(runtime.review_dir),
+            "actor": runtime.review_actor,
+        },
     }
 
 
@@ -999,6 +1006,12 @@ def build_server(
                 annotations=READ_ONLY,
             )(tool_errors(func))
     register_resources(server)
+    register_review_tools(
+        server,
+        toolsets=selected_toolsets,
+        writes_enabled=writes,
+        admin_enabled=admin,
+    )
     if writes:
         register_write_tools(
             server,

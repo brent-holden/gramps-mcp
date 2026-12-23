@@ -24,7 +24,7 @@ from .shared import (
     tool_errors,
 )
 from .toolsets import ADMIN_TOOL_NAMES, tool_enabled
-from .writes import _normalize
+from .writes import ETagConflictError, _normalize
 
 MergeType = Literal[
     "person",
@@ -88,6 +88,58 @@ def _change_summary(payload: Any) -> dict[str, Any]:
     return {"result": payload}
 
 
+async def _merge_objects(
+    ctx: Context,
+    object_type: MergeType,
+    phoenix_handle: str,
+    titanic_handle: str,
+    *,
+    family_merger: bool = True,
+    phoenix_father_handle: str | None = None,
+    phoenix_mother_handle: str | None = None,
+    expected_phoenix_etag: str | None = None,
+    expected_titanic_etag: str | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Merge two records, optionally preflighting their captured ETags."""
+
+    if phoenix_handle == titanic_handle:
+        raise ToolError("Phoenix and titanic handles must be different")
+    if not force:
+        for handle, expected in (
+            (phoenix_handle, expected_phoenix_etag),
+            (titanic_handle, expected_titanic_etag),
+        ):
+            if expected is None:
+                continue
+            response = await client(ctx).get_response(
+                f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+            )
+            actual = response.headers.get("ETag")
+            if actual != expected:
+                raise ETagConflictError(object_type, handle, expected, actual)
+    path = (
+        f"/api/{OBJECT_PATHS[object_type]}/{quote(phoenix_handle, safe='')}"
+        f"/merge/{quote(titanic_handle, safe='')}"
+    )
+    body: dict[str, Any] | None = None
+    if object_type == "person":
+        body = {"family_merger": family_merger}
+    elif object_type == "family":
+        body = _params(
+            phoenix_father_handle=phoenix_father_handle,
+            phoenix_mother_handle=phoenix_mother_handle,
+        )
+    payload = await client(ctx).post_json(path, json=body)
+    return {
+        "operation": "merged",
+        "object_type": object_type,
+        "phoenix_handle": phoenix_handle,
+        "titanic_handle": titanic_handle,
+        **_change_summary(payload),
+    }
+
+
 async def gramps_merge_objects(
     ctx: Context,
     object_type: MergeType,
@@ -113,26 +165,15 @@ async def gramps_merge_objects(
     """Merge two records; phoenix survives and titanic is deleted."""
 
     _require_confirm(confirm, "Merge")
-    path = (
-        f"/api/{OBJECT_PATHS[object_type]}/{quote(phoenix_handle, safe='')}"
-        f"/merge/{quote(titanic_handle, safe='')}"
+    return await _merge_objects(
+        ctx,
+        object_type,
+        phoenix_handle,
+        titanic_handle,
+        family_merger=family_merger,
+        phoenix_father_handle=phoenix_father_handle,
+        phoenix_mother_handle=phoenix_mother_handle,
     )
-    body: dict[str, Any] | None = None
-    if object_type == "person":
-        body = {"family_merger": family_merger}
-    elif object_type == "family":
-        body = _params(
-            phoenix_father_handle=phoenix_father_handle,
-            phoenix_mother_handle=phoenix_mother_handle,
-        )
-    payload = await client(ctx).post_json(path, json=body)
-    return {
-        "operation": "merged",
-        "object_type": object_type,
-        "phoenix_handle": phoenix_handle,
-        "titanic_handle": titanic_handle,
-        **_change_summary(payload),
-    }
 
 
 async def gramps_set_bookmark(

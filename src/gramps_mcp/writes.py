@@ -35,6 +35,26 @@ _READ_ONLY_FIELDS = {
     "soundex",
 }
 
+class ETagConflictError(ToolError):
+    """The object changed after a proposal or caller captured its ETag."""
+
+    def __init__(
+        self,
+        object_type: str,
+        handle: str,
+        expected: str | None,
+        actual: str | None,
+    ):
+        self.object_type = object_type
+        self.handle = handle
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"{object_type} {handle} changed since it was read "
+            f"(expected ETag {expected or 'none'}, current {actual or 'none'})."
+        )
+
+
 _EXAMPLES: dict[str, str] = {
     "person": (
         '{"given_name": "Ada", "surname": "Lovelace", "gender": "female"} '
@@ -278,6 +298,9 @@ async def _update(
     data: dict[str, Any],
     merge: bool,
     dry_run: bool = False,
+    *,
+    expected_etag: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     updates = _normalize(data, object_type, handle)
     path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
@@ -288,6 +311,8 @@ async def _update(
     if not isinstance(existing, dict):
         raise ToolError(f"Could not read {object_type} {handle} before updating")
     etag = response.headers.get("ETag")
+    if expected_etag is not None and not force and etag != expected_etag:
+        raise ETagConflictError(object_type, handle, expected_etag, etag)
     current = dict(existing)
     for field_name in _READ_ONLY_FIELDS | {"_class"}:
         current.pop(field_name, None)

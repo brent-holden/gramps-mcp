@@ -7,6 +7,10 @@ import pytest
 from mcp import Client
 
 from gramps_mcp.server import READ_TOOLS, mcp
+from gramps_mcp.review import (
+    REVIEW_LOCAL_WRITE_TOOL_NAMES,
+    REVIEW_READ_TOOL_NAMES,
+)
 
 CONFIG_PATH = Path(
     os.environ.get("GRAMPS_MCP_CONFIG", "~/.config/gramps-mcp/gramps.env")
@@ -34,12 +38,15 @@ async def test_tools_are_deterministic_and_read_only(client):
     first = await client.list_tools()
     second = await client.list_tools()
     assert [tool.name for tool in first.tools] == [tool.name for tool in second.tools]
-    assert {tool.name for tool in first.tools} == {
-        func.__name__ for func in READ_TOOLS
-    }
+    assert {tool.name for tool in first.tools} == (
+        {func.__name__ for func in READ_TOOLS}
+        | REVIEW_READ_TOOL_NAMES
+        | REVIEW_LOCAL_WRITE_TOOL_NAMES
+    )
+    local_writes = REVIEW_LOCAL_WRITE_TOOL_NAMES
     for tool in first.tools:
         assert tool.input_schema["type"] == "object"
-        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.read_only_hint is (tool.name not in local_writes)
         assert tool.annotations.destructive_hint is False
 
 

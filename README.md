@@ -5,14 +5,14 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 access to a family tree: search, query, relationships, timelines, ancestors,
 descendants, reports, DNA matches, change history, exports, backups, media
 processing, and more. The server covers the Gramps Web API broadly, including
-70 read/analysis tools and 55 write tools. Write tools are **disabled by
+79 read/analysis tools and 56 write tools. Write tools are **disabled by
 default**.
 
 ## Why this server?
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **70 read + 55 opt-in write = 125** | 16 documented tools |
+| Tools | **79 read + 56 opt-in write = 135** | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
 | Search and retrieval | Full-text search, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
 | Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
@@ -95,7 +95,7 @@ Both gates must be enabled for those tools. To reduce tool overload, select
 only the categories a client needs:
 
 ```dotenv
-# all (default), core, research, media, writes, admin
+# all (default), core, research, media, writes, review, admin
 GRAMPS_MCP_TOOLSETS=core,research
 ```
 
@@ -173,7 +173,7 @@ mcp_servers:
     timeout: 30
 ```
 
-Verify with `hermes mcp test gramps`; Hermes should report **70 tools** with
+Verify with `hermes mcp test gramps`; Hermes should report **79 tools** with
 the read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
@@ -290,6 +290,19 @@ For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 | `gramps_get_data_quality_report` | Run verification and return parsed findings |
 | `gramps_check_undo_transaction` | Check whether a transaction can be undone cleanly |
 | `gramps_get_capabilities` | Report server version, toolsets, and write/admin gates |
+| `gramps_list_proposals` | List local change proposals and review-queue counts |
+| `gramps_get_proposal` | Inspect a proposal, its preview, comments, and history |
+| `gramps_get_change_feed` | Poll Gramps transaction history with a cursor |
+| `gramps_propose_create` | Propose a new record without modifying the tree |
+| `gramps_propose_update` | Propose an update with an ETag-backed diff preview |
+| `gramps_propose_merge` | Propose a merge with both records' ETags captured |
+| `gramps_comment_proposal` | Add a local comment to a proposal |
+| `gramps_approve_proposal` | Mark a proposal approved for application |
+| `gramps_reject_proposal` | Reject a proposal |
+
+The `gramps_propose_*`, comment, approve, and reject tools are local workflow
+actions: they work with the read-only server but are annotated as writes
+because they change local review state, not the Gramps tree.
 
 All read tools are annotated read-only and idempotent.
 
@@ -344,6 +357,7 @@ Additional write tools:
 | `gramps_create_source_and_citation` | Create a source and citation, optionally attached |
 | `gramps_attach_note` | Create a note and attach it to any object |
 | `gramps_attach_media` | Attach existing media to any object |
+| `gramps_apply_proposal` | Apply an approved proposal; requires write access and confirmation |
 
 The write tools accept native Gramps object dictionaries, with a few friendly
 aliases such as `given_name`/`surname`, `text` for notes, `name` for places,
@@ -418,6 +432,42 @@ Native filter rules:
   }
 }
 ```
+
+## Review proposals
+
+The `review` toolset adds a local, file-backed review workflow. It lets an AI
+propose changes without modifying the tree, then have a human or another
+agent approve and apply them.
+
+```text
+gramps_propose_update(object_type="person", handle="...", data={"surname": "Byron"})
+gramps_list_proposals(status="pending")
+gramps_get_proposal(proposal_id="prop_...", check_current=true)
+gramps_approve_proposal(proposal_id="prop_...")
+gramps_apply_proposal(proposal_id="prop_...", confirm=true)
+```
+
+- Proposal creation, comments, approval, and rejection work with the
+  **read-only** server. `gramps_apply_proposal` requires
+  `GRAMPS_MCP_ENABLE_WRITES=true`.
+- Update proposals capture the object's ETag and a structural diff. Apply
+  refuses to overwrite a record that changed after the proposal was created;
+  `force=true` explicitly overrides that check.
+- Merge proposals capture both records' ETags and preflight them before
+  calling the merge endpoint.
+- Proposal files live in `GRAMPS_MCP_REVIEW_DIR` (default
+  `~/.local/state/gramps-mcp/reviews`), mode `0700`, with files mode `0600`.
+  Each file has a SHA-256 integrity hash.
+- `gramps_get_change_feed` polls transaction history. Use `after_id` and the
+  returned `next_after_id` as a cursor.
+- Resources: `gramps://review-queue/{status}` and
+  `gramps://recent-changes/{after_id}`.
+
+**Honest limitation:** this is a local, single-host workflow, not a
+multi-user authorization system. Actor names are labels, not authenticated
+identities. Anyone who can call a write-enabled server can apply proposals or
+use the direct write tools. Approval is a workflow marker, not a security
+boundary.
 
 ## API coverage
 
@@ -590,7 +640,7 @@ GRAMPS_MCP_LIVE_TESTS=1 GRAMPS_MCP_LIVE_WRITE_TESTS=1 \
   .venv/bin/python -m pytest tests/test_live_regression.py -q
 ```
 
-Current status: **40 tests passing, 4 live tests skipped by default**, plus
+Current status: **57 tests passing, 8 live tests skipped by default**, plus
 live read and write sweeps against Gramps Web 3.27.2 and a seeded disposable
 integration stack.
 

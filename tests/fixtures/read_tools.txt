@@ -1,4 +1,6 @@
+gramps_approve_proposal
 gramps_check_undo_transaction
+gramps_comment_proposal
 gramps_download_backup
 gramps_download_export
 gramps_download_media_archive
@@ -12,6 +14,7 @@ gramps_get
 gramps_get_ancestors
 gramps_get_bookmarks
 gramps_get_capabilities
+gramps_get_change_feed
 gramps_get_common_ancestors
 gramps_get_custom_filters
 gramps_get_data_quality_report
@@ -40,6 +43,7 @@ gramps_get_people_timeline
 gramps_get_person_timeline
 gramps_get_person_ydna
 gramps_get_place_coordinates
+gramps_get_proposal
 gramps_get_recent_changes
 gramps_get_relationship
 gramps_get_relationship_paths
@@ -58,12 +62,17 @@ gramps_list
 gramps_list_backups
 gramps_list_exporters
 gramps_list_importers
+gramps_list_proposals
 gramps_list_reports
 gramps_list_tasks
 gramps_list_trees
 gramps_parse_dna_match
+gramps_propose_create
+gramps_propose_merge
+gramps_propose_update
 gramps_query
 gramps_query_people
+gramps_reject_proposal
 gramps_search
 gramps_translate
 gramps_verify_tree

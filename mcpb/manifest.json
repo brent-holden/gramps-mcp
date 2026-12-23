@@ -28,7 +28,9 @@
         "GRAMPS_ACCESS_TOKEN": "${user_config.access_token}",
         "GRAMPS_MCP_ENABLE_WRITES": "${user_config.enable_writes}",
         "GRAMPS_MCP_ENABLE_ADMIN": "${user_config.enable_admin}",
-        "GRAMPS_MCP_TOOLSETS": "${user_config.toolsets}"
+        "GRAMPS_MCP_TOOLSETS": "${user_config.toolsets}",
+        "GRAMPS_MCP_REVIEW_DIR": "${user_config.review_dir}",
+        "GRAMPS_MCP_REVIEW_ACTOR": "${user_config.review_actor}"
       }
     }
   },
@@ -77,8 +79,22 @@
     "toolsets": {
       "type": "string",
       "title": "Toolsets",
-      "description": "Comma-delimited tool categories: all, core, research, media, writes, admin.",
+      "description": "Comma-delimited tool categories: all, core, research, media, writes, review, admin.",
       "default": "all",
+      "required": false
+    },
+    "review_dir": {
+      "type": "directory",
+      "title": "Review directory",
+      "description": "Local directory for proposed-change review records.",
+      "default": "${HOME}/.local/state/gramps-mcp/reviews",
+      "required": false
+    },
+    "review_actor": {
+      "type": "string",
+      "title": "Review actor label",
+      "description": "Local label recorded on proposals and decisions. Not an authenticated identity.",
+      "default": "local",
       "required": false
     }
   },

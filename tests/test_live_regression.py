@@ -188,3 +188,178 @@ async def test_write_round_trip():
                 {"object_type": "note", "handle": handle, "confirm": True},
             )
             assert deleted.is_error is False
+
+@pytest.mark.anyio
+async def test_proposal_creation_is_available_read_only(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_REVIEW_DIR", str(tmp_path / "reviews"))
+    async with Client(build_server(enable_writes=False)) as client:
+        tools = {tool.name for tool in (await client.list_tools()).tools}
+        assert "gramps_propose_create" in tools
+        assert "gramps_apply_proposal" not in tools
+
+        created = await client.call_tool(
+            "gramps_propose_create",
+            {
+                "object_type": "note",
+                "data": {"text": "Read-only proposal", "type": "Research"},
+            },
+        )
+        assert created.is_error is False
+        assert created.structured_content["proposal"]["status"] == "pending"
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_proposal_review_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_REVIEW_DIR", str(tmp_path / "reviews"))
+    async with Client(build_server(enable_writes=False)) as client:
+        created = await client.call_tool(
+            "gramps_propose_create",
+            {
+                "object_type": "note",
+                "data": {"text": "Proposed note", "type": "Research"},
+            },
+        )
+        assert created.is_error is False
+        proposal_id = created.structured_content["proposal"]["id"]
+
+    handle = None
+    async with Client(build_server(enable_writes=True)) as client:
+        try:
+            approved = await client.call_tool(
+                "gramps_approve_proposal", {"proposal_id": proposal_id}
+            )
+            assert approved.is_error is False
+            applied = await client.call_tool(
+                "gramps_apply_proposal",
+                {"proposal_id": proposal_id, "confirm": True},
+            )
+            assert applied.is_error is False
+            handle = applied.structured_content["result"]["handle"]
+            fetched = await client.call_tool(
+                "gramps_get", {"object_type": "note", "handle": handle}
+            )
+            assert fetched.is_error is False
+            assert "Proposed note" in str(fetched.structured_content)
+        finally:
+            if handle:
+                await client.call_tool(
+                    "gramps_delete_object",
+                    {"object_type": "note", "handle": handle, "confirm": True},
+                )
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_update_proposal_conflict_and_force(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_REVIEW_DIR", str(tmp_path / "reviews"))
+    async with Client(build_server(enable_writes=True)) as client:
+        created = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": "original", "type": "Research"}},
+        )
+        assert created.is_error is False
+        handle = created.structured_content["handle"]
+        try:
+            async with Client(build_server(enable_writes=False)) as reader:
+                proposal = await reader.call_tool(
+                    "gramps_propose_update",
+                    {
+                        "object_type": "note",
+                        "handle": handle,
+                        "data": {"text": "reviewed"},
+                    },
+                )
+                assert proposal.is_error is False
+                proposal_id = proposal.structured_content["proposal"]["id"]
+
+            changed = await client.call_tool(
+                "gramps_update_note",
+                {"handle": handle, "data": {"text": "changed elsewhere"}},
+            )
+            assert changed.is_error is False
+
+            await client.call_tool(
+                "gramps_approve_proposal", {"proposal_id": proposal_id}
+            )
+            conflict = await client.call_tool(
+                "gramps_apply_proposal",
+                {"proposal_id": proposal_id, "confirm": True},
+            )
+            assert conflict.is_error is True
+
+            forced = await client.call_tool(
+                "gramps_apply_proposal",
+                {
+                    "proposal_id": proposal_id,
+                    "confirm": True,
+                    "force": True,
+                },
+            )
+            assert forced.is_error is False
+            fetched = await client.call_tool(
+                "gramps_get", {"object_type": "note", "handle": handle}
+            )
+            assert "reviewed" in str(fetched.structured_content)
+        finally:
+            await client.call_tool(
+                "gramps_delete_object",
+                {"object_type": "note", "handle": handle, "confirm": True},
+            )
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_merge_proposal_round_trip(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_REVIEW_DIR", str(tmp_path / "reviews"))
+    async with Client(build_server(enable_writes=True)) as client:
+        first = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": "merge phoenix", "type": "Research"}},
+        )
+        second = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": "merge titanic", "type": "Research"}},
+        )
+        phoenix = first.structured_content["handle"]
+        titanic = second.structured_content["handle"]
+        try:
+            async with Client(build_server(enable_writes=False)) as reader:
+                proposal = await reader.call_tool(
+                    "gramps_propose_merge",
+                    {
+                        "object_type": "note",
+                        "phoenix_handle": phoenix,
+                        "titanic_handle": titanic,
+                    },
+                )
+                assert proposal.is_error is False
+                proposal_id = proposal.structured_content["proposal"]["id"]
+
+            await client.call_tool(
+                "gramps_approve_proposal", {"proposal_id": proposal_id}
+            )
+            applied = await client.call_tool(
+                "gramps_apply_proposal",
+                {"proposal_id": proposal_id, "confirm": True},
+            )
+            assert applied.is_error is False
+            missing = await client.call_tool(
+                "gramps_get", {"object_type": "note", "handle": titanic}
+            )
+            assert missing.is_error is True
+        finally:
+            for handle in (phoenix, titanic):
+                await client.call_tool(
+                    "gramps_delete_object",
+                    {"object_type": "note", "handle": handle, "confirm": True},
+                )

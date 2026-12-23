@@ -108,6 +108,15 @@ GrampsId = Annotated[
         description="User-managed Gramps ID, e.g. I0000000000.",
     ),
 ]
+ProposalId = Annotated[
+    str,
+    Field(
+        min_length=21,
+        max_length=21,
+        pattern=r"^prop_[0-9a-f]{16}$",
+        description="Proposal ID returned by a proposal tool.",
+    ),
+]
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
@@ -131,6 +140,12 @@ DELETE = ToolAnnotations(
     read_only_hint=False,
     destructive_hint=True,
     idempotent_hint=True,
+    open_world_hint=False,
+)
+LOCAL_WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
     open_world_hint=False,
 )
 

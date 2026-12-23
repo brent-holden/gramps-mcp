@@ -9,9 +9,11 @@ read -r -a COMPOSE <<< "${COMPOSE:-docker compose}"
 COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.integration.yml}"
 USERNAME="integration-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
 PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+REVIEW_DIR="$(mktemp -d)"
 
 cleanup() {
   "${COMPOSE[@]}" -f "$COMPOSE_FILE" down -v >/dev/null 2>&1 || true
+  rm -rf "$REVIEW_DIR"
 }
 trap cleanup EXIT
 
@@ -46,6 +48,8 @@ export GRAMPS_MCP_LIVE_WRITE_TESTS=1
 export GRAMPS_MCP_ENABLE_WRITES=true
 export GRAMPS_MCP_ENABLE_ADMIN=true
 export GRAMPS_MCP_LOG_LEVEL=WARNING
+export GRAMPS_MCP_REVIEW_DIR="$REVIEW_DIR"
+export GRAMPS_MCP_REVIEW_ACTOR=integration-test
 
 "$PYTHON" - <<'PY'
 import os

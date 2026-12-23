@@ -11,6 +11,11 @@ from gramps_mcp.client import GrampsClient
 from gramps_mcp.server import READ_TOOLS, build_server
 from gramps_mcp.extras_write import EXTRA_WRITE_TOOLS
 from gramps_mcp.workflows import WORKFLOW_TOOL_NAMES
+from gramps_mcp.review import (
+    REVIEW_LOCAL_WRITE_TOOL_NAMES,
+    REVIEW_READ_TOOL_NAMES,
+    REVIEW_WRITE_TOOL_NAMES,
+)
 from gramps_mcp.shared import CLASS_NAMES
 import gramps_mcp.server as server_module
 
@@ -70,8 +75,13 @@ def test_write_tools_are_opt_in(gramps_env):
         "gramps_undo_transaction",
         *(func.__name__ for func in EXTRA_WRITE_TOOLS),
         *WORKFLOW_TOOL_NAMES,
+        *REVIEW_WRITE_TOOL_NAMES,
     }
-    assert read_only == {func.__name__ for func in READ_TOOLS}
+    assert read_only == (
+        {func.__name__ for func in READ_TOOLS}
+        | REVIEW_READ_TOOL_NAMES
+        | REVIEW_LOCAL_WRITE_TOOL_NAMES
+    )
     assert with_writes - read_only == expected_writes
     assert not any(name.startswith("gramps_create_") for name in read_only)
     assert "gramps_delete_object" not in read_only
@@ -90,8 +100,12 @@ async def test_read_tools_are_annotated_read_only(gramps_env, monkeypatch):
         tools = await client.list_tools()
         assert tools.tools
         for tool in tools.tools:
-            assert tool.annotations.read_only_hint is True
-            assert tool.annotations.destructive_hint is False
+            if tool.name in REVIEW_LOCAL_WRITE_TOOL_NAMES:
+                assert tool.annotations.read_only_hint is False
+                assert tool.annotations.destructive_hint is False
+            else:
+                assert tool.annotations.read_only_hint is True
+                assert tool.annotations.destructive_hint is False
 
 
 @pytest.mark.anyio

@@ -51,6 +51,8 @@ async def _check() -> dict[str, Any]:
         "import_root": str(settings.import_root) if settings.import_root else None,
         "download_dir": str(settings.download_dir) if settings.download_dir else None,
         "audit_log": str(settings.audit_log) if settings.audit_log else None,
+        "review_dir": str(settings.review_dir),
+        "review_actor": settings.review_actor,
     }
 
 

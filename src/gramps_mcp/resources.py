@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
+
 from mcp.server.mcpserver import Context, MCPServer
 
 from .shared import client
@@ -147,6 +149,64 @@ def register_resources(mcp: MCPServer) -> None:
     )
     async def custom_filters(namespace: str, ctx: Context) -> str:
         payload = await client(ctx).get_json(f"/api/filters/{namespace}")
+        return json.dumps(payload, indent=2)
+
+    @mcp.resource(
+        "gramps://review-queue/{status}",
+        name="Review queue",
+        description=(
+            "Change proposals by status: active, all, pending, approved, "
+            "applying, applied, rejected, failed, or conflict."
+        ),
+        mime_type="application/json",
+    )
+    async def review_queue(status: str, ctx: Context) -> str:
+        from .review import _store, _summary
+
+        proposals, skipped = _store(ctx).list_all()
+        counts: dict[str, int] = {}
+        for proposal in proposals:
+            counts[proposal.status] = counts.get(proposal.status, 0) + 1
+        if status == "active":
+            selected = [
+                proposal
+                for proposal in proposals
+                if proposal.status
+                in {"pending", "approved", "applying", "conflict", "failed"}
+            ]
+        elif status == "all":
+            selected = proposals
+        else:
+            selected = [
+                proposal for proposal in proposals if proposal.status == status
+            ]
+        selected.sort(key=lambda item: item.updated_at, reverse=True)
+        return json.dumps(
+            {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "status": status,
+                "counts": counts,
+                "total": len(selected),
+                "items": [_summary(proposal) for proposal in selected],
+                "skipped_files": skipped,
+            },
+            indent=2,
+        )
+
+    @mcp.resource(
+        "gramps://recent-changes/{after_id}",
+        name="Recent changes",
+        description=(
+            "Recent Gramps transactions. Use after_id=0 for the latest page, "
+            "then poll with the returned next_after_id."
+        ),
+        mime_type="application/json",
+    )
+    async def recent_changes(after_id: str, ctx: Context) -> str:
+        from .review import gramps_get_change_feed
+
+        cursor = int(after_id) if after_id.isdigit() and int(after_id) > 0 else None
+        payload = await gramps_get_change_feed(ctx, after_id=cursor)
         return json.dumps(payload, indent=2)
 
     @mcp.prompt(

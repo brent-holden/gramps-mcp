@@ -33,6 +33,26 @@ ADMIN_TOOL_NAMES = {
     "gramps_set_tree_config",
 }
 
+REVIEW_READ_TOOL_NAMES = {
+    "gramps_list_proposals",
+    "gramps_get_proposal",
+    "gramps_get_change_feed",
+}
+REVIEW_LOCAL_WRITE_TOOL_NAMES = {
+    "gramps_propose_create",
+    "gramps_propose_update",
+    "gramps_propose_merge",
+    "gramps_comment_proposal",
+    "gramps_approve_proposal",
+    "gramps_reject_proposal",
+}
+REVIEW_WRITE_TOOL_NAMES = {"gramps_apply_proposal"}
+REVIEW_TOOL_NAMES = (
+    REVIEW_READ_TOOL_NAMES
+    | REVIEW_LOCAL_WRITE_TOOL_NAMES
+    | REVIEW_WRITE_TOOL_NAMES
+)
+
 CORE_TOOL_NAMES = {
     "gramps_search",
     "gramps_list",
@@ -72,6 +92,8 @@ def category_for(
 ) -> str:
     if tool_name in ADMIN_TOOL_NAMES:
         return "admin"
+    if tool_name in REVIEW_TOOL_NAMES:
+        return "review"
     if any(marker in tool_name for marker in MEDIA_MARKERS):
         return "media"
     if tool_name in BASE_WRITE_TOOL_NAMES or tool_name in extra_write_names:
@@ -92,7 +114,9 @@ def tool_enabled(
     """Return whether a tool should be registered for this configuration."""
 
     is_write = (
-        tool_name in BASE_WRITE_TOOL_NAMES or tool_name in extra_write_names
+        tool_name in BASE_WRITE_TOOL_NAMES
+        or tool_name in extra_write_names
+        or tool_name in REVIEW_WRITE_TOOL_NAMES
     )
     if is_write:
         if not writes_enabled:

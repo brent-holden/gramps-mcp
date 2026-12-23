@@ -36,6 +36,13 @@ _SAFE_ARGUMENTS = {
     "format",
     "lang",
     "file_path",
+    "proposal_id",
+    "status",
+    "actor",
+    "after_id",
+    "before_id",
+    "include_changes",
+    "check_current",
 }
 
 

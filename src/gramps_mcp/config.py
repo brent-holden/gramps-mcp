@@ -86,6 +86,8 @@ class Settings:
     http_token: str | None = field(default=None, repr=False)
     http_issuer_url: str = "http://127.0.0.1:8000"
     http_resource_url: str = "http://127.0.0.1:8000"
+    review_dir: Path = Path("~/.local/state/gramps-mcp/reviews")
+    review_actor: str = "local"
 
     @property
     def has_credentials(self) -> bool:
@@ -125,6 +127,18 @@ def load_settings() -> Settings:
         else None
     )
     http_token, http_issuer, http_resource = http_auth_config()
+    review_dir_value = os.environ.get("GRAMPS_MCP_REVIEW_DIR")
+    if review_dir_value:
+        review_dir = Path(review_dir_value).expanduser()
+    else:
+        state_home = Path(
+            os.environ.get("XDG_STATE_HOME", "~/.local/state")
+        ).expanduser()
+        review_dir = state_home / "gramps-mcp" / "reviews"
+    review_actor = (
+        os.environ.get("GRAMPS_MCP_REVIEW_ACTOR", "local").strip()[:100]
+        or "local"
+    )
 
     settings = Settings(
         api_url=api_url,
@@ -152,6 +166,8 @@ def load_settings() -> Settings:
         http_token=http_token,
         http_issuer_url=http_issuer,
         http_resource_url=http_resource,
+        review_dir=review_dir,
+        review_actor=review_actor,
     )
     if not settings.has_credentials:
         raise ValueError(
