@@ -104,6 +104,39 @@ async def test_read_gramps_tree_exposes_truncation_issue():
     )
     snapshot = await read_gramps_tree(client, max_objects=1)
     assert len(snapshot.records) == 1
-    assert any(
-        "diff_max_records" in issue.message for issue in snapshot.issues
+    assert any("diff_max_records" in issue.message for issue in snapshot.issues)
+
+
+@pytest.mark.anyio
+async def test_scoped_handle_reads_fall_back_for_thin_list_rows():
+    from gramps_mcp.tree_reader import _fetch_handles
+
+    full_person = {
+        "_class": "Person",
+        "handle": "p1",
+        "gramps_id": "I1",
+        "primary_name": {"first_name": "Alice"},
+    }
+    client = FakeClient(
+        people={"/api/people/p1": full_person},
+        list_people=[{"handle": "p1", "private": False}],
     )
+    records = await _fetch_handles(client, "person", ["p1"])
+    assert records == [full_person]
+    assert "/api/people/p1" in client.get_json_calls
+
+
+@pytest.mark.anyio
+async def test_scoped_handle_reads_keep_full_list_rows_without_extra_get():
+    from gramps_mcp.tree_reader import _fetch_handles
+
+    full_person = {
+        "_class": "Person",
+        "handle": "p1",
+        "gramps_id": "I1",
+        "primary_name": {"first_name": "Alice"},
+    }
+    client = FakeClient(list_people=[full_person])
+    records = await _fetch_handles(client, "person", ["p1"])
+    assert records == [full_person]
+    assert "/api/people/p1" not in client.get_json_calls

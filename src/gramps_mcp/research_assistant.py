@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timezone
+from functools import wraps
 from typing import Annotated, Any, Iterable, Literal
 from urllib.parse import quote
 
@@ -14,8 +15,8 @@ from .client import GrampsApiError
 from .evidence import (
     FAMILY_CONFLICT_TYPES,
     PERSON_CONFLICT_TYPES,
+    FetchBatcher,
     _collect_research_entries,
-    _confidence_label,
     _conflicts_for_group,
     _date_display,
     _date_ordinal,
@@ -27,19 +28,17 @@ from .evidence import (
     _person_bundle,
     _place_label,
     _research_gaps,
-    _source_summary,
+    prefetch_person_evidence,
     gramps_list_research_logs,
 )
 from .privacy import (
-    PRIVATE_NAME,
     PrivacyPolicy,
     _coerce_policy,
-    _count_private_entries,
-    _count_private_references,
-    _primary_name_is_private,
-    classify_redaction,
+    current_privacy_cache,
     gramps_get_privacy_summary,
     gramps_preview_redaction,
+    prime_living,
+    privacy_cache_scope,
     redact_record,
     resolve_living_status,
     resolve_private_references,
@@ -48,6 +47,18 @@ from .quality import gramps_find_duplicate_people, gramps_find_uncited_records
 from .semantic import gramps_semantic_search
 from .shared import OBJECT_PATHS, Handle, SearchType, client
 from .toolsets import tool_enabled
+
+
+def _privacy_cached(func):
+    """Run a research operation inside one shared privacy/living cache."""
+
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        with privacy_cache_scope():
+            return await func(*args, **kwargs)
+
+    return wrapper
+
 
 RESEARCH_SCHEMA_VERSION = "gramps-mcp.research-assistant/v1"
 
@@ -323,6 +334,32 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _clamp_policy_to_server(ctx: Context, policy: PrivacyPolicy) -> PrivacyPolicy:
+    """Clamp a direct tool call's policy to the server privacy floor."""
+
+    from .privacy_mode import ENFORCED_MODES, ServerPrivacy, clamp_policy
+
+    try:
+        lifespan = ctx.request_context.lifespan_context
+    except Exception:
+        lifespan = {}
+    server = lifespan.get("privacy")
+    if not isinstance(server, ServerPrivacy):
+        settings_obj = lifespan.get("settings")
+        try:
+            server = (
+                ServerPrivacy.from_settings(settings_obj)
+                if settings_obj is not None
+                else ServerPrivacy.from_env()
+            )
+        except Exception:
+            return policy
+    if server.mode not in ENFORCED_MODES:
+        return policy
+    clamped, _warnings = clamp_policy(server.policy, policy)
+    return clamped
+
+
 def _policy_payload(policy: PrivacyPolicy) -> dict[str, Any]:
     return {
         "include_private": policy.include_private,
@@ -499,9 +536,7 @@ async def _confirmed_public_or_missing(
         if not path:
             continue
         ordered = _dedupe(
-            handle
-            for handle in handles
-            if isinstance(handle, str) and handle
+            handle for handle in handles if isinstance(handle, str) and handle
         )
         for start in range(0, len(ordered), 100):
             chunk = ordered[start : start + 100]
@@ -552,863 +587,62 @@ async def _confirmed_public_or_missing(
     return confirmed
 
 
+@_privacy_cached
 async def _filter_bundle_for_privacy(
     ctx: Context,
     bundle: dict[str, Any],
     policy: PrivacyPolicy,
     *,
     include_family: bool = True,
+    raw_records: dict[str, dict[str, dict[str, Any]]] | None = None,
+    private_handles: set[str] | None = None,
 ) -> dict[str, Any]:
     """Return a copy of an evidence bundle with private data removed.
 
-    The filter mirrors the evidence module's fact-key indexing so private
-    nested entries and private references cannot reappear as claims,
-    conflicts, research gaps, or questions. Unresolvable references fail
-    closed, matching :func:`redact_record`.
+    The implementation lives in :mod:`gramps_mcp.privacy_bundles` so the
+    server-wide privacy guard can apply the same filtering to evidence and
+    research outputs.  The wrapper is kept for backward compatibility.
     """
 
-    privacy = _new_privacy_summary(policy)
-    privacy["warnings"].append(
-        "Free-text notes and research logs are not semantically redacted."
+    from .privacy_bundles import filter_bundle_for_privacy
+    from .privacy_mode import (
+        ENFORCED_MODES,
+        LookupBudget,
+        ServerPrivacy,
     )
-    result = dict(bundle)
-    result["privacy"] = privacy
-    result["anchor_excluded"] = False
-    result["living"] = None
-    result["living_known"] = False
-    result["living_restricted"] = False
-    result["gaps_suppressed"] = False
-    result["related_people"] = {}
 
-    is_person = "person" in bundle
-    anchor = bundle["person"] if is_person else bundle["object"]
-    anchor_handle = str(anchor.get("handle") or "")
-    anchor_type = "person" if is_person else "family"
-
-    if _is_private(anchor, policy):
-        _add_omission(privacy, anchor_type, anchor, reason="private")
-        return _excluded_bundle(result, privacy, "private")
-
-    living: bool | None = None
-    living_restricted = False
-    if is_person:
-        living, living_info = await resolve_living_status(
-            ctx, anchor_handle, policy
-        )
-        result["living"] = living
-        result["living_known"] = bool(living_info.get("known"))
-        if policy.living != "include_all" and living is not False:
-            # Unknown living status fails closed, matching redact_record.
-            if policy.living == "exclude_all":
-                _add_omission(
-                    privacy,
-                    "person",
-                    anchor,
-                    reason="living" if living else "living_unknown",
-                )
-                return _excluded_bundle(result, privacy, "living")
-            living_restricted = True
-        result["living_restricted"] = living_restricted
-
-    families = list(bundle.get("families") or [])
-    parent_families = list(bundle.get("parent_families") or [])
-    event_infos = list(bundle.get("event_infos") or [])
-    family_event_infos = list(bundle.get("family_event_infos") or [])
-
-    event_handles = _dedupe(
-        str(info.get("handle"))
-        for info in [*event_infos, *family_event_infos]
-        if isinstance(info.get("handle"), str)
-    )
     try:
-        raw_events, events_truncated, events_missing = await _fetch_many(
-            ctx, "event", event_handles, max(len(event_handles), 1)
-        )
+        lifespan = ctx.request_context.lifespan_context
     except Exception:
-        raw_events, events_truncated, events_missing = [], True, []
-    raw_event_map = {
-        str(event.get("handle")): event
-        for event in raw_events
-        if isinstance(event.get("handle"), str)
-    }
-
-    citation_handles = [
-        handle
-        for handle in bundle.get("citation_map", {})
-        if isinstance(handle, str)
-    ]
-    try:
-        raw_citations, citations_truncated, citations_missing = (
-            await _fetch_many(
-                ctx, "citation", citation_handles, max(len(citation_handles), 1)
-            )
+        lifespan = {}
+    server = lifespan.get("privacy")
+    if not isinstance(server, ServerPrivacy):
+        settings_obj = lifespan.get("settings")
+        server = (
+            ServerPrivacy.from_settings(settings_obj)
+            if settings_obj is not None
+            else ServerPrivacy.from_env()
         )
-    except Exception:
-        raw_citations, citations_truncated, citations_missing = [], True, []
-    raw_citation_map = {
-        str(citation.get("handle")): citation
-        for citation in raw_citations
-        if isinstance(citation.get("handle"), str)
-    }
-
-    source_handles = _dedupe(
-        citation.get("source_handle")
-        for citation in bundle.get("citations") or []
-        if isinstance(citation.get("source_handle"), str)
-        and citation.get("source_handle")
-    )
-    try:
-        raw_sources, sources_truncated, sources_missing = await _fetch_many(
-            ctx, "source", source_handles, max(len(source_handles), 1)
-        )
-    except Exception:
-        raw_sources, sources_truncated, sources_missing = [], True, []
-    raw_source_map = {
-        str(source.get("handle")): source
-        for source in raw_sources
-        if isinstance(source.get("handle"), str)
-    }
-
-    places = dict(bundle.get("place_map") or {})
-    notes = list(bundle.get("notes") or [])
-    media = list(bundle.get("media") or [])
-
-    records_for_references: list[dict[str, Any]] = [
-        anchor,
-        *families,
-        *parent_families,
-        *raw_events,
-        *places.values(),
-        *raw_citations,
-        *raw_sources,
-        *notes,
-        *media,
-    ]
-    private_handles = await resolve_private_references(
-        ctx, records_for_references, policy
-    )
-    # ``resolve_private_references`` fails closed for unresolvable handles.
-    # A handle can be both absent from a bulk fetch and genuinely private, so
-    # only remove it from the private set when a direct check proves it is
-    # public or absent (404). Lookup failures remain private.
-    missing_by_type: dict[str, list[str]] = {
-        key: list(value)
-        for key, value in (bundle.get("missing") or {}).items()
-    }
-    for object_type, values in (
-        ("event", events_missing),
-        ("citation", citations_missing),
-        ("source", sources_missing),
-    ):
-        if values:
-            missing_by_type.setdefault(object_type, []).extend(values)
-    confirmed_public_or_missing = await _confirmed_public_or_missing(
-        ctx, missing_by_type, policy
-    )
-    private_handles.difference_update(confirmed_public_or_missing)
-
-    private_fact_keys: set[str] = set()
-    private_citation_handles: set[str] = set()
-    dropped_family_handles: set[str] = set()
-    events_removed = False
-    places_removed = False
-    parent_data_complete = True
-
-    # Private person-level nested entries.
-    name_private = False
-    if is_person:
-        primary_name = anchor.get("primary_name")
-        name_private = _is_private(primary_name, policy)
-        for position, name in enumerate(anchor.get("alternate_names") or []):
-            if _is_private(name, policy):
-                private_fact_keys.add(f"name:alternate:{position}")
-        for key, prefix in (
-            ("attribute_list", "attribute"),
-            ("address_list", "address"),
-            ("lds_ord_list", "lds"),
-            ("person_ref_list", "association"),
-            ("media_list", "media"),
-        ):
-            for position, item in enumerate(anchor.get(key) or []):
-                if _is_private(item, policy):
-                    private_fact_keys.add(f"{prefix}:{position}")
-        for ref in anchor.get("event_ref_list") or []:
-            if not isinstance(ref, dict):
-                continue
-            ref_handle = ref.get("ref")
-            if _is_private(ref, policy) or (
-                isinstance(ref_handle, str) and ref_handle in private_handles
-            ):
-                if isinstance(ref_handle, str):
-                    private_fact_keys.add(f"event:{ref_handle}")
-                    events_removed = True
-
-    def filter_family(family: dict[str, Any]) -> dict[str, Any] | None:
-        family_handle = family.get("handle")
-        if not isinstance(family_handle, str) or not family_handle:
-            return None
-        if family_handle in private_handles or _is_private(family, policy):
-            _add_omission(privacy, "family", family, reason="private")
-            dropped_family_handles.add(family_handle)
-            # Facts for a private family must not survive through the
-            # person's own family/child/event fact keys.
-            private_fact_keys.add(f"family:{family_handle}")
-            for key, prefix in (
-                ("attribute_list", "attribute"),
-                ("lds_ord_list", "lds"),
-                ("media_list", "media"),
-            ):
-                for position, _item in enumerate(family.get(key) or []):
-                    private_fact_keys.add(f"{prefix}:{position}")
-            for ref in family.get("event_ref_list") or []:
-                if isinstance(ref, dict) and isinstance(ref.get("ref"), str):
-                    private_fact_keys.add(f"event:{ref['ref']}")
-            for ref in family.get("child_ref_list") or []:
-                if isinstance(ref, dict) and isinstance(ref.get("ref"), str):
-                    private_fact_keys.add(
-                        f"child:{family_handle}:{ref['ref']}"
-                    )
-            return None
-        copied = dict(family)
-        removed_entries = False
-        for key, prefix in (
-            ("attribute_list", "attribute"),
-            ("lds_ord_list", "lds"),
-            ("media_list", "media"),
-        ):
-            kept_items = []
-            for position, item in enumerate(family.get(key) or []):
-                if _is_private(item, policy):
-                    private_fact_keys.add(f"{prefix}:{position}")
-                    removed_entries = True
-                    continue
-                kept_items.append(item)
-            copied[key] = kept_items
-        kept_event_refs = []
-        for ref in family.get("event_ref_list") or []:
-            if not isinstance(ref, dict):
-                kept_event_refs.append(ref)
-                continue
-            ref_handle = ref.get("ref")
-            if _is_private(ref, policy) or (
-                isinstance(ref_handle, str) and ref_handle in private_handles
-            ):
-                if isinstance(ref_handle, str):
-                    private_fact_keys.add(f"event:{ref_handle}")
-                removed_entries = True
-                continue
-            kept_event_refs.append(ref)
-        copied["event_ref_list"] = kept_event_refs
-        kept_child_refs = []
-        for ref in family.get("child_ref_list") or []:
-            if not isinstance(ref, dict):
-                kept_child_refs.append(ref)
-                continue
-            ref_handle = ref.get("ref")
-            if _is_private(ref, policy) or (
-                isinstance(ref_handle, str) and ref_handle in private_handles
-            ):
-                if isinstance(ref_handle, str):
-                    private_fact_keys.add(f"child:{family_handle}:{ref_handle}")
-                removed_entries = True
-                continue
-            kept_child_refs.append(ref)
-        copied["child_ref_list"] = kept_child_refs
-        copied["citation_list"] = [
-            handle
-            for handle in family.get("citation_list") or []
-            if handle not in private_handles
-        ]
-        if removed_entries:
-            _add_redaction(
-                privacy,
-                "family",
-                family,
-                "remove_private_entries",
-            )
-        return copied
-
-    filtered_anchor_family: dict[str, Any] | None = None
-    if not is_person:
-        filtered_anchor_family = filter_family(anchor)
-        if filtered_anchor_family is None:
-            return _excluded_bundle(result, privacy, "private")
-    filtered_families = [
-        filtered
-        for family in families
-        if (filtered := filter_family(family)) is not None
-    ]
-    filtered_parent_families = [
-        filtered
-        for family in parent_families
-        if (filtered := filter_family(family)) is not None
-    ]
-    for family in parent_families:
-        family_handle = family.get("handle")
-        if not isinstance(family_handle, str):
-            continue
-        if family_handle in dropped_family_handles:
-            private_fact_keys.add(f"parent_family:{family_handle}")
-            parent_data_complete = False
-            continue
-        for ref in family.get("child_ref_list") or []:
-            if not isinstance(ref, dict) or ref.get("ref") != anchor_handle:
-                continue
-            if _is_private(ref, policy) or (
-                isinstance(ref.get("ref"), str)
-                and ref.get("ref") in private_handles
-            ):
-                private_fact_keys.add(f"parent_family:{family_handle}")
-                parent_data_complete = False
-    if is_person and include_family:
-        surviving_parent_handles = {
-            family.get("handle")
-            for family in filtered_parent_families
-            if isinstance(family.get("handle"), str)
-        }
-        if set(anchor.get("parent_family_list") or []) - surviving_parent_handles:
-            parent_data_complete = False
-
-    filtered_place_map: dict[str, dict[str, Any]] = {}
-    for place_handle, place in places.items():
-        if place_handle in private_handles or _is_private(place, policy):
-            _add_omission(privacy, "place", place, reason="private")
-            places_removed = True
-            continue
-        filtered_place_map[place_handle] = place
-
-    def filter_event_info(info: dict[str, Any]) -> dict[str, Any] | None:
-        nonlocal events_removed, places_removed
-        event_handle = info.get("handle")
-        if not isinstance(event_handle, str) or not event_handle:
-            return None
-        raw_event = raw_event_map.get(event_handle)
-        if (
-            f"event:{event_handle}" in private_fact_keys
-            or event_handle in private_handles
-            or _is_private(raw_event, policy)
-        ):
-            _add_omission(
-                privacy,
-                "event",
-                raw_event,
-                handle=event_handle,
-                gramps_id=info.get("gramps_id"),
-                reason="private",
-            )
-            events_removed = True
-            return None
-        if raw_event is None:
-            _add_omission(
-                privacy,
-                "event",
-                None,
-                handle=event_handle,
-                gramps_id=info.get("gramps_id"),
-                reason="missing",
-            )
-            events_removed = True
-            return None
-        filtered = dict(info)
-        place_handle = filtered.get("place_handle")
-        if isinstance(place_handle, str) and place_handle:
-            if place_handle in private_handles or place_handle not in filtered_place_map:
-                if place_handle in private_handles or _is_private(
-                    places.get(place_handle), policy
-                ):
-                    filtered["place_status"] = "private"
-                    filtered["place_value"] = None
-                    filtered["place_details"] = None
-                    filtered["place_complete"] = False
-                    places_removed = True
-                else:
-                    filtered["place_status"] = filtered.get("place_status") or "missing"
-                    filtered["place_complete"] = False
-        return filtered
-
-    filtered_event_infos = [
-        filtered
-        for info in event_infos
-        if (filtered := filter_event_info(info)) is not None
-    ]
-    filtered_family_event_infos = []
-    for info in family_event_infos:
-        family_handle = info.get("family_handle")
-        if family_handle in dropped_family_handles:
-            continue
-        filtered = filter_event_info(info)
-        if filtered is not None:
-            filtered_family_event_infos.append(filtered)
-
-    # Private citations and sources.
-    filtered_citations: list[dict[str, Any]] = []
-    filtered_citation_map: dict[str, dict[str, Any]] = {}
-    for citation in bundle.get("citations") or []:
-        citation_handle = citation.get("citation_handle")
-        if not isinstance(citation_handle, str) or not citation_handle:
-            continue
-        raw_citation = raw_citation_map.get(citation_handle)
-        if citation_handle in private_handles or _is_private(
-            raw_citation, policy
-        ):
-            _add_omission(
-                privacy,
-                "citation",
-                raw_citation,
-                handle=citation_handle,
-                gramps_id=citation.get("citation_gramps_id"),
-                reason="private",
-            )
-            private_citation_handles.add(citation_handle)
-            continue
-        if raw_citation is None:
-            _add_omission(
-                privacy,
-                "citation",
-                None,
-                handle=citation_handle,
-                gramps_id=citation.get("citation_gramps_id"),
-                reason="missing",
-            )
-            continue
-        copied = dict(citation)
-        source_handle = copied.get("source_handle")
-        if isinstance(source_handle, str) and source_handle:
-            raw_source = raw_source_map.get(source_handle)
-            if source_handle in private_handles or (
-                raw_source is not None and _is_private(raw_source, policy)
-            ):
-                copied["source_handle"] = None
-                copied["source"] = None
-                copied["source_status"] = "missing"
-                copied["_source_removed_private"] = True
-        filtered_citations.append(copied)
-        filtered_citation_map[citation_handle] = copied
-
-    filtered_sources: list[dict[str, Any]] = []
-    for summary in bundle.get("sources") or []:
-        source_handle = summary.get("handle")
-        if not isinstance(source_handle, str) or not source_handle:
-            continue
-        raw_source = raw_source_map.get(source_handle)
-        if source_handle in private_handles or _is_private(
-            raw_source, policy
-        ):
-            _add_omission(
-                privacy,
-                "source",
-                raw_source,
-                handle=source_handle,
-                gramps_id=summary.get("gramps_id"),
-                reason="private",
-            )
-            continue
-        # The bundle already fetched this source. A failed privacy re-fetch
-        # must not turn a known record into a private one.
-        source_summary = (
-            _source_summary(raw_source)
-            if raw_source is not None
-            else dict(summary)
-        )
-        source_summary["repository_handles"] = [
-            handle
-            for handle in source_summary.get("repository_handles") or []
-            if handle not in private_handles
-        ]
-        filtered_sources.append(source_summary)
-
-    filtered_notes = []
-    for note in notes:
-        if note.get("handle") in private_handles or _is_private(note, policy):
-            _add_omission(privacy, "note", note, reason="private")
-            continue
-        filtered_notes.append(note)
-    filtered_media = []
-    for item in media:
-        if item.get("handle") in private_handles or _is_private(item, policy):
-            _add_omission(privacy, "media", item, reason="private")
-            continue
-        filtered_media.append(item)
-
-    # Facts: mirror the evidence fact-key indexing and drop private
-    # contributors conservatively.
-    filtered_facts: list[dict[str, Any]] = []
-    for fact in bundle.get("facts") or []:
-        fact_key = str(fact.get("fact_key") or "")
-        if fact_key in private_fact_keys:
-            continue
-        copied = dict(fact)
-        if name_private and fact_key in {"person", "name:primary"}:
-            copied["value"] = PRIVATE_NAME
-        direct_original = list(copied.get("direct_citations") or [])
-        inherited_original = list(copied.get("inherited_citations") or [])
-        used_inherited = bool(inherited_original) and copied.get(
-            "citation_count"
-        ) == len(copied.get("citations") or [])
-
-        def filtered_citation(
-            citation: dict[str, Any],
-        ) -> dict[str, Any] | None:
-            handle = citation.get("citation_handle")
-            if isinstance(handle, str) and handle in filtered_citation_map:
-                return filtered_citation_map[handle]
-            return None
-
-        direct = [
-            filtered_copy
-            for citation in direct_original
-            if (filtered_copy := filtered_citation(citation)) is not None
-        ]
-        inherited = [
-            filtered_copy
-            for citation in inherited_original
-            if (filtered_copy := filtered_citation(citation)) is not None
-        ]
-        relevant_original = [
-            *direct_original,
-            *(inherited_original if used_inherited else []),
-        ]
-        removed_private_citation = any(
-            c.get("citation_handle") in private_citation_handles
-            or c.get("citation_handle") in private_handles
-            for c in relevant_original
-        )
-        if not removed_private_citation:
-            removed_private_citation = any(
-                handle in private_citation_handles
-                or handle in private_handles
-                for handle in [
-                    *(copied.get("direct_citation_handles") or []),
-                    *(
-                        (copied.get("inherited_citation_handles") or [])
-                        if used_inherited
-                        else []
-                    ),
-                ]
-            )
-        copied["direct_citations"] = direct
-        copied["inherited_citations"] = inherited
-        copied["citations"] = [*direct, *inherited]
-        copied["direct_citation_handles"] = [
-            c.get("citation_handle")
-            for c in direct
-            if isinstance(c.get("citation_handle"), str)
-        ]
-        copied["inherited_citation_handles"] = [
-            c.get("citation_handle")
-            for c in inherited
-            if isinstance(c.get("citation_handle"), str)
-        ]
-        copied["citation_handles"] = _dedupe(
-            [
-                *copied["direct_citation_handles"],
-                *copied["inherited_citation_handles"],
-            ]
-        )
-        status_citations = [*direct, *inherited] if used_inherited else direct
-        supporting = [
-            citation
-            for citation in status_citations
-            if not citation.get("_source_removed_private")
-        ]
-        source_removed = any(
-            citation.get("_source_removed_private")
-            for citation in status_citations
-        )
-        if not copied.get("requires_citation"):
-            evidence_status = "not_applicable"
-        elif supporting:
-            evidence_status = "cited"
-        elif removed_private_citation or source_removed:
-            evidence_status = "unknown"
-        elif copied.get("citations_truncated") or copied.get(
-            "evidence_status"
-        ) == "unknown":
-            evidence_status = "unknown"
-        else:
-            evidence_status = "uncited"
-        copied["evidence_status"] = evidence_status
-        copied["citation_count"] = len(status_citations)
-        copied["direct_citation_count"] = len(direct)
-        copied["inherited_citation_count"] = len(inherited)
-        copied["missing_citation_handles"] = [
-            handle
-            for handle in copied.get("missing_citation_handles") or []
-            if handle not in private_handles
-        ]
-        copied["direct_missing_citation_handles"] = [
-            handle
-            for handle in copied.get("direct_missing_citation_handles") or []
-            if handle not in private_handles
-        ]
-        copied["inherited_missing_citation_handles"] = [
-            handle
-            for handle in copied.get("inherited_missing_citation_handles") or []
-            if handle not in private_handles
-        ]
-        source_handles_for_fact = _dedupe(
-            citation.get("source_handle")
-            for citation in status_citations
-            if isinstance(citation.get("source_handle"), str)
-            and citation.get("source_handle")
-        )
-        copied["source_handles"] = source_handles_for_fact
-        copied["source_count"] = len(source_handles_for_fact)
-        confidences: list[int] = []
-        for citation in supporting:
-            raw_confidence = citation.get("confidence")
-            if isinstance(raw_confidence, int) and not isinstance(
-                raw_confidence, bool
-            ):
-                confidences.append(raw_confidence)
-        confidence = max(confidences) if confidences else None
-        copied["confidence"] = confidence
-        copied["confidence_label"] = _confidence_label(confidence)
-        if fact_key.startswith("event:"):
-            event_handle = fact_key[len("event:") :]
-            if event_handle in private_handles:
-                continue
-            info = next(
-                (
-                    item
-                    for item in [*filtered_event_infos, *filtered_family_event_infos]
-                    if item.get("fact_key") == fact_key
-                ),
-                None,
-            )
-            if info is None:
-                # The event was removed or could not be privacy-checked.
-                continue
-            copied["value"] = _event_info_value(info)
-            copied["place_status"] = info.get("place_status")
-            copied["place_complete"] = info.get("place_complete", True)
-        filtered_facts.append(copied)
-
-    if living_restricted:
-        allowed = {"person", "name:primary", "gender"}
-        filtered_facts = [
-            fact for fact in filtered_facts if fact.get("fact_key") in allowed
-        ]
-        redacted_for_name = redact_record(
-            anchor,
-            "person",
+    if server.mode not in ENFORCED_MODES:
+        return await filter_bundle_for_privacy(
+            ctx,
+            bundle,
             policy,
-            living=living,
-            private_handles=private_handles,
-            preserve_family_refs=True,
+            include_family=include_family,
         )
-        redacted_name = _name_display(
-            (redacted_for_name or {}).get("primary_name")
-        )
-        for fact in filtered_facts:
-            if fact.get("fact_key") in {"person", "name:primary"}:
-                fact["value"] = redacted_name
-        filtered_event_infos = []
-        filtered_family_event_infos = []
-        result["gaps_suppressed"] = True
-        privacy["warnings"].append(
-            "Living-person records are restricted by policy; claims are "
-            "limited to fields that survive redaction."
-        )
-
-    # Related people (parents, spouses, children, associations).
-    related_handles: list[str] = []
-    if is_person:
-        for family in [*filtered_families, *filtered_parent_families]:
-            for key in ("father_handle", "mother_handle"):
-                value = family.get(key)
-                if isinstance(value, str) and value:
-                    related_handles.append(value)
-            for ref in family.get("child_ref_list") or []:
-                if isinstance(ref, dict) and isinstance(ref.get("ref"), str):
-                    related_handles.append(ref["ref"])
-        for ref in anchor.get("person_ref_list") or []:
-            if isinstance(ref, dict) and isinstance(ref.get("ref"), str):
-                related_handles.append(ref["ref"])
-    else:
-        for key in ("father_handle", "mother_handle"):
-            value = anchor.get(key)
-            if isinstance(value, str) and value:
-                related_handles.append(value)
-        for ref in anchor.get("child_ref_list") or []:
-            if isinstance(ref, dict) and isinstance(ref.get("ref"), str):
-                related_handles.append(ref["ref"])
-    related_handles = [
-        handle
-        for handle in _dedupe(related_handles)
-        if handle != anchor_handle
-    ]
-    related_people: dict[str, dict[str, Any]] = {}
-    if related_handles:
-        try:
-            people, related_truncated, related_missing = await _fetch_many(
-                ctx, "person", related_handles, MAX_RELATED_PEOPLE
-            )
-        except Exception:
-            people, related_truncated, related_missing = [], True, []
-        if related_truncated or related_missing:
-            result["truncated"] = True
-            privacy["warnings"].append(
-                "Related-person lookups were capped or incomplete."
-            )
-        for person in people:
-            person_handle = person.get("handle")
-            if not isinstance(person_handle, str) or not person_handle:
-                continue
-            if person_handle in private_handles or _is_private(person, policy):
-                _add_omission(privacy, "person", person, reason="private")
-                continue
-            person_living: bool | None = None
-            person_living_known = False
-            if policy.living != "include_all":
-                person_living, person_info = await resolve_living_status(
-                    ctx, person_handle, policy
-                )
-                person_living_known = bool(person_info.get("known"))
-                if person_living is None:
-                    privacy["unknown_living"] += 1
-            redacted_person = redact_record(
-                person,
-                "person",
-                policy,
-                living=person_living,
-                private_handles=private_handles,
-                preserve_family_refs=True,
-            )
-            if redacted_person is None:
-                _add_omission(
-                    privacy,
-                    "person",
-                    person,
-                    reason="living" if person_living else "living_unknown",
-                )
-                continue
-            related_people[person_handle] = {
-                "handle": person_handle,
-                "gramps_id": redacted_person.get("gramps_id"),
-                "name": _name_display(redacted_person.get("primary_name")),
-                "living": person_living,
-                "living_known": person_living_known,
-                "record": redacted_person,
-            }
-        for person_handle in related_missing:
-            _add_omission(
-                privacy,
-                "person",
-                None,
-                handle=person_handle,
-                reason="private",
-            )
-
-    redacted_anchor = anchor
-    if is_person:
-        redacted_anchor = redact_record(
-            anchor,
-            "person",
-            policy,
-            living=living,
-            private_handles=private_handles,
-            preserve_family_refs=True,
-        )
-        if redacted_anchor is None:
-            _add_omission(
-                privacy,
-                "person",
-                anchor,
-                reason="living" if living else "living_unknown",
-            )
-            return _excluded_bundle(result, privacy, "living")
-    else:
-        redacted_anchor = redact_record(
-            filtered_anchor_family or anchor,
-            "family",
-            policy,
-            private_handles=private_handles,
-        )
-        if redacted_anchor is None:
-            _add_omission(privacy, "family", anchor, reason="private")
-            return _excluded_bundle(result, privacy, "private")
-
-    private_entries = (
-        0 if policy.include_private else _count_private_entries(anchor)
+    budget = LookupBudget(
+        limit=server.max_lookups,
+        timeout=server.timeout,
+        max_concurrency=server.max_concurrency,
     )
-    private_references = _count_private_references(anchor, private_handles)
-    action = classify_redaction(
-        private_record=False,
-        redacted_record=redacted_anchor,
-        living_restricted=living_restricted,
-        private_name=(
-            is_person
-            and _primary_name_is_private(anchor)
-            and not policy.include_private
-        ),
-        private_entries=private_entries,
-        private_references=private_references,
+    return await filter_bundle_for_privacy(
+        ctx,
+        bundle,
+        policy,
+        include_family=include_family,
+        strict=server.mode == "strict",
+        budget=budget,
     )
-    if action != "include":
-        _add_redaction(privacy, anchor_type, anchor, action)
-
-    result["person" if is_person else "object"] = redacted_anchor
-    if is_person:
-        result["person_summary"] = {
-            "handle": redacted_anchor.get("handle") or anchor_handle,
-            "gramps_id": redacted_anchor.get("gramps_id"),
-            "name": _name_display(redacted_anchor.get("primary_name")),
-        }
-    result["families"] = filtered_families
-    result["parent_families"] = filtered_parent_families
-    result["event_infos"] = filtered_event_infos
-    result["family_event_infos"] = filtered_family_event_infos
-    result["citations"] = filtered_citations
-    result["citation_map"] = filtered_citation_map
-    result["sources"] = filtered_sources
-    result["notes"] = filtered_notes
-    result["media"] = filtered_media
-    result["place_map"] = filtered_place_map
-    omitted_related = set(related_handles) - set(related_people)
-    if omitted_related:
-        kept_facts: list[dict[str, Any]] = []
-        for fact in filtered_facts:
-            fact_key = str(fact.get("fact_key") or "")
-            value = str(fact.get("value") or "")
-            if fact_key.startswith("child:") and value in omitted_related:
-                continue
-            if (
-                fact_key.startswith("association:")
-                and value in omitted_related
-            ):
-                continue
-            if fact_key.startswith("parent_family:"):
-                parent_handles = [
-                    part.strip()
-                    for part in value.split("/")
-                    if part.strip()
-                ]
-                if any(
-                    handle in omitted_related for handle in parent_handles
-                ):
-                    continue
-            kept_facts.append(fact)
-        filtered_facts = kept_facts
-    result["facts"] = filtered_facts
-    result["related_people"] = related_people
-    result["omitted_related_handles"] = omitted_related
-    result["private_handles"] = private_handles
-    result["events_complete"] = bool(bundle.get("events_complete")) and not (
-        events_removed
-    )
-    result["place_complete"] = not places_removed
-    result["parent_data_complete"] = parent_data_complete
-    result["missing"] = _filter_missing_handles(
-        bundle.get("missing") or {}, private_handles
-    )
-    result["truncated"] = bool(
-        bundle.get("truncated")
-        or events_truncated
-        or citations_truncated
-        or sources_truncated
-    )
-    return result
 
 
 def _person_summary(filtered: dict[str, Any]) -> dict[str, Any]:
@@ -1566,8 +800,7 @@ def _claim_text(
             if type_key == "marriage":
                 if spouse:
                     return (
-                        f"{subject_name} married {spouse}"
-                        f"{date_phrase}{place_phrase}."
+                        f"{subject_name} married {spouse}{date_phrase}{place_phrase}."
                     )
                 return f"{subject_name}'s marriage was recorded{date_phrase}{place_phrase}."
             if spouse:
@@ -1696,21 +929,16 @@ def _build_claims(
             claim_citations = list(fact.get("direct_citations") or [])
         citations = _fact_citation_refs({"citations": claim_citations})
         citation_handles = [
-            ref["citation_handle"]
-            for ref in citations
-            if ref["citation_handle"]
+            ref["citation_handle"] for ref in citations if ref["citation_handle"]
         ]
         source_handles = _dedupe(
             ref["source_handle"]
             for ref in citations
-            if isinstance(ref.get("source_handle"), str)
-            and ref.get("source_handle")
+            if isinstance(ref.get("source_handle"), str) and ref.get("source_handle")
         )
         related: list[dict[str, Any]] = []
         if info is not None:
-            event_ref = _handle_ref(
-                "event", info.get("handle"), info.get("gramps_id")
-            )
+            event_ref = _handle_ref("event", info.get("handle"), info.get("gramps_id"))
             if event_ref:
                 related.append(event_ref)
             if info.get("place_status") == "fetched" and info.get("place_handle"):
@@ -1791,9 +1019,7 @@ def _assign_claim_ids(claims: list[dict[str, Any]], start: int = 1) -> None:
         claim["claim_id"] = f"claim_{index}"
 
 
-def _narrative_reference(
-    citation: dict[str, Any], marker: str
-) -> dict[str, Any]:
+def _narrative_reference(citation: dict[str, Any], marker: str) -> dict[str, Any]:
     source_title = citation.get("source_title")
     label = source_title or "source unavailable"
     details = []
@@ -1830,13 +1056,10 @@ def _render_narrative(
     """
 
     omitted: list[dict[str, str]] = [
-        {"claim_id": claim_id, "reason": reason}
-        for claim_id, reason in extra_omitted
+        {"claim_id": claim_id, "reason": reason} for claim_id, reason in extra_omitted
     ]
     omitted_ids = {item["claim_id"] for item in omitted}
-    valid_claim_ids = {
-        claim["claim_id"] for claim in claims if claim.get("claim_id")
-    }
+    valid_claim_ids = {claim["claim_id"] for claim in claims if claim.get("claim_id")}
     references: list[dict[str, Any]] = []
     reference_by_citation: dict[str, str] = {}
     used: list[str] = []
@@ -1849,17 +1072,13 @@ def _render_narrative(
             if handle not in reference_by_citation:
                 reference_by_citation[handle] = f"[cite:{handle}]"
                 references.append(
-                    _narrative_reference(
-                        citation, reference_by_citation[handle]
-                    )
+                    _narrative_reference(citation, reference_by_citation[handle])
                 )
             return reference_by_citation[handle]
         if handle not in reference_by_citation:
             reference_by_citation[handle] = f"[{len(references) + 1}]"
             references.append(
-                _narrative_reference(
-                    citation, reference_by_citation[handle]
-                )
+                _narrative_reference(citation, reference_by_citation[handle])
             )
         return reference_by_citation[handle]
 
@@ -1883,9 +1102,7 @@ def _render_narrative(
                 continue
             if status == "unknown":
                 if claim_id not in omitted_ids:
-                    omitted.append(
-                        {"claim_id": claim_id, "reason": "unknown_evidence"}
-                    )
+                    omitted.append({"claim_id": claim_id, "reason": "unknown_evidence"})
                     omitted_ids.add(claim_id)
                 continue
             markers = [
@@ -1928,9 +1145,7 @@ def _render_narrative(
                 if claim_id in used:
                     used.remove(claim_id)
                 if claim_id not in omitted_ids:
-                    omitted.append(
-                        {"claim_id": claim_id, "reason": "narrative_limit"}
-                    )
+                    omitted.append({"claim_id": claim_id, "reason": "narrative_limit"})
                     omitted_ids.add(claim_id)
             parts = [
                 f"## {section['heading']}\n\n{section['text']}"
@@ -1945,10 +1160,7 @@ def _render_narrative(
         used_citation_handles = {
             citation.get("citation_handle")
             for claim_id in used
-            for citation in (claim_by_id.get(claim_id) or {}).get(
-                "citations"
-            )
-            or []
+            for citation in (claim_by_id.get(claim_id) or {}).get("citations") or []
             if citation.get("citation_handle")
         }
         references = [
@@ -2030,9 +1242,7 @@ async def _filter_malformed_notes(
         for entry in malformed
         if isinstance(entry.get("note_handle"), str)
     )
-    private_notes, complete = await _private_note_handles(
-        ctx, note_handles, policy
-    )
+    private_notes, complete = await _private_note_handles(ctx, note_handles, policy)
     private_origins, origins_complete = await _private_origin_keys(
         ctx, malformed, policy
     )
@@ -2045,9 +1255,7 @@ async def _filter_malformed_notes(
     ]
     return (
         kept,
-        len(kept) != len(malformed)
-        or not complete
-        or not origins_complete,
+        len(kept) != len(malformed) or not complete or not origins_complete,
     )
 
 
@@ -2064,7 +1272,10 @@ def _family_person_handles(family: dict[str, Any]) -> set[str]:
 
 
 async def _event_origin_person_handles(
-    ctx: Context, event_handle: str
+    ctx: Context,
+    event_handle: str,
+    *,
+    batcher: FetchBatcher | None = None,
 ) -> tuple[set[str], bool]:
     """Return people linked to an event via backlinks, or fail closed."""
 
@@ -2091,9 +1302,19 @@ async def _event_origin_person_handles(
     if not family_handles:
         return people, True
     try:
-        families, truncated, missing = await _fetch_many(
-            ctx, "family", sorted(family_handles), max(len(family_handles), 1)
-        )
+        if batcher is None:
+            families, truncated, missing = await _fetch_many(
+                ctx,
+                "family",
+                sorted(family_handles),
+                max(len(family_handles), 1),
+            )
+        else:
+            families, truncated, missing = await batcher.fetch(
+                "family",
+                sorted(family_handles),
+                max(len(family_handles), 1),
+            )
     except Exception:
         return set(), False
     if truncated or missing:
@@ -2126,6 +1347,7 @@ async def _person_origin_is_private(
     return result
 
 
+@_privacy_cached
 async def _private_origin_keys(
     ctx: Context,
     entries: list[dict[str, Any]],
@@ -2150,6 +1372,8 @@ async def _private_origin_keys(
             by_type.setdefault(object_type, set()).add(handle)
 
     person_cache: dict[str, bool] = {}
+    cache = current_privacy_cache()
+    batcher = FetchBatcher(ctx)
     for object_type, handles in by_type.items():
         if object_type not in OBJECT_PATHS:
             private.update((object_type, handle) for handle in handles)
@@ -2179,9 +1403,18 @@ async def _private_origin_keys(
             elif object_type == "family":
                 origin_people[record_handle] = _family_person_handles(record)
             elif object_type == "event":
-                people, known = await _event_origin_person_handles(
-                    ctx, record_handle
+                cached_origin = (
+                    cache.event_origins.get(record_handle)
+                    if cache is not None
+                    else None
                 )
+                if cached_origin is None:
+                    cached_origin = await _event_origin_person_handles(
+                        ctx, record_handle, batcher=batcher
+                    )
+                    if cache is not None:
+                        cache.event_origins[record_handle] = cached_origin
+                people, known = cached_origin
                 if not known:
                     private.add((object_type, record_handle))
                     complete = False
@@ -2197,18 +1430,18 @@ async def _private_origin_keys(
             people_records: list[dict[str, Any]] = []
             if all_people:
                 try:
-                    people_records, people_truncated, people_missing = (
-                        await _fetch_many(
-                            ctx,
-                            "person",
-                            sorted(all_people),
-                            max(len(all_people), 1),
-                        )
+                    (
+                        people_records,
+                        people_truncated,
+                        people_missing,
+                    ) = await _fetch_many(
+                        ctx,
+                        "person",
+                        sorted(all_people),
+                        max(len(all_people), 1),
                     )
                 except Exception:
-                    private.update(
-                        (object_type, handle) for handle in origin_people
-                    )
+                    private.update((object_type, handle) for handle in origin_people)
                     complete = False
                     continue
                 if people_truncated or people_missing:
@@ -2241,9 +1474,7 @@ def _entry_has_private_origin(
 ) -> bool:
     if entry.get("origin_known") is False:
         return True
-    return any(
-        origin in private_origins for origin in _entry_origins(entry)
-    )
+    return any(origin in private_origins for origin in _entry_origins(entry))
 
 
 async def _filtered_research_log(
@@ -2255,6 +1486,7 @@ async def _filtered_research_log(
     limit: int,
     include_family: bool,
     policy: PrivacyPolicy,
+    raw_records: dict[str, dict[str, dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     research = await _collect_research_entries(
         ctx,
@@ -2313,9 +1545,7 @@ async def _filtered_research_log(
     total = research.get("count")
     if not isinstance(total, int):
         total = len(entries)
-    truncated = bool(
-        research.get("truncated") or private_removed or malformed_removed
-    )
+    truncated = bool(research.get("truncated") or private_removed or malformed_removed)
     return {
         **research,
         "entries": kept_entries,
@@ -2324,10 +1554,7 @@ async def _filtered_research_log(
         "private_notes_removed": len(private_notes),
         "truncated": truncated,
         "complete": (
-            not truncated
-            and not kept_malformed
-            and notes_complete
-            and origins_complete
+            not truncated and not kept_malformed and notes_complete and origins_complete
         ),
     }
 
@@ -2431,9 +1658,7 @@ def _place_warnings(filtered: dict[str, Any]) -> list[str]:
         *(filtered.get("family_event_infos") or []),
     ]:
         status = info.get("place_status")
-        if status in {"missing", "truncated", "private"} and info.get(
-            "place_handle"
-        ):
+        if status in {"missing", "truncated", "private"} and info.get("place_handle"):
             event_type = info.get("type") or "Event"
             warnings.append(
                 f"{event_type} place was not available; the place was omitted."
@@ -2445,19 +1670,24 @@ async def _precheck_person(
     ctx: Context,
     handle: str,
     policy: PrivacyPolicy,
+    *,
+    batcher: FetchBatcher | None = None,
 ) -> tuple[dict[str, Any], str | None, bool | None, dict[str, Any]]:
     """Resolve privacy before fetching a full evidence bundle."""
 
-    person = await _fetch_one(ctx, "person", handle)
+    if batcher is None:
+        person = await _fetch_one(ctx, "person", handle)
+    else:
+        people, _truncated, _missing = await batcher.fetch("person", [handle], 1)
+        if not people:
+            raise ToolError(f"Could not read person {handle}")
+        person = people[0]
     if _is_private(person, policy):
         return person, "private", None, {}
     living: bool | None = None
     living_info: dict[str, Any] = {}
     living, living_info = await resolve_living_status(ctx, handle, policy)
-    if (
-        policy.living == "exclude_all"
-        and living is not False
-    ):
+    if policy.living == "exclude_all" and living is not False:
         return person, "living", living, living_info
     return person, None, living, living_info
 
@@ -2528,8 +1758,10 @@ def _dedupe_sources(
     seen: set[str] = set()
     for source in sources:
         handle = source.get("handle")
-        key = handle if isinstance(handle, str) else json.dumps(
-            source, sort_keys=True, default=str
+        key = (
+            handle
+            if isinstance(handle, str)
+            else json.dumps(source, sort_keys=True, default=str)
         )
         if key in seen:
             continue
@@ -2595,9 +1827,9 @@ def _prune_evidence_to_facts(
             for handle in fact.get("inherited_citation_handles") or []
             if isinstance(handle, str)
         }
-        used_inherited = bool(inherited) and fact.get(
-            "citation_count"
-        ) == len(fact.get("citations") or [])
+        used_inherited = bool(inherited) and fact.get("citation_count") == len(
+            fact.get("citations") or []
+        )
         citation_handles.update(direct)
         if used_inherited:
             citation_handles.update(inherited)
@@ -2634,9 +1866,7 @@ def _facts_for_claims(
         for fact_key in claim.get("fact_keys") or []
         if isinstance(fact_key, str)
     }
-    return [
-        fact for fact in facts if fact.get("fact_key") in claim_fact_keys
-    ]
+    return [fact for fact in facts if fact.get("fact_key") in claim_fact_keys]
 
 
 def _citation_refs(citations: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2651,6 +1881,7 @@ def _citation_refs(citations: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return refs
 
 
+@_privacy_cached
 async def gramps_get_person_briefing(
     ctx: Context,
     handle: Handle,
@@ -2666,9 +1897,10 @@ async def gramps_get_person_briefing(
 ) -> dict[str, Any]:
     """Build a privacy-filtered, source-backed briefing for one person."""
 
-    policy = _coerce_policy(policy)
+    policy = _clamp_policy_to_server(ctx, _coerce_policy(policy))
+    batcher = FetchBatcher(ctx)
     person, excluded, living, living_info = await _precheck_person(
-        ctx, handle, policy
+        ctx, handle, policy, batcher=batcher
     )
     if excluded:
         privacy = _new_privacy_summary(policy)
@@ -2690,6 +1922,7 @@ async def gramps_get_person_briefing(
             warnings=privacy["warnings"],
         )
 
+    raw_records: dict[str, dict[str, dict[str, Any]]] = {}
     bundle = await _person_bundle(
         ctx,
         handle,
@@ -2698,9 +1931,15 @@ async def gramps_get_person_briefing(
         include_media=include_media,
         max_citations=max_citations,
         include_inherited=include_inherited,
+        batcher=batcher,
+        raw_out=raw_records,
     )
     filtered = await _filter_bundle_for_privacy(
-        ctx, bundle, policy, include_family=include_family
+        ctx,
+        bundle,
+        policy,
+        include_family=include_family,
+        raw_records=raw_records,
     )
     if filtered.get("anchor_excluded"):
         privacy = filtered["privacy"]
@@ -2726,6 +1965,7 @@ async def gramps_get_person_briefing(
             limit=50,
             include_family=include_family,
             policy=policy,
+            raw_records=raw_records,
         )
     else:
         research = {
@@ -2740,8 +1980,7 @@ async def gramps_get_person_briefing(
     warnings.extend(_place_warnings(filtered))
     if research.get("private_notes_removed"):
         warnings.append(
-            "Private research-log notes were omitted; the research log is "
-            "incomplete."
+            "Private research-log notes were omitted; the research log is incomplete."
         )
     if filtered.get("gaps_suppressed"):
         gaps: list[dict[str, Any]] = []
@@ -2758,9 +1997,7 @@ async def gramps_get_person_briefing(
             include_research_log=include_research_log,
             events_complete=filtered["events_complete"],
             research_log_complete=bool(research.get("complete")),
-            parent_data_complete=bool(
-                filtered.get("parent_data_complete", True)
-            ),
+            parent_data_complete=bool(filtered.get("parent_data_complete", True)),
             check_parents=include_family,
         )
     claims = _build_claims(
@@ -2776,23 +2013,20 @@ async def gramps_get_person_briefing(
     _assign_claim_ids(claims)
 
     life_claims = [
-        claim
-        for claim in claims
-        if claim["kind"] in {"birth", "death", "event"}
+        claim for claim in claims if claim["kind"] in {"birth", "death", "event"}
     ]
     family_claims = [
         claim
         for claim in claims
-        if claim["kind"] in {"marriage", "divorce", "annulment", "parents", "child", "family"}
+        if claim["kind"]
+        in {"marriage", "divorce", "annulment", "parents", "child", "family"}
     ]
     other_claims = [
         claim
         for claim in claims
         if claim not in life_claims and claim not in family_claims
     ]
-    conflict_claims = [
-        claim for claim in claims if claim.get("conflict_keys")
-    ]
+    conflict_claims = [claim for claim in claims if claim.get("conflict_keys")]
     narrative, narrative_truncated = _render_narrative(
         claims=claims,
         sections=[
@@ -2968,6 +2202,7 @@ def _chronological_claims(
     return sorted(claims, key=sort_key)
 
 
+@_privacy_cached
 async def gramps_get_source_backed_biography(
     ctx: Context,
     handle: Handle,
@@ -2981,10 +2216,8 @@ async def gramps_get_source_backed_biography(
 ) -> dict[str, Any]:
     """Render a chronological biography using only stored, cited facts."""
 
-    policy = _coerce_policy(policy)
-    person, excluded, living, living_info = await _precheck_person(
-        ctx, handle, policy
-    )
+    policy = _clamp_policy_to_server(ctx, _coerce_policy(policy))
+    person, excluded, living, living_info = await _precheck_person(ctx, handle, policy)
     if excluded:
         privacy = _new_privacy_summary(policy)
         privacy["anchor_excluded"] = True
@@ -3010,6 +2243,8 @@ async def gramps_get_source_backed_biography(
             sources=[],
         )
 
+    batcher = FetchBatcher(ctx)
+    raw_records: dict[str, dict[str, dict[str, Any]]] = {}
     bundle = await _person_bundle(
         ctx,
         handle,
@@ -3018,9 +2253,15 @@ async def gramps_get_source_backed_biography(
         include_media=False,
         max_citations=max_citations,
         include_inherited=include_inherited,
+        batcher=batcher,
+        raw_out=raw_records,
     )
     filtered = await _filter_bundle_for_privacy(
-        ctx, bundle, policy, include_family=include_family
+        ctx,
+        bundle,
+        policy,
+        include_family=include_family,
+        raw_records=raw_records,
     )
     if filtered.get("anchor_excluded"):
         privacy = filtered["privacy"]
@@ -3080,9 +2321,7 @@ async def gramps_get_source_backed_biography(
             later.append(claim)
         else:
             life.append(claim)
-    conflict_claims = [
-        claim for claim in claims if claim.get("conflict_keys")
-    ]
+    conflict_claims = [claim for claim in claims if claim.get("conflict_keys")]
     narrative, narrative_truncated = _render_narrative(
         claims=claims,
         sections=[
@@ -3111,9 +2350,7 @@ async def gramps_get_source_backed_biography(
         privacy=filtered["privacy"],
         warnings=warnings,
         truncated=bool(
-            filtered.get("truncated")
-            or events_truncated
-            or narrative_truncated
+            filtered.get("truncated") or events_truncated or narrative_truncated
         ),
         missing_handles=filtered.get("missing"),
         person=_person_summary(filtered),
@@ -3125,9 +2362,7 @@ async def gramps_get_source_backed_biography(
     )
 
 
-def _merge_privacy(
-    target: dict[str, Any], source: dict[str, Any] | None
-) -> None:
+def _merge_privacy(target: dict[str, Any], source: dict[str, Any] | None) -> None:
     if not source:
         return
     for key in ("omitted", "redacted"):
@@ -3140,6 +2375,7 @@ def _merge_privacy(
             target["warnings"].append(warning)
 
 
+@_privacy_cached
 async def _redacted_name_map(
     ctx: Context,
     handles: Iterable[str],
@@ -3156,8 +2392,16 @@ async def _redacted_name_map(
     except Exception:
         people, truncated, missing = [], True, []
     if truncated or missing:
-        privacy["warnings"].append(
-            "Related-person lookups were capped or incomplete."
+        privacy["warnings"].append("Related-person lookups were capped or incomplete.")
+    if policy.living != "include_all":
+        await prime_living(
+            ctx,
+            [
+                person.get("handle")
+                for person in people
+                if isinstance(person.get("handle"), str)
+                and not _is_private(person, policy)
+            ],
         )
     names: dict[str, str] = {}
     for person in people:
@@ -3169,14 +2413,10 @@ async def _redacted_name_map(
             continue
         living: bool | None = None
         if policy.living != "include_all":
-            living, info = await resolve_living_status(
-                ctx, person_handle, policy
-            )
+            living, info = await resolve_living_status(ctx, person_handle, policy)
             if living is None:
                 privacy["unknown_living"] += 1
-        redacted = redact_record(
-            person, "person", policy, living=living
-        )
+        redacted = redact_record(person, "person", policy, living=living)
         if redacted is None:
             _add_omission(
                 privacy,
@@ -3199,6 +2439,7 @@ async def _redacted_name_map(
     return names
 
 
+@_privacy_cached
 async def _family_member_bundle(
     ctx: Context,
     handle: str,
@@ -3206,6 +2447,9 @@ async def _family_member_bundle(
     policy: PrivacyPolicy,
     max_citations: int,
     include_inherited: bool,
+    batcher: FetchBatcher | None = None,
+    raw_records: dict[str, dict[str, dict[str, Any]]] | None = None,
+    private_handles: set[str] | None = None,
 ) -> dict[str, Any]:
     bundle = await _person_bundle(
         ctx,
@@ -3216,12 +2460,20 @@ async def _family_member_bundle(
         max_citations=max_citations,
         include_inherited=include_inherited,
         event_types=VITAL_EVENT_TYPES,
+        batcher=batcher,
+        raw_out=raw_records,
     )
     return await _filter_bundle_for_privacy(
-        ctx, bundle, policy, include_family=False
+        ctx,
+        bundle,
+        policy,
+        include_family=False,
+        raw_records=raw_records,
+        private_handles=private_handles,
     )
 
 
+@_privacy_cached
 async def gramps_get_family_group_sheet(
     ctx: Context,
     family_handle: Handle | None = None,
@@ -3240,11 +2492,9 @@ async def gramps_get_family_group_sheet(
     guessing which family to use.
     """
 
-    policy = _coerce_policy(policy)
+    policy = _clamp_policy_to_server(ctx, _coerce_policy(policy))
     if (family_handle is None) == (person_handle is None):
-        raise ToolError(
-            "Provide exactly one of family_handle or person_handle."
-        )
+        raise ToolError("Provide exactly one of family_handle or person_handle.")
 
     privacy = _new_privacy_summary(policy)
     privacy["warnings"].append(
@@ -3315,9 +2565,7 @@ async def gramps_get_family_group_sheet(
                 spouse = mother if person_handle == father else father
                 if isinstance(spouse, str) and spouse:
                     spouse_handles.append(spouse)
-            names = await _redacted_name_map(
-                ctx, spouse_handles, policy, privacy
-            )
+            names = await _redacted_name_map(ctx, spouse_handles, policy, privacy)
             candidates = []
             for family in families:
                 if _is_private(family, policy):
@@ -3346,9 +2594,7 @@ async def gramps_get_family_group_sheet(
                 warnings=privacy["warnings"],
                 truncated=families_truncated,
                 needs_disambiguation=True,
-                person=_handle_ref(
-                    "person", person_handle, person.get("gramps_id")
-                ),
+                person=_handle_ref("person", person_handle, person.get("gramps_id")),
                 families=candidates,
                 family=None,
                 parents=[],
@@ -3361,14 +2607,66 @@ async def gramps_get_family_group_sheet(
         family_handle = family_handles[0]
 
     assert family_handle is not None
+    batcher = FetchBatcher(ctx)
+    raw_records: dict[str, dict[str, dict[str, Any]]] = {}
+    family_items, _family_truncated, _family_missing = await batcher.fetch(
+        "family", [family_handle], 1
+    )
+    if not family_items:
+        raise ToolError(f"Could not read family {family_handle}")
+    raw_family = family_items[0]
+    potential_member_handles = _dedupe(
+        [
+            *(
+                [raw_family.get("father_handle")]
+                if isinstance(raw_family.get("father_handle"), str)
+                else []
+            ),
+            *(
+                [raw_family.get("mother_handle")]
+                if isinstance(raw_family.get("mother_handle"), str)
+                else []
+            ),
+            *(
+                ref.get("ref")
+                for ref in raw_family.get("child_ref_list") or []
+                if isinstance(ref, dict)
+                and isinstance(ref.get("ref"), str)
+                and ref.get("ref")
+            ),
+        ]
+    )
+    # Fetch the family and every potential member's references as one union
+    # so the family bundle and member bundles share list calls.
+    await prefetch_person_evidence(
+        batcher,
+        potential_member_handles,
+        include_family=False,
+        include_notes=False,
+        include_media=False,
+        max_citations=max_citations,
+        family_handles=[family_handle],
+    )
     bundle = await _family_bundle(
         ctx,
         family_handle,
         max_citations=max_citations,
         include_inherited=include_inherited,
+        batcher=batcher,
+        raw_out=raw_records,
+    )
+    family_private_handles = await resolve_private_references(
+        ctx,
+        [record for records in raw_records.values() for record in records.values()],
+        policy,
     )
     filtered = await _filter_bundle_for_privacy(
-        ctx, bundle, policy, include_family=False
+        ctx,
+        bundle,
+        policy,
+        include_family=False,
+        raw_records=raw_records,
+        private_handles=family_private_handles,
     )
     _merge_privacy(privacy, filtered.get("privacy"))
     if filtered.get("anchor_excluded"):
@@ -3384,9 +2682,7 @@ async def gramps_get_family_group_sheet(
             sources=[],
         )
     family = filtered["object"]
-    family_ref = _handle_ref(
-        "family", family.get("handle"), family.get("gramps_id")
-    )
+    family_ref = _handle_ref("family", family.get("handle"), family.get("gramps_id"))
     family_payload = {
         "handle": family.get("handle"),
         "gramps_id": family.get("gramps_id"),
@@ -3410,16 +2706,12 @@ async def gramps_get_family_group_sheet(
     member_specs.extend((handle, "child") for handle in child_handles)
     omitted_related = filtered.get("omitted_related_handles") or set()
     member_specs = [
-        (handle, role)
-        for handle, role in member_specs
-        if handle not in omitted_related
+        (handle, role) for handle, role in member_specs if handle not in omitted_related
     ]
     members_truncated = len(member_specs) > max_members
     if members_truncated:
         member_specs = member_specs[:max_members]
-        privacy["warnings"].append(
-            f"Family members were capped at {max_members}."
-        )
+        privacy["warnings"].append(f"Family members were capped at {max_members}.")
 
     parent_entries: list[dict[str, Any]] = []
     child_entries: list[dict[str, Any]] = []
@@ -3429,6 +2721,24 @@ async def gramps_get_family_group_sheet(
     member_bundles_truncated = False
     member_missing: dict[str, list[str]] = {}
     member_facts: list[dict[str, Any]] = []
+    member_handles = [handle for handle, _role in member_specs]
+    if member_handles:
+        # One union batch for all members; each member bundle then reuses the
+        # shared records instead of refetching overlapping people/events/
+        # citations/sources.
+        await prefetch_person_evidence(
+            batcher,
+            member_handles,
+            include_family=False,
+            include_notes=False,
+            include_media=False,
+            max_citations=max_citations,
+        )
+    member_private_handles = await resolve_private_references(
+        ctx,
+        [record for records in raw_records.values() for record in records.values()],
+        policy,
+    )
     for member_handle, role in member_specs:
         try:
             member = await _family_member_bundle(
@@ -3437,6 +2747,9 @@ async def gramps_get_family_group_sheet(
                 policy=policy,
                 max_citations=max_citations,
                 include_inherited=include_inherited,
+                batcher=batcher,
+                raw_records=raw_records,
+                private_handles=member_private_handles,
             )
         except Exception:
             privacy["warnings"].append(
@@ -3455,9 +2768,7 @@ async def gramps_get_family_group_sheet(
         member_bundles_truncated = member_bundles_truncated or bool(
             member.get("truncated")
         )
-        member_missing = _merge_missing_handles(
-            member_missing, member.get("missing")
-        )
+        member_missing = _merge_missing_handles(member_missing, member.get("missing"))
         if member.get("anchor_excluded"):
             continue
         member_ref = _handle_ref(
@@ -3566,9 +2877,7 @@ async def gramps_get_family_group_sheet(
         claim["claim_id"] for claim in all_claims if claim.get("claim_id")
     }
     family_claims = [
-        claim
-        for claim in family_claims
-        if claim.get("claim_id") in valid_claim_ids
+        claim for claim in family_claims if claim.get("claim_id") in valid_claim_ids
     ]
     for entry in [*parent_entries, *child_entries]:
         entry["claim_ids"] = [
@@ -3579,9 +2888,7 @@ async def gramps_get_family_group_sheet(
     for entry in [*parent_entries, *child_entries]:
         entry.pop("_claims", None)
 
-    conflict_claims = [
-        claim for claim in all_claims if claim.get("conflict_keys")
-    ]
+    conflict_claims = [claim for claim in all_claims if claim.get("conflict_keys")]
     narrative, narrative_truncated = _render_narrative(
         claims=all_claims,
         sections=[
@@ -3631,9 +2938,7 @@ async def gramps_get_family_group_sheet(
             or claims_truncated
             or narrative_truncated
         ),
-        missing_handles=_merge_missing_handles(
-            filtered.get("missing"), member_missing
-        ),
+        missing_handles=_merge_missing_handles(filtered.get("missing"), member_missing),
         family=family_payload,
         parents=parent_entries,
         children=child_entries,
@@ -3818,11 +3123,7 @@ def _question_for_gap(
         question = f"Can a more reliable source confirm {label}?"
     elif gap_type == "conflicting_fact":
         conflict = next(
-            (
-                item
-                for item in conflicts
-                if fact_key in (item.get("fact_keys") or [])
-            ),
+            (item for item in conflicts if fact_key in (item.get("fact_keys") or [])),
             None,
         )
         if conflict:
@@ -3832,9 +3133,7 @@ def _question_for_gap(
             values = ", ".join(
                 str(item) for item in conflict.get("distinct_values") or []
             )
-            question = (
-                f"Which {event_type} {dimension} is correct: {values}?"
-            )
+            question = f"Which {event_type} {dimension} is correct: {values}?"
         else:
             question = f"Which value is correct for {label}?"
     elif gap_type == "citation_without_source":
@@ -3850,6 +3149,7 @@ def _question_for_gap(
     return question, based_on, _record_types_for_gap(gap_type)
 
 
+@_privacy_cached
 async def gramps_suggest_research_questions(
     ctx: Context,
     handle: Handle,
@@ -3861,10 +3161,8 @@ async def gramps_suggest_research_questions(
 ) -> dict[str, Any]:
     """Suggest deterministic research questions from gaps and conflicts."""
 
-    policy = _coerce_policy(policy)
-    person, excluded, living, living_info = await _precheck_person(
-        ctx, handle, policy
-    )
+    policy = _clamp_policy_to_server(ctx, _coerce_policy(policy))
+    person, excluded, living, living_info = await _precheck_person(ctx, handle, policy)
     if excluded:
         privacy = _new_privacy_summary(policy)
         privacy["anchor_excluded"] = True
@@ -3888,6 +3186,8 @@ async def gramps_suggest_research_questions(
             counts={"questions": 0, "high": 0, "medium": 0, "low": 0, "info": 0},
         )
 
+    batcher = FetchBatcher(ctx)
+    raw_records: dict[str, dict[str, dict[str, Any]]] = {}
     bundle = await _person_bundle(
         ctx,
         handle,
@@ -3896,9 +3196,15 @@ async def gramps_suggest_research_questions(
         include_media=False,
         max_citations=max_citations,
         include_inherited=False,
+        batcher=batcher,
+        raw_out=raw_records,
     )
     filtered = await _filter_bundle_for_privacy(
-        ctx, bundle, policy, include_family=include_family
+        ctx,
+        bundle,
+        policy,
+        include_family=include_family,
+        raw_records=raw_records,
     )
     if filtered.get("anchor_excluded"):
         privacy = filtered["privacy"]
@@ -3936,8 +3242,7 @@ async def gramps_suggest_research_questions(
     warnings = list(filtered["privacy"]["warnings"])
     if research.get("private_notes_removed"):
         warnings.append(
-            "Private research-log notes were omitted; the research log is "
-            "incomplete."
+            "Private research-log notes were omitted; the research log is incomplete."
         )
     if filtered.get("gaps_suppressed"):
         gaps: list[dict[str, Any]] = []
@@ -3958,9 +3263,7 @@ async def gramps_suggest_research_questions(
             include_research_log=include_research_log,
             events_complete=filtered["events_complete"],
             research_log_complete=bool(research.get("complete")),
-            parent_data_complete=bool(
-                filtered.get("parent_data_complete", True)
-            ),
+            parent_data_complete=bool(filtered.get("parent_data_complete", True)),
             check_parents=include_family,
         )
     facts_by_key = {
@@ -4064,9 +3367,7 @@ def _related_for_fact_key(
     fact_key: str | None, person: dict[str, Any]
 ) -> list[dict[str, Any]]:
     related: list[dict[str, Any]] = []
-    person_ref = _handle_ref(
-        "person", person.get("handle"), person.get("gramps_id")
-    )
+    person_ref = _handle_ref("person", person.get("handle"), person.get("gramps_id"))
     if person_ref:
         related.append(person_ref)
     if not fact_key:
@@ -4076,9 +3377,7 @@ def _related_for_fact_key(
         if ref:
             related.append(ref)
     elif fact_key.startswith("parent_family:"):
-        ref = _handle_ref(
-            "family", fact_key[len("parent_family:") :]
-        )
+        ref = _handle_ref("family", fact_key[len("parent_family:") :])
         if ref:
             related.append(ref)
     elif fact_key.startswith("family:"):
@@ -4093,6 +3392,7 @@ def _related_for_fact_key(
     return related
 
 
+@_privacy_cached
 async def gramps_recommend_next_records(
     ctx: Context,
     handle: Handle,
@@ -4107,10 +3407,8 @@ async def gramps_recommend_next_records(
     record exists or infer a jurisdiction or date range.
     """
 
-    policy = _coerce_policy(policy)
-    person, excluded, living, living_info = await _precheck_person(
-        ctx, handle, policy
-    )
+    policy = _clamp_policy_to_server(ctx, _coerce_policy(policy))
+    person, excluded, living, living_info = await _precheck_person(ctx, handle, policy)
     if excluded:
         privacy = _new_privacy_summary(policy)
         privacy["anchor_excluded"] = True
@@ -4139,6 +3437,8 @@ async def gramps_recommend_next_records(
             counts={"recommendations": 0, "high": 0, "medium": 0, "low": 0},
         )
 
+    batcher = FetchBatcher(ctx)
+    raw_records: dict[str, dict[str, dict[str, Any]]] = {}
     bundle = await _person_bundle(
         ctx,
         handle,
@@ -4147,9 +3447,15 @@ async def gramps_recommend_next_records(
         include_media=False,
         max_citations=max_citations,
         include_inherited=False,
+        batcher=batcher,
+        raw_out=raw_records,
     )
     filtered = await _filter_bundle_for_privacy(
-        ctx, bundle, policy, include_family=include_family
+        ctx,
+        bundle,
+        policy,
+        include_family=include_family,
+        raw_records=raw_records,
     )
     if filtered.get("anchor_excluded"):
         privacy = filtered["privacy"]
@@ -4190,9 +3496,7 @@ async def gramps_recommend_next_records(
             include_research_log=False,
             events_complete=filtered["events_complete"],
             research_log_complete=True,
-            parent_data_complete=bool(
-                filtered.get("parent_data_complete", True)
-            ),
+            parent_data_complete=bool(filtered.get("parent_data_complete", True)),
             check_parents=include_family,
         )
 
@@ -4295,9 +3599,7 @@ async def gramps_recommend_next_records(
             str((item.get("based_on") or [{}])[0].get("fact_key") or ""),
         )
     )
-    recommendations_truncated = len(recommendations) > min(
-        limit, MAX_RECOMMENDATIONS
-    )
+    recommendations_truncated = len(recommendations) > min(limit, MAX_RECOMMENDATIONS)
     recommendations = recommendations[: min(limit, MAX_RECOMMENDATIONS)]
     for index, recommendation in enumerate(recommendations, start=1):
         recommendation["recommendation_id"] = f"recommendation_{index}"
@@ -4316,15 +3618,11 @@ async def gramps_recommend_next_records(
             continue
         for repo_handle in source.get("repository_handles") or []:
             if isinstance(repo_handle, str) and repo_handle:
-                repository_sources.setdefault(repo_handle, []).append(
-                    source_handle
-                )
+                repository_sources.setdefault(repo_handle, []).append(source_handle)
     known_repositories: list[dict[str, Any]] = []
     private_handles = filtered.get("private_handles") or set()
     repository_handles = [
-        handle
-        for handle in repository_sources
-        if handle not in private_handles
+        handle for handle in repository_sources if handle not in private_handles
     ]
     repos_truncated = False
     repos_missing: list[str] = []
@@ -4339,16 +3637,12 @@ async def gramps_recommend_next_records(
         except Exception:
             repositories, repos_truncated, repos_missing = [], True, []
         if repos_truncated or repos_missing:
-            warnings.append(
-                "Known-repository lookups were capped or incomplete."
-            )
+            warnings.append("Known-repository lookups were capped or incomplete.")
         for repository in repositories:
             repo_handle = repository.get("handle")
             if not isinstance(repo_handle, str) or not repo_handle:
                 continue
-            if repo_handle in private_handles or _is_private(
-                repository, policy
-            ):
+            if repo_handle in private_handles or _is_private(repository, policy):
                 continue
             known_repositories.append(
                 {
@@ -4359,8 +3653,7 @@ async def gramps_recommend_next_records(
                         repository_sources.get(repo_handle) or []
                     ),
                     "note": (
-                        "Already referenced in this tree; not a claim of "
-                        "holdings."
+                        "Already referenced in this tree; not a claim of holdings."
                     ),
                 }
             )
@@ -4385,10 +3678,7 @@ async def gramps_recommend_next_records(
         context={
             "places": places_context,
             "dates": dates_context,
-            "note": (
-                "Known facts only; no date ranges or jurisdictions are "
-                "inferred."
-            ),
+            "note": ("Known facts only; no date ranges or jurisdictions are inferred."),
         },
         recommendations=recommendations,
         known_repositories=known_repositories,
@@ -4435,9 +3725,7 @@ _INTENT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
     (
         "family_group_sheet",
-        re.compile(
-            r"\b(family group|family sheet|group sheet)\b", re.IGNORECASE
-        ),
+        re.compile(r"\b(family group|family sheet|group sheet)\b", re.IGNORECASE),
     ),
     (
         "biography",
@@ -4482,18 +3770,14 @@ _INTENT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ),
     (
         "semantic",
-        re.compile(
-            r"\b(semantic\w*|similar meaning|conceptually)\b", re.IGNORECASE
-        ),
+        re.compile(r"\b(semantic\w*|similar meaning|conceptually)\b", re.IGNORECASE),
     ),
 ]
 
 _FOCUS_PATTERNS = {
     "birth": re.compile(r"\b(birth|born|baptism|christening)\b", re.IGNORECASE),
     "death": re.compile(r"\b(death|died|burial|probate)\b", re.IGNORECASE),
-    "marriage": re.compile(
-        r"\b(marriage|married|spouse|divorce)\b", re.IGNORECASE
-    ),
+    "marriage": re.compile(r"\b(marriage|married|spouse|divorce)\b", re.IGNORECASE),
     "parents": re.compile(r"\b(parents?|father|mother)\b", re.IGNORECASE),
     "family": re.compile(r"\b(family|children|child)\b", re.IGNORECASE),
     "sources": re.compile(r"\b(sources?|citations?)\b", re.IGNORECASE),
@@ -4626,9 +3910,7 @@ def _derive_person_query(query: str) -> str:
     without_possessives = re.sub(r"['’]s\b", "", query)
     tokens = re.findall(r"[A-Za-z0-9]+", without_possessives)
     kept = [
-        token
-        for token in tokens
-        if token.casefold() not in _PERSON_QUERY_STOP_WORDS
+        token for token in tokens if token.casefold() not in _PERSON_QUERY_STOP_WORDS
     ]
     return " ".join(kept)
 
@@ -4644,9 +3926,7 @@ def _detect_intent(query: str) -> tuple[str, list[str]]:
 
 def _focus_for_query(query: str) -> list[str]:
     return [
-        focus
-        for focus, pattern in _FOCUS_PATTERNS.items()
-        if pattern.search(query)
+        focus for focus, pattern in _FOCUS_PATTERNS.items() if pattern.search(query)
     ]
 
 
@@ -4702,30 +3982,15 @@ def _object_title(object_type: str, obj: dict[str, Any]) -> str:
             return str(name["value"])
         return str(obj.get("gramps_id") or obj.get("handle") or "")
     if object_type == "source":
-        return str(
-            obj.get("title")
-            or obj.get("gramps_id")
-            or obj.get("handle")
-            or ""
-        )
+        return str(obj.get("title") or obj.get("gramps_id") or obj.get("handle") or "")
     if object_type == "citation":
         gramps_id = obj.get("gramps_id") or obj.get("handle") or ""
         page = obj.get("page")
         return f"Citation {gramps_id}" + (f", p. {page}" if page else "")
     if object_type == "repository":
-        return str(
-            obj.get("name")
-            or obj.get("gramps_id")
-            or obj.get("handle")
-            or ""
-        )
+        return str(obj.get("name") or obj.get("gramps_id") or obj.get("handle") or "")
     if object_type == "media":
-        return str(
-            obj.get("desc")
-            or obj.get("gramps_id")
-            or obj.get("handle")
-            or ""
-        )
+        return str(obj.get("desc") or obj.get("gramps_id") or obj.get("handle") or "")
     if object_type == "note":
         return f"Note {obj.get('gramps_id') or obj.get('handle') or ''}".strip()
     return str(obj.get("gramps_id") or obj.get("handle") or "")
@@ -4768,6 +4033,7 @@ def _is_person_record(value: Any) -> bool:
     )
 
 
+@_privacy_cached
 async def _redact_person_records(
     ctx: Context,
     records: list[dict[str, Any]],
@@ -4777,6 +4043,16 @@ async def _redact_person_records(
 
     people = [record for record in records if isinstance(record, dict)]
     private_handles = await resolve_private_references(ctx, people, policy)
+    if policy.living != "include_all":
+        await prime_living(
+            ctx,
+            [
+                person.get("handle")
+                for person in people
+                if isinstance(person.get("handle"), str)
+                and (policy.include_private or person.get("private") is not True)
+            ],
+        )
     redacted_by_handle: dict[str, dict[str, Any] | None] = {}
     for person in people:
         handle = person.get("handle")
@@ -4787,9 +4063,7 @@ async def _redact_person_records(
             continue
         living: bool | None = None
         if policy.living != "include_all":
-            living, _info = await resolve_living_status(
-                ctx, handle, policy
-            )
+            living, _info = await resolve_living_status(ctx, handle, policy)
         redacted_by_handle[handle] = redact_record(
             person,
             "person",
@@ -4899,9 +4173,7 @@ async def _normalize_search_hits(
                     ctx, handle, policy
                 )
             living = living_cache.get(handle)
-            redacted_obj = redact_record(
-                obj, "person", policy, living=living
-            )
+            redacted_obj = redact_record(obj, "person", policy, living=living)
             if redacted_obj is None:
                 continue
             redacted = redacted_obj != obj
@@ -4940,6 +4212,7 @@ async def _normalize_search_hits(
     return hits, truncated
 
 
+@_privacy_cached
 async def _normalize_semantic_hits(
     ctx: Context,
     items: list[dict[str, Any]],
@@ -4949,7 +4222,7 @@ async def _normalize_semantic_hits(
 ) -> tuple[list[dict[str, Any]], bool]:
     hits: list[dict[str, Any]] = []
     truncated = len(items) > limit
-    living_cache: dict[str, bool | None] = {}
+    pending: list[tuple[dict[str, Any], str, str]] = []
     for item in items[:limit]:
         if not isinstance(item, dict):
             continue
@@ -4959,33 +4232,45 @@ async def _normalize_semantic_hits(
         handle = item.get("handle")
         if not object_type or not isinstance(handle, str) or not handle:
             continue
-        # The index can be stale. Re-fetch and redact the live record for
-        # every object type before returning a hit.
-        try:
-            record = await _fetch_one(ctx, object_type, handle)
-        except Exception:
+        pending.append((item, object_type, handle))
+
+    # The index can be stale. Re-fetch and redact the live record for every
+    # object type before returning a hit, but fetch each type in one batch.
+    batcher = FetchBatcher(ctx)
+    records_by_type: dict[str, dict[str, dict[str, Any]]] = {}
+    for object_type in dict.fromkeys(kind for _item, kind, _handle in pending):
+        handles = [handle for _item, kind, handle in pending if kind == object_type]
+        records, _truncated, _missing = await batcher.fetch(
+            object_type, handles, max(len(handles), 1)
+        )
+        records_by_type[object_type] = {
+            str(record.get("handle")): record
+            for record in records
+            if isinstance(record.get("handle"), str)
+        }
+    if policy.living != "include_all":
+        await prime_living(
+            ctx,
+            [handle for _item, kind, handle in pending if kind == "person"],
+        )
+
+    for item, object_type, handle in pending:
+        record = records_by_type.get(object_type, {}).get(handle)
+        if record is None:
             continue
         if _is_private(record, policy):
             continue
         living: bool | None = None
         if object_type == "person" and policy.living != "include_all":
-            if handle not in living_cache:
-                living_cache[handle], _info = await resolve_living_status(
-                    ctx, handle, policy
-                )
-            living = living_cache.get(handle)
-        redacted_record = redact_record(
-            record, object_type, policy, living=living
-        )
+            living, _info = await resolve_living_status(ctx, handle, policy)
+        redacted_record = redact_record(record, object_type, policy, living=living)
         if redacted_record is None:
             continue
         redacted = redacted_record != record
         title = _object_title(object_type, redacted_record)
         snippet = _object_snippet(object_type, redacted_record)
         citations = (
-            redacted_record.get("citation_list")
-            if object_type != "citation"
-            else []
+            redacted_record.get("citation_list") if object_type != "citation" else []
         )
         citation_handles = (
             [h for h in citations if isinstance(h, str)]
@@ -5038,8 +4323,7 @@ def _merge_hits(
         existing_score = existing.get("score")
         new_score = hit.get("score")
         if isinstance(new_score, (int, float)) and (
-            not isinstance(existing_score, (int, float))
-            or new_score > existing_score
+            not isinstance(existing_score, (int, float)) or new_score > existing_score
         ):
             merged[key] = {**existing, **hit}
     ordered = sorted(
@@ -5142,16 +4426,12 @@ async def _resolve_router_subject(
                     "summary": str(exc),
                 }
             )
-            routing["warnings"].append(
-                f"Could not resolve Gramps ID {token}: {exc}"
-            )
+            routing["warnings"].append(f"Could not resolve Gramps ID {token}: {exc}")
             continue
         routing["tools_called"].append(
             {"name": "gramps_list", "ok": True, "summary": "ok"}
         )
-        items = [
-            item for item in payload.get("items") or [] if isinstance(item, dict)
-        ]
+        items = [item for item in payload.get("items") or [] if isinstance(item, dict)]
         if len(items) == 1:
             item = items[0]
             ref = {
@@ -5176,9 +4456,7 @@ async def _resolve_router_subject(
             if derived:
                 routing["matched_rules"].append("person:search")
                 try:
-                    items, total = await _search_router_people(
-                        ctx, derived, limit
-                    )
+                    items, total = await _search_router_people(ctx, derived, limit)
                     hits, _truncated = await _normalize_search_hits(
                         ctx,
                         items,
@@ -5194,9 +4472,7 @@ async def _resolve_router_subject(
                             "summary": str(exc),
                         }
                     )
-                    routing["warnings"].append(
-                        f"Person search failed: {exc}"
-                    )
+                    routing["warnings"].append(f"Person search failed: {exc}")
                     hits = []
                 else:
                     routing["tools_called"].append(
@@ -5262,9 +4538,7 @@ async def _search_router_people(
             "strip": "true",
         },
     )
-    items = [
-        item for item in payload.get("items") or [] if isinstance(item, dict)
-    ]
+    items = [item for item in payload.get("items") or [] if isinstance(item, dict)]
     total = payload.get("total")
     return items, total if isinstance(total, int) else None
 
@@ -5286,9 +4560,7 @@ async def _search_router_hits(
             "strip": "true",
         },
     )
-    items = [
-        item for item in payload.get("items") or [] if isinstance(item, dict)
-    ]
+    items = [item for item in payload.get("items") or [] if isinstance(item, dict)]
     total = payload.get("total")
     return items, total if isinstance(total, int) else None
 
@@ -5331,9 +4603,7 @@ async def _router_evidence(
     focus: list[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     handle = str(person_ref.get("handle") or "")
-    person, excluded, living, living_info = await _precheck_person(
-        ctx, handle, policy
-    )
+    person, excluded, living, living_info = await _precheck_person(ctx, handle, policy)
     if excluded:
         privacy = _new_privacy_summary(policy)
         privacy["anchor_excluded"] = True
@@ -5348,9 +4618,7 @@ async def _router_evidence(
             reason="private" if excluded == "private" else "living",
         )
         result = {
-            "person": _minimal_person(
-                person.get("handle"), person.get("gramps_id")
-            ),
+            "person": _minimal_person(person.get("handle"), person.get("gramps_id")),
             "facts": [],
             "citations": [],
             "sources": [],
@@ -5361,6 +4629,8 @@ async def _router_evidence(
             "truncated": False,
         }
         return result, None
+    batcher = FetchBatcher(ctx)
+    raw_records: dict[str, dict[str, dict[str, Any]]] = {}
     bundle = await _person_bundle(
         ctx,
         handle,
@@ -5369,14 +4639,16 @@ async def _router_evidence(
         include_media=False,
         max_citations=100,
         include_inherited=False,
+        batcher=batcher,
+        raw_out=raw_records,
     )
-    filtered = await _filter_bundle_for_privacy(ctx, bundle, policy)
+    filtered = await _filter_bundle_for_privacy(
+        ctx, bundle, policy, raw_records=raw_records
+    )
     if filtered.get("anchor_excluded"):
         privacy = filtered["privacy"]
         result = {
-            "person": _minimal_person(
-                person.get("handle"), person.get("gramps_id")
-            ),
+            "person": _minimal_person(person.get("handle"), person.get("gramps_id")),
             "facts": [],
             "citations": [],
             "sources": [],
@@ -5406,9 +4678,7 @@ async def _router_evidence(
             include_research_log=False,
             events_complete=filtered["events_complete"],
             research_log_complete=True,
-            parent_data_complete=bool(
-                filtered.get("parent_data_complete", True)
-            ),
+            parent_data_complete=bool(filtered.get("parent_data_complete", True)),
             check_parents=True,
         )
     claims = _build_claims(
@@ -5418,18 +4688,14 @@ async def _router_evidence(
         include_inherited=False,
     )
     if focus:
-        claims = [
-            claim for claim in claims if _claim_matches_focus(claim, focus)
-        ]
+        claims = [claim for claim in claims if _claim_matches_focus(claim, focus)]
     claims_truncated = len(claims) > MAX_CLAIMS
     claims = claims[:MAX_CLAIMS]
     _assign_claim_ids(claims)
     narrative = None
     narrative_truncated = False
     if include_narrative:
-        conflict_claims = [
-            claim for claim in claims if claim.get("conflict_keys")
-        ]
+        conflict_claims = [claim for claim in claims if claim.get("conflict_keys")]
         narrative, narrative_truncated = _render_narrative(
             claims=claims,
             sections=[
@@ -5525,9 +4791,7 @@ async def _drop_private_note_entries(
     private_notes, notes_complete = await _private_note_handles(
         ctx, note_handles, policy
     )
-    private_origins, origins_complete = await _private_origin_keys(
-        ctx, entries, policy
-    )
+    private_origins, origins_complete = await _private_origin_keys(ctx, entries, policy)
     kept = [
         entry
         for entry in entries
@@ -5540,19 +4804,37 @@ async def _drop_private_note_entries(
         )
         and not _entry_has_private_origin(entry, private_origins)
     ]
-    removed = (
-        len(kept) != len(entries)
-        or not notes_complete
-        or not origins_complete
-    )
+    removed = len(kept) != len(entries) or not notes_complete or not origins_complete
     return kept, removed
 
 
+@_privacy_cached
 async def _filter_duplicate_candidates(
     ctx: Context,
     candidates: list[dict[str, Any]],
     policy: PrivacyPolicy,
 ) -> list[dict[str, Any]]:
+    handles = _dedupe(
+        payload.get("handle")
+        for candidate in candidates
+        for side in ("left", "right")
+        for payload in [candidate.get(side)]
+        if isinstance(payload, dict)
+        and isinstance(payload.get("handle"), str)
+        and payload.get("handle")
+    )
+    batcher = FetchBatcher(ctx)
+    people, _truncated, _missing = await batcher.fetch(
+        "person", handles, max(len(handles), 1)
+    )
+    people_by_handle = {
+        str(person.get("handle")): person
+        for person in people
+        if isinstance(person.get("handle"), str)
+    }
+    if policy.living != "include_all":
+        await prime_living(ctx, handles)
+
     filtered: list[dict[str, Any]] = []
     for candidate in candidates:
         keep = True
@@ -5565,9 +4847,8 @@ async def _filter_duplicate_candidates(
             if not isinstance(handle, str) or not handle:
                 keep = False
                 break
-            try:
-                person = await _fetch_one(ctx, "person", handle)
-            except Exception:
+            person = people_by_handle.get(handle)
+            if person is None:
                 keep = False
                 break
             if _is_private(person, policy):
@@ -5575,36 +4856,24 @@ async def _filter_duplicate_candidates(
                 break
             living: bool | None = None
             if policy.living != "include_all":
-                living, _info = await resolve_living_status(
-                    ctx, handle, policy
-                )
-            redacted = redact_record(
-                person, "person", policy, living=living
-            )
+                living, _info = await resolve_living_status(ctx, handle, policy)
+            redacted = redact_record(person, "person", policy, living=living)
             if redacted is None:
                 keep = False
                 break
             payload = dict(payload)
             primary_name = redacted.get("primary_name")
-            primary_name = (
-                primary_name if isinstance(primary_name, dict) else {}
-            )
-            payload["given_name"] = str(
-                primary_name.get("first_name") or ""
-            )
+            primary_name = primary_name if isinstance(primary_name, dict) else {}
+            payload["given_name"] = str(primary_name.get("first_name") or "")
             surnames = [
                 surname
                 for surname in primary_name.get("surname_list") or []
                 if isinstance(surname, dict)
             ]
             payload["surname"] = (
-                str(surnames[0].get("surname") or "")
-                if surnames
-                else ""
+                str(surnames[0].get("surname") or "") if surnames else ""
             )
-            restricted = (
-                policy.living != "include_all" and living is not False
-            )
+            restricted = policy.living != "include_all" and living is not False
             if restricted:
                 # A living/restricted person record does not expose these
                 # fields; do not retain values from the duplicate query.
@@ -5617,12 +4886,32 @@ async def _filter_duplicate_candidates(
     return filtered
 
 
+@_privacy_cached
 async def _filter_uncited_items(
     ctx: Context,
     object_type: str,
     items: list[dict[str, Any]],
     policy: PrivacyPolicy,
 ) -> list[dict[str, Any]]:
+    handles = _dedupe(
+        item.get("handle")
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("handle"), str)
+        and item.get("handle")
+    )
+    batcher = FetchBatcher(ctx)
+    records, _truncated, _missing = await batcher.fetch(
+        object_type, handles, max(len(handles), 1)
+    )
+    records_by_handle = {
+        str(record.get("handle")): record
+        for record in records
+        if isinstance(record.get("handle"), str)
+    }
+    if object_type == "person" and policy.living != "include_all":
+        await prime_living(ctx, handles)
+
     filtered: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
@@ -5630,25 +4919,20 @@ async def _filter_uncited_items(
         handle = item.get("handle")
         if not isinstance(handle, str) or not handle:
             continue
-        try:
-            record = await _fetch_one(ctx, object_type, handle)
-        except Exception:
+        record = records_by_handle.get(handle)
+        if record is None:
             continue
         if _is_private(record, policy):
             continue
         living: bool | None = None
         if object_type == "person" and policy.living != "include_all":
             living, _info = await resolve_living_status(ctx, handle, policy)
-        redacted = redact_record(
-            record, object_type, policy, living=living
-        )
+        redacted = redact_record(record, object_type, policy, living=living)
         if redacted is None:
             continue
         if object_type == "person":
             primary_name = redacted.get("primary_name")
-            primary_name = (
-                primary_name if isinstance(primary_name, dict) else {}
-            )
+            primary_name = primary_name if isinstance(primary_name, dict) else {}
             surnames = [
                 surname
                 for surname in primary_name.get("surname_list") or []
@@ -5657,13 +4941,9 @@ async def _filter_uncited_items(
             redacted_item = {
                 "handle": redacted.get("handle"),
                 "gramps_id": redacted.get("gramps_id"),
-                "primary_name.first_name": str(
-                    primary_name.get("first_name") or ""
-                ),
+                "primary_name.first_name": str(primary_name.get("first_name") or ""),
                 "primary_name.surname_list[0].surname": (
-                    str(surnames[0].get("surname") or "")
-                    if surnames
-                    else ""
+                    str(surnames[0].get("surname") or "") if surnames else ""
                 ),
             }
         elif object_type == "event":
@@ -5679,9 +4959,7 @@ async def _filter_uncited_items(
             redacted_item = {
                 "handle": redacted.get("handle"),
                 "gramps_id": redacted.get("gramps_id"),
-                "name.value": (
-                    name.get("value") if isinstance(name, dict) else None
-                ),
+                "name.value": (name.get("value") if isinstance(name, dict) else None),
             }
         else:
             redacted_item = {
@@ -5692,6 +4970,7 @@ async def _filter_uncited_items(
     return filtered
 
 
+@_privacy_cached
 async def gramps_research_query(
     ctx: Context,
     query: Annotated[str, Field(min_length=1, max_length=500)],
@@ -5711,7 +4990,7 @@ async def gramps_research_query(
     never invokes write, admin, review-apply, or semantic-index tools.
     """
 
-    policy = _coerce_policy(policy)
+    policy = _clamp_policy_to_server(ctx, _coerce_policy(policy))
     routing: dict[str, Any] = {
         "intent": "search",
         "matched_rules": [],
@@ -5750,14 +5029,10 @@ async def gramps_research_query(
         try:
             result = await func(*args, **kwargs)
         except Exception as exc:
-            tools_called.append(
-                {"name": name, "ok": False, "summary": str(exc)}
-            )
+            tools_called.append({"name": name, "ok": False, "summary": str(exc)})
             warnings.append(f"{name} failed: {exc}")
             return None
-        tools_called.append(
-            {"name": name, "ok": True, "summary": "ok"}
-        )
+        tools_called.append({"name": name, "ok": True, "summary": "ok"})
         return result
 
     if mode == "search":
@@ -5994,9 +5269,7 @@ async def gramps_research_query(
             results["briefing"] = result
             if isinstance(result.get("privacy"), dict):
                 response_privacy = result["privacy"]
-            answer = _answer_from_result(
-                result, include_narrative=include_narrative
-            )
+            answer = _answer_from_result(result, include_narrative=include_narrative)
             truncated = truncated or bool(result.get("truncated"))
             missing_handles = _merge_missing_handles(
                 missing_handles, result.get("missing_handles")
@@ -6018,16 +5291,13 @@ async def gramps_research_query(
                 response_privacy = result["privacy"]
             if result.get("needs_disambiguation"):
                 routing["needs_disambiguation"] = True
-                routing["matched_rules"].append(
-                    "family:disambiguation"
-                )
+                routing["matched_rules"].append("family:disambiguation")
                 routing["candidates"] = [
                     {
                         "object_type": "family",
                         "handle": candidate.get("handle"),
                         "gramps_id": candidate.get("gramps_id"),
-                        "name": candidate.get("spouse_name")
-                        or candidate.get("type"),
+                        "name": candidate.get("spouse_name") or candidate.get("type"),
                         "score": None,
                     }
                     for candidate in result.get("families") or []
@@ -6055,9 +5325,7 @@ async def gramps_research_query(
             results["biography"] = result
             if isinstance(result.get("privacy"), dict):
                 response_privacy = result["privacy"]
-            answer = _answer_from_result(
-                result, include_narrative=include_narrative
-            )
+            answer = _answer_from_result(result, include_narrative=include_narrative)
             truncated = truncated or bool(result.get("truncated"))
             missing_handles = _merge_missing_handles(
                 missing_handles, result.get("missing_handles")
@@ -6192,9 +5460,7 @@ async def gramps_research_query(
             truncated = truncated or bool(result.get("truncated"))
 
     elif intent == "relationship":
-        if person is not None and await _router_subject_excluded(
-            ctx, person, policy
-        ):
+        if person is not None and await _router_subject_excluded(ctx, person, policy):
             warnings.append(
                 "The relationship route was skipped because a person is "
                 "excluded by privacy policy."
@@ -6209,9 +5475,7 @@ async def gramps_research_query(
                 answer=None,
                 results=results,
             )
-        if other is not None and await _router_subject_excluded(
-            ctx, other, policy
-        ):
+        if other is not None and await _router_subject_excluded(ctx, other, policy):
             warnings.append(
                 "The relationship route was skipped because a person is "
                 "excluded by privacy policy."
@@ -6242,8 +5506,7 @@ async def gramps_research_query(
             focus = routing.get("focus") or []
             direction = (
                 "descendants"
-                if "descendants" in query.casefold()
-                or "descendant" in query.casefold()
+                if "descendants" in query.casefold() or "descendant" in query.casefold()
                 else "ancestors"
             )
             result = await call_tool(
@@ -6264,9 +5527,7 @@ async def gramps_research_query(
                 routing["matched_rules"].append("relationship:default_ancestors")
 
     elif intent == "semantic":
-        semantic_types = _semantic_types(
-            object_types or _infer_search_types(query)
-        )
+        semantic_types = _semantic_types(object_types or _infer_search_types(query))
         if semantic_types is not None and not semantic_types:
             if mode == "semantic":
                 raise ToolError(
@@ -6319,9 +5580,7 @@ async def gramps_research_query(
                 "warnings": result.get("warnings") or [],
                 "results": hits,
             }
-            truncated = truncated or hits_truncated or bool(
-                result.get("has_more")
-            )
+            truncated = truncated or hits_truncated or bool(result.get("has_more"))
         elif mode == "semantic":
             raise ToolError(
                 "Semantic search is unavailable. Build the semantic index "
@@ -6329,8 +5588,7 @@ async def gramps_research_query(
             )
         else:
             warnings.append(
-                "Semantic search was unavailable; falling back to "
-                "full-text search."
+                "Semantic search was unavailable; falling back to full-text search."
             )
             await _router_default_search(
                 ctx,
@@ -6425,15 +5683,13 @@ async def _people_by_rule_route(
             "strip": "true",
         },
     )
-    raw_items = [
-        item for item in payload.get("items") or [] if isinstance(item, dict)
-    ]
+    raw_items = [item for item in payload.get("items") or [] if isinstance(item, dict)]
     items = await _redact_person_items(ctx, raw_items, policy)
     total = payload.get("total")
-    total_count = max(total, len(raw_items)) if isinstance(total, int) else len(raw_items)
-    has_more = total_count > len(items) or (
-        total is None and len(raw_items) > limit
+    total_count = (
+        max(total, len(raw_items)) if isinstance(total, int) else len(raw_items)
     )
+    has_more = total_count > len(items) or (total is None and len(raw_items) > limit)
     return {
         "gramps_id": gramps_id,
         "direction": direction,
@@ -6461,9 +5717,7 @@ async def _router_default_search(
     search_hits: list[dict[str, Any]] = []
     if _router_tool_enabled(ctx, "gramps_search"):
         try:
-            items, total = await _search_router_hits(
-                ctx, query, types, limit
-            )
+            items, total = await _search_router_hits(ctx, query, types, limit)
         except Exception as exc:
             routing["tools_called"].append(
                 {"name": "gramps_search", "ok": False, "summary": str(exc)}
@@ -6531,18 +5785,14 @@ async def _router_default_search(
                         "summary": "ok",
                     }
                 )
-                semantic_hits, semantic_truncated = (
-                    await _normalize_semantic_hits(
-                        ctx,
-                        semantic.get("results") or [],
-                        policy=policy,
-                        limit=limit,
-                    )
+                semantic_hits, semantic_truncated = await _normalize_semantic_hits(
+                    ctx,
+                    semantic.get("results") or [],
+                    policy=policy,
+                    limit=limit,
                 )
                 truncated = (
-                    truncated
-                    or semantic_truncated
-                    or bool(semantic.get("has_more"))
+                    truncated or semantic_truncated or bool(semantic.get("has_more"))
                 )
                 results["semantic"] = {
                     "count": len(semantic_hits),

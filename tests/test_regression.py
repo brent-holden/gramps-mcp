@@ -5,17 +5,38 @@ from pathlib import Path
 import anyio
 
 from gramps_mcp.server import build_server
+from gramps_mcp.toolsets import DISCOVERY_TOOL_NAMES, ESSENTIAL_TOOL_NAMES
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def _tool_names(*, writes: bool, admin: bool) -> set[str]:
+def _tool_names(
+    *,
+    writes: bool,
+    admin: bool,
+    toolsets: frozenset[str] = frozenset({"all"}),
+) -> set[str]:
     return {
         tool.name
         for tool in anyio.run(
-            build_server(enable_writes=writes, enable_admin=admin).list_tools
+            build_server(
+                enable_writes=writes,
+                enable_admin=admin,
+                toolsets=toolsets,
+            ).list_tools
         )
     }
+
+
+def test_default_surface_is_essential_and_read_only():
+    tools = anyio.run(build_server(enable_writes=False).list_tools)
+    assert len(tools) == 24
+    assert {tool.name for tool in tools} == (
+        ESSENTIAL_TOOL_NAMES | DISCOVERY_TOOL_NAMES
+    )
+    assert all(
+        tool.annotations and tool.annotations.read_only_hint for tool in tools
+    )
 
 
 def test_read_tool_surface_is_stable():

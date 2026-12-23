@@ -1,0 +1,39 @@
+﻿0 HEAD
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @I1@ INDI
+1 NAME John /Smith/
+1 SEX M
+1 BIRT
+2 DATE 1 JAN 1900
+2 PLAC Boston, Suffolk, Massachusetts, USA
+3 FORM City, County, State, Country
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME Jane /Doe/
+1 SEX F
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Child /Smith/
+1 FAMC @F1@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I3@
+1 MARR
+2 DATE 1 JAN 1920
+0 @S1@ SOUR
+1 TITL Synthetic Parish Register
+1 AUTH A. Author
+1 PUBL Synthetic Press
+0 @R1@ REPO
+1 NAME Synthetic Archive
+0 @N1@ NOTE Synthetic note.
+0 @O1@ OBJE
+1 FILE photos/john.jpg
+1 FORM jpg
+1 TITL John portrait
+0 TRLR

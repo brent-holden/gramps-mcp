@@ -91,9 +91,7 @@ def monitor_env(monkeypatch, tmp_path):
     monkeypatch.setenv("GRAMPS_PASSWORD", "secret")
     monkeypatch.setenv("GRAMPS_MCP_ENABLE_WRITES", "false")
     monkeypatch.setenv("GRAMPS_MCP_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv(
-        "GRAMPS_MCP_MONITOR_DB", str(tmp_path / "monitor.sqlite3")
-    )
+    monkeypatch.setenv("GRAMPS_MCP_MONITOR_DB", str(tmp_path / "monitor.sqlite3"))
     monkeypatch.setenv("GRAMPS_MCP_MONITOR_POLL_INTERVAL", "0")
     monkeypatch.setenv("GRAMPS_MCP_WEBHOOK_ALLOW_PRIVATE", "true")
     for name in (
@@ -235,9 +233,7 @@ class Api:
             ("tag", "tags"),
         ):
             if path == f"/api/{collection}/":
-                handles = parse_qs(
-                    request.url.query.decode()
-                ).get("handles")
+                handles = parse_qs(request.url.query.decode()).get("handles")
                 items = [
                     record
                     for record in self.records.values()
@@ -246,9 +242,7 @@ class Api:
                 if handles:
                     wanted = set(handles[0].split(","))
                     items = [
-                        record
-                        for record in items
-                        if record.get("handle") in wanted
+                        record for record in items if record.get("handle") in wanted
                     ]
                 return httpx.Response(
                     200,
@@ -284,11 +278,7 @@ class Api:
         selected = items[(page - 1) * pagesize : page * pagesize]
         payload = []
         for item in selected:
-            copied = {
-                key: value
-                for key, value in item.items()
-                if key != "changes"
-            }
+            copied = {key: value for key, value in item.items() if key != "changes"}
             changes = []
             for entry in item.get("changes", []):
                 change_copy = {
@@ -403,24 +393,15 @@ def test_monitor_tool_registration_and_annotations():
         toolsets=frozenset({"monitor"}),
         writes_enabled=False,
     )
-    tools = {
-        tool.name: tool for tool in anyio.run(server.list_tools)
-    }
+    tools = {tool.name: tool for tool in anyio.run(server.list_tools)}
     assert set(tools) == MONITOR_TOOL_NAMES
     assert tools["gramps_poll_changes"].annotations.read_only_hint is True
+    assert tools["gramps_list_change_deliveries"].annotations.read_only_hint is True
     assert (
-        tools["gramps_list_change_deliveries"].annotations.read_only_hint
-        is True
+        tools["gramps_create_change_subscription"].annotations.read_only_hint is False
     )
     assert (
-        tools["gramps_create_change_subscription"].annotations.read_only_hint
-        is False
-    )
-    assert (
-        tools[
-            "gramps_create_change_subscription"
-        ].annotations.idempotent_hint
-        is False
+        tools["gramps_create_change_subscription"].annotations.idempotent_hint is False
     )
 
     gated = MCPServer(name="monitor-gated")
@@ -482,9 +463,7 @@ def test_monitor_store_tree_identity_and_schema_version(tmp_path):
 
 def test_monitor_store_event_dedupe_cursor_and_read_ack(tmp_path):
     store = make_store(tmp_path)
-    subscription = store.create_subscription(
-        name="Changes", filter_json="{}"
-    )
+    subscription = store.create_subscription(name="Changes", filter_json="{}")
     event = {
         "event_id": "evt_one",
         "kind": "record.added",
@@ -502,9 +481,7 @@ def test_monitor_store_event_dedupe_cursor_and_read_ack(tmp_path):
             }
         ]
     )
-    assert [item["event_id"] for item in first[subscription["id"]]] == [
-        "evt_one"
-    ]
+    assert [item["event_id"] for item in first[subscription["id"]]] == ["evt_one"]
     second = store.commit_poll(
         [
             {
@@ -557,10 +534,7 @@ def test_monitor_store_shared_event_object_gets_per_subscription_ids(tmp_path):
     )
     assert len(inserted[first["id"]]) == 1
     assert len(inserted[second["id"]]) == 1
-    assert (
-        inserted[first["id"]][0]["event_id"]
-        != inserted[second["id"]][0]["event_id"]
-    )
+    assert inserted[first["id"]][0]["event_id"] != inserted[second["id"]][0]["event_id"]
 
 
 def test_monitor_store_retention_and_truncated_read(tmp_path):
@@ -695,12 +669,8 @@ def test_transaction_normalization_and_filters():
     )
     assert record_matches(normalized[0], filters)
     assert not record_matches(normalized[1], filters)
-    assert not record_matches(
-        normalized[0], SubscriptionFilter(users=["alice"])
-    )
-    assert not record_matches(
-        normalized[0], SubscriptionFilter(handles=["other"])
-    )
+    assert not record_matches(normalized[0], SubscriptionFilter(users=["alice"]))
+    assert not record_matches(normalized[0], SubscriptionFilter(handles=["other"]))
 
 
 def test_real_gramps_transaction_shape():
@@ -749,9 +719,11 @@ def test_real_gramps_transaction_shape():
         }
     ]
     normalized = normalize_transaction_changes(transactions)
-    assert [
-        (item.object_type, item.change_type) for item in normalized
-    ] == [("note", "add"), ("person", "update"), ("source", "delete")]
+    assert [(item.object_type, item.change_type) for item in normalized] == [
+        ("note", "add"),
+        ("person", "update"),
+        ("source", "delete"),
+    ]
     assert [item.handle for item in normalized] == ["n1", "p1", "s1"]
     assert all(item.user == "alice" for item in normalized)
     assert normalized[0].new is not None
@@ -792,31 +764,31 @@ async def test_stateless_poll_and_cursor_initialization(monitor_env):
     assert history_requests[-1].url.params["old"] == "false"
     assert history_requests[-1].url.params["new"] == "false"
 
-    people_only = await gramps_poll_changes(
-        ctx, after_id=0, object_types=["person"]
-    )
-    assert [event["object"]["type"] for event in people_only["events"]] == [
-        "person"
-    ]
+    people_only = await gramps_poll_changes(ctx, after_id=0, object_types=["person"])
+    assert [event["object"]["type"] for event in people_only["events"]] == ["person"]
 
 
 @pytest.mark.anyio
 async def test_fetch_transactions_bounds(monitor_env):
     settings = make_settings(monitor_env)
     api = Api()
-    api.transactions = [
-        transaction(1, []), transaction(2, []), transaction(3, [])
-    ]
+    api.transactions = [transaction(1, []), transaction(2, []), transaction(3, [])]
     client = make_client(settings, api.handler)
     batch, has_more, _ = await fetch_transactions(
-        client, after_id=0, include_old=False, include_new=False,
+        client,
+        after_id=0,
+        include_old=False,
+        include_new=False,
         max_transactions=2,
     )
     assert [item["id"] for item in batch] == [1, 2]
     assert has_more is True
 
     batch, has_more, _ = await fetch_transactions(
-        client, after_id=0, include_old=False, include_new=False,
+        client,
+        after_id=0,
+        include_old=False,
+        include_new=False,
         max_transactions=3,
     )
     assert [item["id"] for item in batch] == [1, 2, 3]
@@ -859,9 +831,7 @@ async def test_subscription_crud_start_positions_and_secret(monitor_env):
         ctx, "Beginning", start="beginning"
     )
     assert beginning["subscription"]["transaction_cursor"] == 0
-    explicit = await gramps_create_change_subscription(
-        ctx, "Explicit", after_id=4
-    )
+    explicit = await gramps_create_change_subscription(ctx, "Explicit", after_id=4)
     assert explicit["subscription"]["transaction_cursor"] == 4
 
     created = await gramps_create_change_subscription(
@@ -873,9 +843,7 @@ async def test_subscription_crud_start_positions_and_secret(monitor_env):
     assert created["webhook_secret"]
     assert created["subscription"]["webhook_secret_set"] is True
     assert "webhook_secret" not in created["subscription"]
-    fetched = await gramps_get_change_subscription(
-        ctx, created["subscription"]["id"]
-    )
+    fetched = await gramps_get_change_subscription(ctx, created["subscription"]["id"])
     assert "webhook_secret" not in fetched["subscription"]
     assert fetched["subscription"]["deliveries"]["total"] == 0
 
@@ -889,9 +857,7 @@ async def test_subscription_crud_start_positions_and_secret(monitor_env):
     assert rotated["webhook_secret"]
     assert rotated["webhook_secret"] != created["webhook_secret"]
     assert rotated["subscription"]["enabled"] is False
-    assert rotated["subscription"]["filter"]["review_statuses"] == [
-        "approved"
-    ]
+    assert rotated["subscription"]["filter"]["review_statuses"] == ["approved"]
 
     removed = await gramps_update_change_subscription(
         ctx, created["subscription"]["id"], remove_webhook=True
@@ -905,9 +871,7 @@ async def test_subscription_crud_start_positions_and_secret(monitor_env):
         ctx, created["subscription"]["id"]
     )
     assert deleted["deleted"] is True
-    assert (
-        await gramps_list_change_subscriptions(ctx)
-    )["count"] == 3
+    assert (await gramps_list_change_subscriptions(ctx))["count"] == 3
 
 
 @pytest.mark.anyio
@@ -929,9 +893,7 @@ async def test_poll_advances_cursor_over_empty_transactions(monitor_env):
     )
     assert result["events"] == 1
     assert result["next_after_id"] == 3
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 3
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 3
 
     stateless = await gramps_poll_changes(ctx, after_id=0)
     assert stateless["next_after_id"] == 3
@@ -960,8 +922,7 @@ async def test_fanout_respects_each_subscription_cursor(monitor_env):
     assert store.get_subscription(second["id"])["transaction_cursor"] == 3
     assert store.read_events(first["id"])["count"] == 3
     assert [
-        event["transaction_id"]
-        for event in store.read_events(second["id"])["events"]
+        event["transaction_id"] for event in store.read_events(second["id"])["events"]
     ] == [3]
 
 
@@ -996,9 +957,7 @@ async def test_subscription_poll_dedupes_and_advances_cursor(monitor_env):
     )
     assert first["events"] == 2
     assert first["next_after_id"] == 2
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 2
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 2
     assert store.get_subscription(subscription["id"])["last_polled_at"]
 
     second = await gramps_poll_change_subscription(
@@ -1042,9 +1001,7 @@ async def test_payload_redaction_private_living_and_unknown(monitor_env):
         ctx, subscription["id"], deliver_webhooks=False
     )
     events = store.read_events(subscription["id"])["events"]
-    by_handle = {
-        event["object"]["handle"]: event for event in events
-    }
+    by_handle = {event["object"]["handle"]: event for event in events}
     assert by_handle["p_private"]["payload_omitted"] == "private"
     assert "payload" not in by_handle["p_private"]
     assert by_handle["p_living"]["payload_omitted"] == "living"
@@ -1062,9 +1019,7 @@ async def test_payload_private_references_and_include_all(monitor_env):
         note_list=["n_private", "n_public"],
         private=False,
     )
-    api.transactions = [
-        transaction(1, [change("Person", "p1", new=record)])
-    ]
+    api.transactions = [transaction(1, [change("Person", "p1", new=record)])]
     store = make_store(monitor_env)
     filters = SubscriptionFilter(
         include_payload=True,
@@ -1106,9 +1061,7 @@ async def test_payload_too_large_and_lookup_budget(monitor_env):
     settings = make_settings(monitor_env)
     api = Api()
     huge = note("n_huge", "x" * (65 * 1024))
-    api.transactions = [
-        transaction(1, [change("Note", "n_huge", new=huge)])
-    ]
+    api.transactions = [transaction(1, [change("Note", "n_huge", new=huge)])]
     store = make_store(monitor_env)
     filters = SubscriptionFilter(include_payload=True)
     subscription = store.create_subscription(
@@ -1123,15 +1076,9 @@ async def test_payload_too_large_and_lookup_budget(monitor_env):
     event = store.read_events(subscription["id"])["events"][0]
     assert event["payload_omitted"] == "too_large"
 
-    shaper = PrivacyShaper(
-        ctx, PrivacyPolicy(living="include_all"), budget=1
-    )
-    first, first_omitted = await shaper.shape(
-        "note", None, note("n1", "one")
-    )
-    second, second_omitted = await shaper.shape(
-        "note", None, note("n2", "two")
-    )
+    shaper = PrivacyShaper(ctx, PrivacyPolicy(living="include_all"), budget=1)
+    first, first_omitted = await shaper.shape("note", None, note("n1", "one"))
+    second, second_omitted = await shaper.shape("note", None, note("n2", "two"))
     assert first is not None and first_omitted is None
     assert second is None
     assert second_omitted == "privacy_lookup_budget"
@@ -1262,9 +1209,7 @@ async def test_research_log_payload_and_result_filter(monitor_env):
     lookup = NoteLookup(make_client(settings, api.handler))
     events, _ = await research_log_events(
         change_item,
-        SubscriptionFilter(
-            include_research_log=True, include_payload=True
-        ),
+        SubscriptionFilter(include_research_log=True, include_payload=True),
         note_lookup=lookup,
     )
     event = events[0][0]
@@ -1336,9 +1281,7 @@ async def test_task_snapshot_status_change_and_unsupported(monitor_env):
     assert event["task"]["state"] == {"progress": 100}
 
     api.tasks_supported = False
-    api.transactions = [
-        transaction(1, [change("Person", "p1", new=person("p1"))])
-    ]
+    api.transactions = [transaction(1, [change("Person", "p1", new=person("p1"))])]
     other = store.create_subscription(
         name="Tasks unsupported", filter_json=filters.model_dump_json()
     )
@@ -1394,8 +1337,7 @@ async def test_review_events_and_bus_notification(monitor_env):
     )
     assert len(emitted) == 1
     assert any(
-        getattr(event, "uri", None)
-        == f"gramps://changes/{enabled['id']}"
+        getattr(event, "uri", None) == f"gramps://changes/{enabled['id']}"
         for event in seen
     )
 
@@ -1432,22 +1374,16 @@ def test_webhook_url_validation_and_signing():
     def public(host):
         return ["93.184.216.34"]
 
-    target = validate_webhook_url(
-        "https://hooks.example/path", resolver=public
-    )
+    target = validate_webhook_url("https://hooks.example/path", resolver=public)
     assert target.host == "hooks.example"
     assert target.port == 443
 
     with pytest.raises(WebhookValidationError, match="HTTPS"):
         validate_webhook_url("http://hooks.example/x", resolver=public)
     with pytest.raises(WebhookValidationError, match="credentials"):
-        validate_webhook_url(
-            "https://user:pass@hooks.example/x", resolver=public
-        )
+        validate_webhook_url("https://user:pass@hooks.example/x", resolver=public)
     with pytest.raises(WebhookValidationError, match="fragment"):
-        validate_webhook_url(
-            "https://hooks.example/x#frag", resolver=public
-        )
+        validate_webhook_url("https://hooks.example/x#frag", resolver=public)
     with pytest.raises(WebhookValidationError, match="non-public"):
         validate_webhook_url(
             "https://hooks.example/x", resolver=lambda host: ["10.0.0.5"]
@@ -1458,9 +1394,10 @@ def test_webhook_url_validation_and_signing():
             allowed_hosts=["other.example"],
             resolver=public,
         )
-    assert validate_webhook_url(
-        "http://127.0.0.1:9/hook", allow_private=True
-    ).host == "127.0.0.1"
+    assert (
+        validate_webhook_url("http://127.0.0.1:9/hook", allow_private=True).host
+        == "127.0.0.1"
+    )
     with pytest.raises(WebhookValidationError, match="resolve"):
         validate_webhook_url(
             "https://missing.example/x",
@@ -1521,14 +1458,10 @@ async def test_webhook_delivery_signing_retry_and_gone(monitor_env):
     assert delivered.http_status == 204
     request = requests[-1]
     body = request.content
-    assert request.headers["X-Gramps-MCP-Delivery"] == (
-        "dlv_0123456789abcdef"
-    )
+    assert request.headers["X-Gramps-MCP-Delivery"] == ("dlv_0123456789abcdef")
     assert request.headers["X-Gramps-MCP-Event"] == "record.added"
     assert request.headers["X-Gramps-MCP-Timestamp"] == "1000"
-    assert request.headers["X-Gramps-MCP-Signature"] == sign_webhook(
-        "top-secret", body
-    )
+    assert request.headers["X-Gramps-MCP-Signature"] == sign_webhook("top-secret", body)
     decoded = json.loads(body)
     assert decoded["schema"] == "gramps-mcp.change-event/v1"
     assert decoded["delivery_id"] == "dlv_0123456789abcdef"
@@ -1619,9 +1552,7 @@ async def test_deliver_due_webhooks_and_disable_on_gone(monitor_env):
     assert "410" in disabled["last_error"]
     delivery = store.list_deliveries(subscription_id=subscription["id"])[0]
     assert delivery["status"] == "dead"
-    assert json.loads(seen[0].content)["event"]["payload"] == {
-        "new": {"handle": "p1"}
-    }
+    assert json.loads(seen[0].content)["event"]["payload"] == {"new": {"handle": "p1"}}
 
 
 @pytest.mark.anyio
@@ -1665,14 +1596,10 @@ async def test_read_ack_and_delivery_tool_wrappers(monitor_env):
     )
     assert from_start["count"] == 1
 
-    deliveries = await gramps_list_change_deliveries(
-        ctx, subscription["id"]
-    )
+    deliveries = await gramps_list_change_deliveries(ctx, subscription["id"])
     assert deliveries["count"] == 1
     delivery_id = deliveries["deliveries"][0]["id"]
-    store.mark_delivery(
-        delivery_id, status="dead", attempts=10, last_error="gave up"
-    )
+    store.mark_delivery(delivery_id, status="dead", attempts=10, last_error="gave up")
     retried = await gramps_retry_change_delivery(ctx, delivery_id)
     assert retried["delivery"]["status"] == "pending"
     assert retried["delivery"]["attempts"] == 0
@@ -1728,9 +1655,7 @@ async def test_monitor_poll_task_starts_lazily_with_subscription(monitor_env):
 async def test_poll_publishes_resource_updated(monitor_env):
     settings = make_settings(monitor_env)
     api = Api()
-    api.transactions = [
-        transaction(1, [change("Person", "p1", new=person("p1"))])
-    ]
+    api.transactions = [transaction(1, [change("Person", "p1", new=person("p1"))])]
     store = make_store(monitor_env)
     subscription = store.create_subscription(
         name="Changes", filter_json="{}", transaction_cursor=0
@@ -1814,9 +1739,7 @@ async def test_unverified_default_tree_binding_is_not_reused(monitor_env):
 async def test_task_poll_errors_do_not_abort_record_polling(monitor_env):
     settings = make_settings(monitor_env)
     api = Api()
-    api.transactions = [
-        transaction(1, [change("Person", "p1", new=person("p1"))])
-    ]
+    api.transactions = [transaction(1, [change("Person", "p1", new=person("p1"))])]
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/tasks/":
@@ -1839,9 +1762,7 @@ async def test_task_poll_errors_do_not_abort_record_polling(monitor_env):
     assert result["events"] == 1
     assert result["next_after_id"] == 1
     assert any("Task polling failed" in warning for warning in result["warnings"])
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
 
 
 def test_disabling_subscription_cancels_queued_deliveries(tmp_path):
@@ -1934,9 +1855,7 @@ async def test_delivery_loop_skips_disabled_subscription(monitor_env):
     )
     assert requests == []
     assert counts["dead"] >= 1
-    for delivery in store.list_deliveries(
-        subscription_id=subscription["id"]
-    ):
+    for delivery in store.list_deliveries(subscription_id=subscription["id"]):
         assert delivery["status"] == "dead"
         assert "disabled" in (delivery["last_error"] or "")
 
@@ -1982,12 +1901,7 @@ def test_stale_delivering_lease_is_recovered(tmp_path):
     recovered = store.get_delivery(delivery["id"])
     assert recovered["status"] == "pending"
     assert recovered["next_attempt_at"] <= time.time()
-    assert (
-        store.recover_stale_deliveries(
-            now=time.time(), lease_seconds=60
-        )
-        == 0
-    )
+    assert store.recover_stale_deliveries(now=time.time(), lease_seconds=60) == 0
 
 
 @pytest.mark.anyio
@@ -2065,37 +1979,27 @@ async def test_unresolved_research_note_blocks_cursor(monitor_env):
         return api.handler(request)
 
     store = make_store(monitor_env)
-    filters = SubscriptionFilter(
-        object_types=["person"], include_research_log=True
-    )
+    filters = SubscriptionFilter(object_types=["person"], include_research_log=True)
     subscription = store.create_subscription(
         name="Research",
         filter_json=filters.model_dump_json(),
         transaction_cursor=0,
     )
-    ctx = make_context(
-        make_client(settings, failing), settings, store=store
-    )
+    ctx = make_context(make_client(settings, failing), settings, store=store)
     result = await poll_subscriptions(ctx, store)
     assert result["events"] == 0
     assert result["has_more"] is True
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 0
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 0
 
     def fixed(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/notes/n1":
-            return httpx.Response(
-                200, json=research_note("n1", updated)
-            )
+            return httpx.Response(200, json=research_note("n1", updated))
         return api.handler(request)
 
     ctx = make_context(make_client(settings, fixed), settings, store=store)
     result = await poll_subscriptions(ctx, store)
     assert result["events"] == 1
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
 
 
 @pytest.mark.anyio
@@ -2116,9 +2020,7 @@ async def test_malformed_research_marker_is_resolved_not_retried(monitor_env):
         )
     ]
     store = make_store(monitor_env)
-    filters = SubscriptionFilter(
-        object_types=["person"], include_research_log=True
-    )
+    filters = SubscriptionFilter(object_types=["person"], include_research_log=True)
     subscription = store.create_subscription(
         name="Research",
         filter_json=filters.model_dump_json(),
@@ -2128,9 +2030,7 @@ async def test_malformed_research_marker_is_resolved_not_retried(monitor_env):
     result = await poll_subscriptions(ctx, store)
     assert result["events"] == 0
     assert result["has_more"] is False
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
     assert any("Malformed" in warning for warning in result["warnings"])
 
 
@@ -2154,9 +2054,7 @@ async def test_note_lookup_budget_is_a_deterministic_skip(monitor_env):
             )
         ]
     )[0]
-    lookup = NoteLookup(
-        make_client(settings, api.handler), budget=0
-    )
+    lookup = NoteLookup(make_client(settings, api.handler), budget=0)
     events, _warnings = await research_log_events(
         change_item,
         SubscriptionFilter(include_research_log=True),
@@ -2168,9 +2066,7 @@ async def test_note_lookup_budget_is_a_deterministic_skip(monitor_env):
 
 
 @pytest.mark.anyio
-async def test_privacy_lookup_budget_is_shared_per_poll(
-    monitor_env, monkeypatch
-):
+async def test_privacy_lookup_budget_is_shared_per_poll(monitor_env, monkeypatch):
     monkeypatch.setattr(monitoring, "MAX_PRIVACY_LOOKUPS", 1)
     settings = make_settings(monitor_env)
     api = Api()
@@ -2213,13 +2109,9 @@ async def test_privacy_lookup_budget_is_shared_per_poll(
         second_event.get("payload_omitted"),
     }
     assert "privacy_lookup_budget" in omitted
-    assert any(
-        "payload" in event for event in (first_event, second_event)
-    )
+    assert any("payload" in event for event in (first_event, second_event))
     note_lookups = [
-        request
-        for request in api.requests
-        if request.url.path == "/api/notes/"
+        request for request in api.requests if request.url.path == "/api/notes/"
     ]
     assert len(note_lookups) == 1
 
@@ -2241,9 +2133,7 @@ async def test_pinned_backend_connects_to_validated_address():
             self.calls.append((host, port))
             return object()
 
-        async def connect_unix_socket(
-            self, path, timeout=None, socket_options=None
-        ):
+        async def connect_unix_socket(self, path, timeout=None, socket_options=None):
             return object()
 
         async def sleep(self, seconds):
@@ -2261,13 +2151,9 @@ async def test_delivery_pins_validated_address(monitor_env, monkeypatch):
 
     def fake_pinned(address, **kwargs):
         seen.append(address)
-        return httpx.MockTransport(
-            lambda request: httpx.Response(204)
-        )
+        return httpx.MockTransport(lambda request: httpx.Response(204))
 
-    monkeypatch.setattr(
-        webhooks_module, "PinnedHTTPTransport", fake_pinned
-    )
+    monkeypatch.setattr(webhooks_module, "PinnedHTTPTransport", fake_pinned)
     result = await deliver_webhook(
         url="https://hooks.example/hook",
         secret="secret",
@@ -2294,9 +2180,7 @@ async def test_transient_dns_failure_retries_instead_of_dead(monitor_env):
         subscription_id="chg_0123456789abcdef",
         event={"kind": "record.added"},
         resolver=resolver,
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(204)
-        ),
+        transport=httpx.MockTransport(lambda request: httpx.Response(204)),
         now=1000,
     )
     assert result.status == "retry"
@@ -2310,9 +2194,7 @@ async def test_transient_dns_failure_retries_instead_of_dead(monitor_env):
         subscription_id="chg_0123456789abcdef",
         event={"kind": "record.added"},
         resolver=lambda host: ["93.184.216.34"],
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(204)
-        ),
+        transport=httpx.MockTransport(lambda request: httpx.Response(204)),
         now=1000,
     )
     assert permanent.status == "dead"
@@ -2347,9 +2229,7 @@ async def test_oversized_transaction_is_processed_to_guarantee_progress(
     assert result["events"] == 3
     assert result["has_more"] is False
     assert any("oversized" in warning for warning in result["warnings"])
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
 
     stateless = await gramps_poll_changes(ctx, after_id=0, limit=2)
     assert len(stateless["events"]) == 3
@@ -2393,16 +2273,12 @@ async def test_multiple_oversized_transactions_progress_one_per_poll(
     first = await poll_subscriptions(ctx, store)
     assert first["events"] == 3
     assert first["has_more"] is True
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
 
     second = await poll_subscriptions(ctx, store)
     assert second["events"] == 3
     assert second["has_more"] is False
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 2
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 2
 
 
 @pytest.mark.anyio
@@ -2413,13 +2289,10 @@ async def test_oversized_task_batch_is_processed_to_guarantee_progress(
     settings = make_settings(monitor_env)
     api = Api()
     api.tasks = [
-        {"id": f"task-{index}", "status": "running", "state": {}}
-        for index in range(3)
+        {"id": f"task-{index}", "status": "running", "state": {}} for index in range(3)
     ]
     store = make_store(monitor_env)
-    filters = SubscriptionFilter(
-        object_types=["person"], include_tasks=True
-    )
+    filters = SubscriptionFilter(object_types=["person"], include_tasks=True)
     store.create_subscription(
         name="Tasks",
         filter_json=filters.model_dump_json(),
@@ -2436,12 +2309,9 @@ async def test_oversized_task_batch_is_processed_to_guarantee_progress(
     second = await poll_subscriptions(ctx, store)
     assert second["events"] == 3
     assert second["has_more"] is False
-    assert any(
-        "Task status batch" in warning for warning in second["warnings"]
-    )
+    assert any("Task status batch" in warning for warning in second["warnings"])
     assert {
-        task_id: state["status"]
-        for task_id, state in store.get_task_states().items()
+        task_id: state["status"] for task_id, state in store.get_task_states().items()
     } == {f"task-{index}": "completed" for index in range(3)}
 
     third = await poll_subscriptions(ctx, store)
@@ -2473,26 +2343,18 @@ async def test_permanent_note_404_is_skipped_and_advances(monitor_env):
         return api.handler(request)
 
     store = make_store(monitor_env)
-    filters = SubscriptionFilter(
-        object_types=["person"], include_research_log=True
-    )
+    filters = SubscriptionFilter(object_types=["person"], include_research_log=True)
     subscription = store.create_subscription(
         name="Research",
         filter_json=filters.model_dump_json(),
         transaction_cursor=0,
     )
-    ctx = make_context(
-        make_client(settings, handler), settings, store=store
-    )
+    ctx = make_context(make_client(settings, handler), settings, store=store)
     result = await poll_subscriptions(ctx, store)
     assert result["events"] == 0
     assert result["has_more"] is False
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
-    assert any(
-        "skipping" in warning.lower() for warning in result["warnings"]
-    )
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
+    assert any("skipping" in warning.lower() for warning in result["warnings"])
 
     change_item = normalize_transaction_changes(api.transactions)[0]
     lookup = NoteLookup(make_client(settings, handler))
@@ -2507,9 +2369,7 @@ async def test_permanent_note_404_is_skipped_and_advances(monitor_env):
 
 
 @pytest.mark.anyio
-async def test_note_budget_exhaustion_does_not_stall_cursor(
-    monitor_env, monkeypatch
-):
+async def test_note_budget_exhaustion_does_not_stall_cursor(monitor_env, monkeypatch):
     monkeypatch.setattr(monitoring, "MAX_NOTE_LOOKUPS", 1)
     settings = make_settings(monitor_env)
     entry = build_entry(objective="Find", result="found")
@@ -2536,9 +2396,7 @@ async def test_note_budget_exhaustion_does_not_stall_cursor(
         )
     ]
     store = make_store(monitor_env)
-    filters = SubscriptionFilter(
-        object_types=["person"], include_research_log=True
-    )
+    filters = SubscriptionFilter(object_types=["person"], include_research_log=True)
     subscription = store.create_subscription(
         name="Research",
         filter_json=filters.model_dump_json(),
@@ -2550,12 +2408,8 @@ async def test_note_budget_exhaustion_does_not_stall_cursor(
     # deterministic budget limit, but the cursor still advances.
     assert result["events"] == 1
     assert result["has_more"] is False
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 1
-    assert any(
-        "budget" in warning.lower() for warning in result["warnings"]
-    )
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 1
+    assert any("budget" in warning.lower() for warning in result["warnings"])
 
 
 def test_cas_skip_does_not_update_task_state(tmp_path):
@@ -2570,9 +2424,7 @@ def test_cas_skip_does_not_update_task_state(tmp_path):
             "user_name": "alice",
         }
     }
-    store.commit_poll(
-        [], task_states=running, now="2026-01-01T00:00:00+00:00"
-    )
+    store.commit_poll([], task_states=running, now="2026-01-01T00:00:00+00:00")
     assert store.get_task_states()["task-1"]["status"] == "running"
 
     store.update_subscription(subscription["id"], transaction_cursor=0)
@@ -2596,9 +2448,7 @@ def test_cas_skip_does_not_update_task_state(tmp_path):
         now="2026-01-01T00:01:00+00:00",
     )
     assert skipped[subscription["id"]] == []
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 0
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 0
     assert store.get_task_states()["task-1"]["status"] == "running"
     assert (
         store.get_task_states(include_updated_at=True)["task-1"]["updated_at"]
@@ -2626,13 +2476,9 @@ async def test_cas_skipped_poll_does_not_lose_task_transitions(
 ):
     settings = make_settings(monitor_env)
     api = Api()
-    api.tasks = [
-        {"id": "task-1", "status": "running", "state": {}, "user_name": "a"}
-    ]
+    api.tasks = [{"id": "task-1", "status": "running", "state": {}, "user_name": "a"}]
     store = make_store(monitor_env)
-    filters = SubscriptionFilter(
-        object_types=["person"], include_tasks=True
-    )
+    filters = SubscriptionFilter(object_types=["person"], include_tasks=True)
     first = store.create_subscription(
         name="First",
         filter_json=filters.model_dump_json(),
@@ -2686,12 +2532,8 @@ def test_task_state_updated_at_is_stable_and_dedupe_is_deterministic(tmp_path):
             "user_name": "alice",
         }
     }
-    store.commit_poll(
-        [], task_states=running, now="2026-01-01T00:00:00+00:00"
-    )
-    store.commit_poll(
-        [], task_states=running, now="2026-01-01T00:05:00+00:00"
-    )
+    store.commit_poll([], task_states=running, now="2026-01-01T00:00:00+00:00")
+    store.commit_poll([], task_states=running, now="2026-01-01T00:05:00+00:00")
     previous = store.get_task_states(include_updated_at=True)
     assert previous["task-1"]["updated_at"] == "2026-01-01T00:00:00+00:00"
 
@@ -2704,9 +2546,7 @@ def test_task_state_updated_at_is_stable_and_dedupe_is_deterministic(tmp_path):
         }
     }
     changes = changed_tasks(previous, current)
-    assert changes[0]["previous_updated_at"] == (
-        "2026-01-01T00:00:00+00:00"
-    )
+    assert changes[0]["previous_updated_at"] == ("2026-01-01T00:00:00+00:00")
     filters = SubscriptionFilter(include_tasks=True)
     _first, dedupe_first = build_task_event(changes[0], filters)
     _second, dedupe_second = build_task_event(changes[0], filters)
@@ -2727,18 +2567,14 @@ def test_commit_poll_cas_protects_cursor_reset(tmp_path):
         [
             {
                 "subscription_id": subscription["id"],
-                "events": [
-                    {"event": first_event, "dedupe_key": "cas-1"}
-                ],
+                "events": [{"event": first_event, "dedupe_key": "cas-1"}],
                 "transaction_cursor": 6,
                 "expected_transaction_cursor": 5,
             }
         ]
     )
     assert len(inserted[subscription["id"]]) == 1
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 6
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 6
 
     # A user resets the cursor while a poll that started at 6 is in flight.
     store.update_subscription(subscription["id"], transaction_cursor=0)
@@ -2751,16 +2587,167 @@ def test_commit_poll_cas_protects_cursor_reset(tmp_path):
         [
             {
                 "subscription_id": subscription["id"],
-                "events": [
-                    {"event": second_event, "dedupe_key": "cas-2"}
-                ],
+                "events": [{"event": second_event, "dedupe_key": "cas-2"}],
                 "transaction_cursor": 7,
                 "expected_transaction_cursor": 6,
             }
         ]
     )
     assert skipped[subscription["id"]] == []
-    assert store.get_subscription(subscription["id"])[
-        "transaction_cursor"
-    ] == 0
+    assert store.get_subscription(subscription["id"])["transaction_cursor"] == 0
     assert store.read_events(subscription["id"])["count"] == 1
+
+
+@pytest.mark.anyio
+async def test_payload_private_refs_include_old_and_new_records(monitor_env):
+    settings = make_settings(monitor_env)
+    api = Api()
+    api.add_record(note("n_old", "old", private=True))
+    api.add_record(note("n_new", "new", private=False))
+    api.transactions = [
+        transaction(
+            1,
+            [
+                change(
+                    "Person",
+                    "p1",
+                    old=person("p1", note_list=["n_old"]),
+                    new=person("p1", note_list=["n_new"]),
+                )
+            ],
+        )
+    ]
+    store = make_store(monitor_env)
+    filters = SubscriptionFilter(
+        object_types=["person"],
+        include_payload=True,
+        policy=PrivacyPolicy(living="include_all"),
+    )
+    subscription = store.create_subscription(
+        name="Payload",
+        filter_json=filters.model_dump_json(),
+        transaction_cursor=0,
+    )
+    ctx = make_ctx(settings, api, store=store)
+    await poll_subscriptions(ctx, store)
+    event = store.read_events(subscription["id"])["events"][0]
+    assert event["payload"]["old"]["note_list"] == []
+    assert event["payload"]["new"]["note_list"] == ["n_new"]
+
+
+@pytest.mark.anyio
+async def test_pre_resolution_stops_when_privacy_budget_is_exhausted(
+    monitor_env, monkeypatch
+):
+    monkeypatch.setattr(monitoring, "MAX_PRIVACY_LOOKUPS", 1)
+    settings = make_settings(monitor_env)
+    api = Api()
+    api.add_record(note("n1", "one"))
+    api.add_record(note("n2", "two"))
+    api.transactions = [
+        transaction(
+            1,
+            [
+                change(
+                    "Person",
+                    "p1",
+                    new=person("p1", note_list=["n1"]),
+                )
+            ],
+        ),
+        transaction(
+            2,
+            [
+                change(
+                    "Person",
+                    "p2",
+                    new=person("p2", note_list=["n2"]),
+                )
+            ],
+        ),
+    ]
+    store = make_store(monitor_env)
+    filters = SubscriptionFilter(
+        object_types=["person"],
+        include_payload=True,
+        policy=PrivacyPolicy(living="include_all"),
+    )
+    subscription = store.create_subscription(
+        name="Budget",
+        filter_json=filters.model_dump_json(),
+        transaction_cursor=0,
+    )
+    ctx = make_ctx(settings, api, store=store)
+    await poll_subscriptions(ctx, store)
+    events = store.read_events(subscription["id"])["events"]
+    assert len(events) == 2
+    assert events[0].get("payload") is not None
+    assert events[1].get("payload_omitted") == "privacy_lookup_budget"
+    note_requests = [
+        request for request in api.requests if request.url.path == "/api/notes/"
+    ]
+    handles = [request.url.params.get("handles", "") for request in note_requests]
+    assert any("n1" in value for value in handles)
+    assert all("n2" not in value for value in handles)
+
+
+@pytest.mark.anyio
+async def test_background_poll_uses_per_tool_privacy_mode(monitor_env, monkeypatch):
+    settings = make_settings(monitor_env)
+    api = Api()
+    store = make_store(monitor_env)
+    captured: dict[str, object] = {}
+
+    async def fake_poll(ctx, store, **kwargs):
+        captured.update(kwargs)
+        return {
+            "subscriptions": [],
+            "events": 0,
+            "has_more": False,
+            "next_after_id": None,
+            "warnings": [],
+        }
+
+    monkeypatch.setattr(monitoring, "poll_subscriptions", fake_poll)
+    monitor = ChangeMonitor(
+        gramps=make_client(settings, api.handler),
+        settings=settings,
+        store=store,
+    )
+    monitor._started = True
+    await monitor.poll_once()
+    assert captured["tool_name"] == "gramps_poll_change_subscription"
+
+
+@pytest.mark.anyio
+async def test_webhook_refilter_uses_per_tool_privacy_mode(monitor_env, monkeypatch):
+    from gramps_mcp.privacy_mode import ServerPrivacy
+    import gramps_mcp.privacy_mode as privacy_mode
+
+    monkeypatch.setattr(
+        monitoring,
+        "_server_privacy",
+        lambda ctx: ServerPrivacy(
+            mode="off",
+            tool_modes={"gramps_poll_change_subscription": "redact"},
+        ),
+    )
+    captured: dict[str, object] = {}
+
+    class FakeRedacted:
+        value = {"redacted": True}
+        root_omitted = False
+
+    async def fake_redact(ctx, payload, *, mode, policy, budget, object_type, envelope):
+        captured["mode"] = mode
+        return FakeRedacted()
+
+    monkeypatch.setattr(privacy_mode, "redact_payload", fake_redact)
+    event = {
+        "object_type": "person",
+        "payload": {"new": {"handle": "p1", "private": True}},
+    }
+    result = await monitoring._refilter_webhook_event(None, event)
+    assert captured["mode"] == "redact"
+    assert result is not None
+    assert result["payload"] == {"redacted": True}

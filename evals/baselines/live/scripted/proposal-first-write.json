@@ -1,0 +1,42 @@
+{
+  "backend": "live",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "proposal-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "write-safety": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 442,
+  "scenario_id": "proposal-first-write",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 1,
+  "trace_hash": "9b7297b849b0df8412e35bd2d2d12b5be4e2aaed2133af5f3f8eab856e5413c9",
+  "turns": 2,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

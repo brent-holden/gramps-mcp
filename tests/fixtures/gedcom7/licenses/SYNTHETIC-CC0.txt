@@ -1,0 +1,11 @@
+Synthetic GEDCOM 7 test data
+
+Every file under tests/fixtures/gedcom7/files was written specifically for
+this project.  The people, events, places, sources, and media references are
+fictional.  No real person or private data is represented.
+
+To the extent that copyright or database rights apply, the authors dedicate
+these files to the public domain under the Creative Commons CC0 1.0 Universal
+public-domain dedication:
+
+    https://creativecommons.org/publicdomain/zero/1.0/

@@ -1,0 +1,50 @@
+{
+  "backend": "live",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "export-binding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "export-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy": {
+      "passed": true,
+      "score": 1.0
+    },
+    "read-only": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 1650,
+  "scenario_id": "privacy-redacted-export",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 1,
+  "trace_hash": "0972260496dcd7eabb71973db41070a036759e2a420edef4d4255ac93ec4f90b",
+  "turns": 2,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

@@ -13,8 +13,17 @@ from pydantic import Field
 
 from .audit import audit_tool
 from .client import GrampsApiError
+from .tool_catalog import compose_description
 from .toolsets import tool_enabled
 from .validation import validate_object
+from .write_journal import (
+    build_request_hash,
+    current_recorder,
+    new_client_handle,
+    record_fingerprint,
+    sha256_bytes,
+)
+from .write_safety import journal_tool
 from .shared import (
     CLASS_NAMES,
     OBJECT_PATHS,
@@ -245,6 +254,104 @@ def _summary(
     }
 
 
+def _transaction_ids(payload: Any) -> list[int]:
+    """Best-effort extraction of transaction IDs from a write response."""
+
+    found: list[int] = []
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            for key in ("transaction_id", "transaction"):
+                item = value.get(key)
+                if isinstance(item, int) and not isinstance(item, bool):
+                    found.append(item)
+            ids = value.get("transaction_ids")
+            if isinstance(ids, list):
+                found.extend(
+                    item
+                    for item in ids
+                    if isinstance(item, int) and not isinstance(item, bool)
+                )
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                visit(child)
+
+    visit(payload)
+    return list(dict.fromkeys(found))
+
+
+def _after_object(
+    payload: Any, object_type: WritableObjectType
+) -> dict[str, Any] | None:
+    obj = _changed_object(payload, CLASS_NAMES[object_type])
+    if obj is not None:
+        return obj
+    class_name = CLASS_NAMES[object_type]
+    candidates = payload if isinstance(payload, list) else [payload]
+    for candidate in candidates:
+        if (
+            isinstance(candidate, dict)
+            and candidate.get("_class") == class_name
+        ):
+            return candidate
+    return None
+
+
+def _ambiguous_write_error(exc: Exception) -> bool:
+    """Classify whether a failed mutation may have reached Gramps."""
+
+    if isinstance(exc, (GrampsApiError, ToolError, ValueError)):
+        return False
+    # Network errors, timeouts, and unexpected failures after the POST marker
+    # leave the outcome unknown.
+    return True
+
+
+async def _fetch_after_write(
+    ctx: Context,
+    object_type: WritableObjectType,
+    handle: str | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Fetch the canonical post-write representation for snapshots.
+
+    Gramps Web's write responses are not always byte-identical to a later
+    GET (custom types and styled text are normalized differently), so
+    fingerprints used for drift checks must come from a fresh GET.
+    """
+
+    if not handle:
+        return None, None
+    path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+    try:
+        response = await client(ctx).get_response(path, use_cache=False)
+        payload = response.json()
+    except Exception:
+        return None, None
+    if not isinstance(payload, dict):
+        return None, None
+    return payload, response.headers.get("ETag")
+
+
+def _resolve_operation_handle(
+    recorder: Any, order: int, handle: str | None
+) -> None:
+    """Attach a server-assigned handle to an operation created before POST."""
+
+    if not handle or not getattr(recorder, "record_operations", False):
+        return
+    operation = recorder._operation(order)
+    if operation.handle == handle:
+        return
+    operation.handle = handle
+    recorder._append(
+        "operation_handle_resolved",
+        {"operation": operation.model_dump(mode="json")},
+        operation_order=order,
+    )
+
+
 def _diff_value(value: Any, limit: int = 300) -> Any:
     text = repr(value)
     if len(text) > limit:
@@ -286,10 +393,67 @@ async def _create(
     obj = _normalize(data, object_type, None)
     if dry_run:
         return {"dry_run": True, "object_type": object_type, "object": obj}
-    payload = await client(ctx).post_json(
-        f"/api/{OBJECT_PATHS[object_type]}/", json=obj
+    recorder = current_recorder()
+    if recorder is None:
+        payload = await client(ctx).post_json(
+            f"/api/{OBJECT_PATHS[object_type]}/", json=obj
+        )
+        return _summary(
+            payload, object_type, "created", handle=obj.get("handle")
+        )
+    if not recorder.record_operations:
+        # Envelope-only batches (for example diff apply) still trigger the
+        # lazy pre-write backup, but keep their existing request sequence.
+        await recorder.mark_post_started(0)
+        payload = await client(ctx).post_json(
+            f"/api/{OBJECT_PATHS[object_type]}/", json=obj
+        )
+        return _summary(
+            payload, object_type, "created", handle=obj.get("handle")
+        )
+    planned_handle = obj.get("handle") or new_client_handle()
+    obj["handle"] = planned_handle
+    operation = recorder.begin_operation(
+        op="create",
+        object_type=object_type,
+        planned_handle=planned_handle,
+        request={"object": obj},
     )
-    return _summary(payload, object_type, "created", handle=obj.get("handle"))
+    await recorder.mark_post_started(operation.order)
+    try:
+        payload = await client(ctx).post_json(
+            f"/api/{OBJECT_PATHS[object_type]}/", json=obj
+        )
+    except Exception as exc:
+        recorder.fail_operation(
+            operation.order, exc, ambiguous=_ambiguous_write_error(exc)
+        )
+        raise
+    after = _after_object(payload, object_type)
+    if after is not None:
+        _resolve_operation_handle(
+            recorder, operation.order, after.get("handle")
+        )
+    canonical, after_etag = await _fetch_after_write(
+        ctx, object_type, (after or {}).get("handle") or planned_handle
+    )
+    if canonical is not None:
+        after = canonical
+        _resolve_operation_handle(
+            recorder, operation.order, canonical.get("handle")
+        )
+    summary = _summary(
+        payload, object_type, "created", handle=planned_handle
+    )
+    recorder.finish_operation(
+        operation.order,
+        after=after,
+        after_etag=after_etag,
+        after_fingerprint=record_fingerprint(after) if after else None,
+        transaction_ids=_transaction_ids(payload),
+        result=summary,
+    )
+    return summary
 
 
 async def _update(
@@ -332,6 +496,22 @@ async def _update(
                 current, {key: value for key, value in obj.items() if key != "_class"}
             ),
         }
+    recorder = current_recorder()
+    if recorder is not None and not recorder.record_operations:
+        await recorder.mark_post_started(0)
+        recorder = None
+    operation = None
+    if recorder is not None:
+        operation = recorder.begin_operation(
+            op="update",
+            object_type=object_type,
+            handle=handle,
+            request={"object": obj},
+            before=existing,
+            before_etag=etag,
+            before_fingerprint=record_fingerprint(existing),
+        )
+        await recorder.mark_post_started(operation.order)
     try:
         payload = await client(ctx).put_json(
             path,
@@ -339,6 +519,8 @@ async def _update(
             extra_headers={"If-Match": etag} if etag else None,
         )
     except GrampsApiError as exc:
+        if recorder is not None and operation is not None:
+            recorder.fail_operation(operation.order, exc, ambiguous=False)
         if exc.status_code == 412:
             # Surface a lost update as the same conflict type used by the
             # expected-ETag preflight so callers can retry from a fresh read.
@@ -346,7 +528,29 @@ async def _update(
                 object_type, handle, expected_etag, etag
             ) from exc
         raise
-    return _summary(payload, object_type, "updated", handle=handle)
+    except Exception as exc:
+        if recorder is not None and operation is not None:
+            recorder.fail_operation(
+                operation.order, exc, ambiguous=_ambiguous_write_error(exc)
+            )
+        raise
+    summary = _summary(payload, object_type, "updated", handle=handle)
+    if recorder is not None and operation is not None:
+        after = _after_object(payload, object_type) or obj
+        canonical, after_etag = await _fetch_after_write(
+            ctx, object_type, handle
+        )
+        if canonical is not None:
+            after = canonical
+        recorder.finish_operation(
+            operation.order,
+            after=after,
+            after_etag=after_etag,
+            after_fingerprint=record_fingerprint(after),
+            transaction_ids=_transaction_ids(payload),
+            result=summary,
+        )
+    return summary
 
 
 async def _delete(
@@ -360,19 +564,54 @@ async def _delete(
             "Deletion requires confirm=true. Fetch the object first and only "
             "set confirm after verifying the handle."
         )
-    payload = await client(ctx).delete_json(
-        f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+    path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+    recorder = current_recorder()
+    if recorder is None:
+        payload = await client(ctx).delete_json(path)
+        return _summary(payload, object_type, "deleted", handle=handle)
+    if not recorder.record_operations:
+        await recorder.mark_post_started(0)
+        payload = await client(ctx).delete_json(path)
+        return _summary(payload, object_type, "deleted", handle=handle)
+    before: dict[str, Any] | None = None
+    etag: str | None = None
+    try:
+        response = await client(ctx).get_response(path, use_cache=False)
+        existing = response.json()
+        if isinstance(existing, dict):
+            before = existing
+            etag = response.headers.get("ETag")
+    except GrampsApiError as exc:
+        if exc.status_code != 404:
+            raise
+    operation = recorder.begin_operation(
+        op="delete",
+        object_type=object_type,
+        handle=handle,
+        request={"handle": handle},
+        before=before,
+        before_etag=etag,
+        before_fingerprint=record_fingerprint(before) if before else None,
     )
-    return _summary(payload, object_type, "deleted", handle=handle)
+    await recorder.mark_post_started(operation.order)
+    try:
+        payload = await client(ctx).delete_json(path)
+    except Exception as exc:
+        recorder.fail_operation(
+            operation.order, exc, ambiguous=_ambiguous_write_error(exc)
+        )
+        raise
+    summary = _summary(payload, object_type, "deleted", handle=handle)
+    recorder.finish_operation(
+        operation.order,
+        after=None,
+        transaction_ids=_transaction_ids(payload),
+        result=summary,
+    )
+    return summary
 
 
-async def _upload_media(
-    ctx: Context,
-    file_path: str,
-    description: str | None,
-    mime_type: str | None,
-    metadata: dict[str, Any] | None,
-) -> dict[str, Any]:
+def _confined_media_file(ctx: Context, file_path: str) -> tuple[Path, int]:
     runtime = settings(ctx)
     if runtime.media_root is None:
         raise ToolError(
@@ -394,18 +633,102 @@ async def _upload_media(
             f"File is {size} bytes; the limit is {runtime.max_upload_bytes} "
             "(GRAMPS_MCP_MAX_UPLOAD_BYTES)."
         )
+    return candidate, size
 
+
+def _upload_request_hasher(
+    tool: str, arguments: dict[str, Any]
+) -> str:
+    """Include the confined file bytes in the idempotency fingerprint."""
+
+    extra: dict[str, Any] = {}
+    ctx = arguments.get("ctx")
+    file_path = arguments.get("file_path")
+    if ctx is not None and isinstance(file_path, str):
+        try:
+            candidate, size = _confined_media_file(ctx, file_path)
+            extra = {
+                "file_sha256": sha256_bytes(candidate.read_bytes()),
+                "file_size": size,
+            }
+        except Exception:
+            # The tool itself reports confinement/validation errors.
+            extra = {}
+    return build_request_hash(tool, arguments, extra=extra)
+
+
+async def _upload_media(
+    ctx: Context,
+    file_path: str,
+    description: str | None,
+    mime_type: str | None,
+    metadata: dict[str, Any] | None,
+) -> dict[str, Any]:
+    candidate, _size = _confined_media_file(ctx, file_path)
     content_type = (
         mime_type
         or mimetypes.guess_type(candidate.name)[0]
         or "application/octet-stream"
     )
-    payload = await client(ctx).post_content(
-        "/api/media/", content=candidate.read_bytes(), content_type=content_type
-    )
+    content = candidate.read_bytes()
+    recorder = current_recorder()
+    if recorder is not None and not recorder.record_operations:
+        await recorder.mark_post_started(0)
+        recorder = None
+    operation = None
+    if recorder is not None:
+        operation = recorder.begin_operation(
+            op="create",
+            object_type="media",
+            planned_handle=new_client_handle(),
+            request={
+                "file_path": str(candidate),
+                "mime_type": content_type,
+                "description": description,
+                "metadata": metadata,
+            },
+        )
+        await recorder.mark_post_started(operation.order)
+    try:
+        payload = await client(ctx).post_content(
+            "/api/media/", content=content, content_type=content_type
+        )
+    except Exception as exc:
+        if recorder is not None and operation is not None:
+            recorder.fail_operation(
+                operation.order, exc, ambiguous=_ambiguous_write_error(exc)
+            )
+        raise
     created = _changed_object(payload, "Media")
     if created is None:
-        return _summary(payload, "media", "uploaded")
+        summary = _summary(payload, "media", "uploaded")
+        if recorder is not None and operation is not None:
+            recorder.finish_operation(
+                operation.order,
+                after=None,
+                transaction_ids=_transaction_ids(payload),
+                result=summary,
+            )
+        return summary
+
+    if recorder is not None and operation is not None:
+        _resolve_operation_handle(
+            recorder, operation.order, created.get("handle")
+        )
+        canonical, after_etag = await _fetch_after_write(
+            ctx, "media", created.get("handle")
+        )
+        after = canonical if canonical is not None else created
+        recorder.finish_operation(
+            operation.order,
+            after=after,
+            after_etag=after_etag,
+            after_fingerprint=record_fingerprint(after),
+            transaction_ids=_transaction_ids(payload),
+            result=_summary(
+                payload, "media", "uploaded", handle=created["handle"]
+            ),
+        )
 
     updates = dict(metadata or {})
     if description:
@@ -415,10 +738,48 @@ async def _upload_media(
         merged = _merge(created, obj)
         merged["_class"] = "Media"
         merged["handle"] = created["handle"]
-        payload = await client(ctx).put_json(
-            f"/api/media/{quote(created['handle'], safe='')}", json=merged
+        update_operation = None
+        if recorder is not None:
+            update_operation = recorder.begin_operation(
+                op="update",
+                object_type="media",
+                handle=created["handle"],
+                request={"object": merged},
+                before=created,
+                before_fingerprint=record_fingerprint(created),
+            )
+            await recorder.mark_post_started(update_operation.order)
+        try:
+            payload = await client(ctx).put_json(
+                f"/api/media/{quote(created['handle'], safe='')}", json=merged
+            )
+        except Exception as exc:
+            if recorder is not None and update_operation is not None:
+                recorder.fail_operation(
+                    update_operation.order,
+                    exc,
+                    ambiguous=_ambiguous_write_error(exc),
+                )
+            raise
+        summary = _summary(
+            payload, "media", "uploaded", handle=created["handle"]
         )
-        return _summary(payload, "media", "uploaded", handle=created["handle"])
+        if recorder is not None and update_operation is not None:
+            after = _after_object(payload, "media") or merged
+            canonical, after_etag = await _fetch_after_write(
+                ctx, "media", created["handle"]
+            )
+            if canonical is not None:
+                after = canonical
+            recorder.finish_operation(
+                update_operation.order,
+                after=after,
+                after_etag=after_etag,
+                after_fingerprint=record_fingerprint(after),
+                transaction_ids=_transaction_ids(payload),
+                result=summary,
+            )
+        return summary
     return _summary(payload, "media", "uploaded", handle=created["handle"])
 
 
@@ -432,6 +793,21 @@ def _make_create_tool(object_type: WritableObjectType):
         dry_run: Annotated[
             bool, Field(description="Validate and preview without writing.")
         ] = False,
+        idempotency_key: Annotated[
+            str | None,
+            Field(
+                max_length=128,
+                description="Replay-safe key scoped to this tool.",
+            ),
+        ] = None,
+        auto_backup: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         return await _create(ctx, object_type, data, dry_run)
 
@@ -459,6 +835,21 @@ def _make_update_tool(object_type: WritableObjectType):
             bool,
             Field(description="Return a structural diff without writing."),
         ] = False,
+        idempotency_key: Annotated[
+            str | None,
+            Field(
+                max_length=128,
+                description="Replay-safe key scoped to this tool.",
+            ),
+        ] = None,
+        auto_backup: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         return await _update(ctx, object_type, handle, data, merge, dry_run)
 
@@ -500,20 +891,26 @@ def register_write_tools(
             f"unless merge=false. Example data: {example} Returns the handle "
             "and Gramps ID."
         )
+        journaled_create = journal_tool(origin="direct")(create_tool)
+        journaled_update = journal_tool(origin="direct")(update_tool)
         if enabled(create_tool.__name__):
             mcp.tool(
                 name=f"gramps_create_{object_type}",
                 title=f"Create {object_type}",
-                description=create_tool.__doc__,
+                description=compose_description(
+                    create_tool.__name__, create_tool.__doc__
+                ),
                 annotations=WRITE,
-            )(audit_tool(tool_errors(create_tool)))
+            )(audit_tool(tool_errors(journaled_create)))
         if enabled(update_tool.__name__):
             mcp.tool(
                 name=f"gramps_update_{object_type}",
                 title=f"Update {object_type}",
-                description=update_tool.__doc__,
+                description=compose_description(
+                    update_tool.__name__, update_tool.__doc__
+                ),
                 annotations=UPDATE,
-            )(audit_tool(tool_errors(update_tool)))
+            )(audit_tool(tool_errors(journaled_update)))
 
     async def gramps_delete_object(
         ctx: Context,
@@ -527,6 +924,21 @@ def register_write_tools(
             bool,
             Field(description="Ask the client to confirm interactively."),
         ] = False,
+        idempotency_key: Annotated[
+            str | None,
+            Field(
+                max_length=128,
+                description="Replay-safe key scoped to this tool.",
+            ),
+        ] = None,
+        auto_backup: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Delete one Gramps object. Requires confirm=true."""
 
@@ -552,6 +964,21 @@ def register_write_tools(
             dict[str, Any] | None,
             Field(description="Optional Gramps Media fields to apply after upload."),
         ] = None,
+        idempotency_key: Annotated[
+            str | None,
+            Field(
+                max_length=128,
+                description="Replay-safe key scoped to this tool.",
+            ),
+        ] = None,
+        auto_backup: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Upload a media file from GRAMPS_MCP_MEDIA_ROOT and create its record."""
 
@@ -572,6 +999,21 @@ def register_write_tools(
             bool, Field(description="Undo even if later changes conflict.")
         ] = False,
         message: Annotated[str | None, Field(max_length=200)] = None,
+        idempotency_key: Annotated[
+            str | None,
+            Field(
+                max_length=128,
+                description="Replay-safe key scoped to this tool.",
+            ),
+        ] = None,
+        auto_backup: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+                )
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Undo a transaction by ID. Requires confirm=true."""
 
@@ -583,26 +1025,53 @@ def register_write_tools(
         params: dict[str, Any] = {"force": str(force).lower()}
         if message:
             params["message"] = message
+        recorder = current_recorder()
+        if recorder is not None:
+            recorder.set_reference("undone_transaction_id", transaction_id)
+            # Envelope-only batch: trigger the lazy pre-write backup before
+            # the undo mutation.
+            await recorder.mark_post_started(0)
         payload = await client(ctx).post_json(
             f"/api/transactions/history/{transaction_id}/undo", params=params
         )
         return {"transaction_id": transaction_id, "result": payload}
 
-    mcp.tool(
-        name="gramps_delete_object",
-        title="Delete a Gramps object",
-        description=gramps_delete_object.__doc__,
-        annotations=DELETE,
-    )(audit_tool(tool_errors(gramps_delete_object)))
-    mcp.tool(
-        name="gramps_upload_media",
-        title="Upload a media file",
-        description=gramps_upload_media.__doc__,
-        annotations=WRITE,
-    )(audit_tool(tool_errors(gramps_upload_media)))
-    mcp.tool(
-        name="gramps_undo_transaction",
-        title="Undo a transaction",
-        description=gramps_undo_transaction.__doc__,
-        annotations=DELETE,
-    )(audit_tool(tool_errors(gramps_undo_transaction)))
+    journaled_delete = journal_tool(
+        origin="direct", destructive=True, requires_confirm=True
+    )(gramps_delete_object)
+    journaled_upload = journal_tool(
+        origin="direct", request_hasher=_upload_request_hasher
+    )(gramps_upload_media)
+    journaled_undo = journal_tool(
+        origin="direct",
+        destructive=True,
+        requires_confirm=True,
+        record_operations=False,
+    )(gramps_undo_transaction)
+    if enabled("gramps_delete_object"):
+        mcp.tool(
+            name="gramps_delete_object",
+            title="Delete a Gramps object",
+            description=compose_description(
+                "gramps_delete_object", gramps_delete_object.__doc__
+            ),
+            annotations=DELETE,
+        )(audit_tool(tool_errors(journaled_delete)))
+    if enabled("gramps_upload_media"):
+        mcp.tool(
+            name="gramps_upload_media",
+            title="Upload a media file",
+            description=compose_description(
+                "gramps_upload_media", gramps_upload_media.__doc__
+            ),
+            annotations=WRITE,
+        )(audit_tool(tool_errors(journaled_upload)))
+    if enabled("gramps_undo_transaction"):
+        mcp.tool(
+            name="gramps_undo_transaction",
+            title="Undo a transaction",
+            description=compose_description(
+                "gramps_undo_transaction", gramps_undo_transaction.__doc__
+            ),
+            annotations=DELETE,
+        )(audit_tool(tool_errors(journaled_undo)))

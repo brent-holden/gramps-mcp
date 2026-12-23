@@ -38,7 +38,10 @@ from .shared import (
     client,
     tool_errors,
 )
+from .tool_catalog import compose_description
 from .toolsets import tool_enabled
+from .write_journal import AffectedRecord, current_recorder
+from .write_safety import journal_tool
 from .writes import ETagConflictError, _READ_ONLY_FIELDS, _diff, _normalize
 
 WORKBENCH_PLAN_KEY = "workbench_plan"
@@ -2149,7 +2152,7 @@ def _merge_failed_result(
     }
 
 
-async def execute_merge_plan(
+async def _execute_merge_plan_impl(
     ctx: Context,
     plan: dict[str, Any],
     *,
@@ -2159,6 +2162,7 @@ async def execute_merge_plan(
     dry_run: bool = False,
     acknowledge_conflicts: bool = False,
     on_before_merge: Callable[[], Awaitable[None]] | None = None,
+    _on_before_pre_update: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     """Execute a validated merge plan, or preview it when ``dry_run`` is true."""
 
@@ -2241,6 +2245,8 @@ async def execute_merge_plan(
             normalized = _normalize(obj, object_type, phoenix_handle)  # type: ignore[arg-type]
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
+        if _on_before_pre_update is not None:
+            await _on_before_pre_update()
         try:
             payload = await client(ctx).put_json(
                 _object_path(object_type, phoenix_handle),
@@ -2750,6 +2756,218 @@ async def execute_merge_plan(
     return result
 
 
+async def execute_merge_plan(
+    ctx: Context,
+    plan: dict[str, Any],
+    *,
+    expected_phoenix_etag: str | None = None,
+    expected_titanic_etag: str | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+    acknowledge_conflicts: bool = False,
+    on_before_merge: Callable[[], Awaitable[None]] | None = None,
+) -> dict[str, Any]:
+    """Execute a merge plan with unified write-journal integration."""
+
+    validate_plan_envelope(plan)
+    recorder = current_recorder()
+    if recorder is None or not recorder.record_operations or dry_run:
+        envelope_recorder = (
+            recorder
+            if recorder is not None
+            and not recorder.record_operations
+            and not dry_run
+            else None
+        )
+        if envelope_recorder is None:
+            return await _execute_merge_plan_impl(
+                ctx,
+                plan,
+                expected_phoenix_etag=expected_phoenix_etag,
+                expected_titanic_etag=expected_titanic_etag,
+                force=force,
+                dry_run=dry_run,
+                acknowledge_conflicts=acknowledge_conflicts,
+                on_before_merge=on_before_merge,
+            )
+
+        async def mark_envelope_pre_update() -> None:
+            await envelope_recorder.mark_post_started(0)
+
+        async def mark_envelope_merge_post() -> None:
+            await envelope_recorder.mark_post_started(0)
+            if on_before_merge is not None:
+                await on_before_merge()
+
+        return await _execute_merge_plan_impl(
+            ctx,
+            plan,
+            expected_phoenix_etag=expected_phoenix_etag,
+            expected_titanic_etag=expected_titanic_etag,
+            force=force,
+            dry_run=dry_run,
+            acknowledge_conflicts=acknowledge_conflicts,
+            on_before_merge=mark_envelope_merge_post,
+            _on_before_pre_update=mark_envelope_pre_update,
+        )
+
+    object_type = cast(str, plan["object_type"])
+    phoenix_handle = cast(str, plan["phoenix_handle"])
+    titanic_handle = cast(str, plan["titanic_handle"])
+    phoenix, phoenix_etag = await _fetch_record(
+        ctx, object_type, phoenix_handle
+    )
+    titanic, titanic_etag = await _fetch_record(
+        ctx, object_type, titanic_handle
+    )
+    operation = recorder.begin_operation(
+        op="merge",
+        object_type=object_type,
+        handle=phoenix_handle,
+        request={
+            "plan": plan,
+            "phoenix_handle": phoenix_handle,
+            "titanic_handle": titanic_handle,
+        },
+        before=phoenix,
+        before_etag=phoenix_etag,
+        before_fingerprint=record_fingerprint(phoenix),
+        undo_kind="merge_plan",
+    )
+    snapshot = recorder.store.write_snapshot(
+        recorder.batch_id,
+        5000 + operation.order,
+        "before",
+        titanic,
+        etag=titanic_etag,
+        fingerprint=record_fingerprint(titanic),
+        object_type=object_type,
+        handle=titanic_handle,
+    )
+    recorder.add_affected(
+        AffectedRecord(
+            object_type=object_type,
+            handle=titanic_handle,
+            role="merge_titanic",
+            existed_before=True,
+            before_ref=snapshot["ref"],
+            before_etag=titanic_etag,
+            before_fingerprint=snapshot.get("fingerprint"),
+        )
+    )
+
+    mutation_started = False
+
+    async def mark_pre_update() -> None:
+        nonlocal mutation_started
+        await recorder.mark_post_started(
+            operation.order, phase="pre_update"
+        )
+        mutation_started = True
+
+    async def mark_merge_post() -> None:
+        nonlocal mutation_started
+        await recorder.mark_post_started(
+            operation.order, phase="merge_post"
+        )
+        mutation_started = True
+        if on_before_merge is not None:
+            await on_before_merge()
+
+    try:
+        result = await _execute_merge_plan_impl(
+            ctx,
+            plan,
+            expected_phoenix_etag=expected_phoenix_etag,
+            expected_titanic_etag=expected_titanic_etag,
+            force=force,
+            dry_run=dry_run,
+            acknowledge_conflicts=acknowledge_conflicts,
+            on_before_merge=mark_merge_post,
+            _on_before_pre_update=mark_pre_update,
+        )
+    except Exception as exc:
+        recorder.fail_operation(
+            operation.order, exc, ambiguous=mutation_started
+        )
+        raise
+
+    pre_update = result.get("pre_merge_update")
+    merge_info = result.get("merge")
+    post_update = result.get("post_merge_update")
+    pre_update = pre_update if isinstance(pre_update, dict) else {}
+    merge_info = merge_info if isinstance(merge_info, dict) else {}
+    post_update = post_update if isinstance(post_update, dict) else {}
+    if pre_update.get("performed"):
+        recorder.mark_phase(
+            operation.order,
+            "pre_update_committed",
+            transaction_id=pre_update.get("transaction_id"),
+            fields=pre_update.get("fields"),
+        )
+    undo_plan = result.get("undo_plan")
+    if isinstance(undo_plan, dict):
+        recorder.set_reference("merge_undo_plan", undo_plan)
+        recorder.set_reference(
+            "merge_undo_plan_complete", bool(undo_plan.get("complete"))
+        )
+    recorder.set_reference("merge_plan", plan)
+    transaction_ids = [
+        value
+        for value in (
+            pre_update.get("transaction_id"),
+            merge_info.get("transaction_id"),
+            post_update.get("transaction_id"),
+        )
+        if isinstance(value, int)
+    ]
+    mutated = bool(
+        pre_update.get("performed")
+        or merge_info.get("performed")
+        or post_update.get("performed")
+    )
+    operation_name = str(result.get("operation") or "")
+    if operation_name == "merged":
+        after = result.get("phoenix")
+        recorder.finish_operation(
+            operation.order,
+            after=after if isinstance(after, dict) else None,
+            after_fingerprint=(
+                record_fingerprint(after)
+                if isinstance(after, dict)
+                else None
+            ),
+            transaction_ids=transaction_ids,
+            result=result,
+        )
+    elif mutated:
+        after = result.get("phoenix")
+        recorder.finish_operation(
+            operation.order,
+            after=after if isinstance(after, dict) else None,
+            after_fingerprint=(
+                record_fingerprint(after)
+                if isinstance(after, dict)
+                else None
+            ),
+            transaction_ids=transaction_ids,
+            result=result,
+        )
+    else:
+        ambiguous = bool(
+            result.get("ambiguous")
+            or result.get("needs_reconciliation")
+            or operation_name == "merge_failed"
+            and result.get("status_code") is None
+        )
+        recorder.fail_operation(
+            operation.order,
+            result.get("error") or operation_name or "merge failed",
+            ambiguous=ambiguous,
+        )
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Read tools
 
@@ -2963,6 +3181,19 @@ async def gramps_merge_records(
     dry_run: bool = True,
     confirm: bool = False,
     interactive_confirm: bool = False,
+    idempotency_key: Annotated[
+        str | None,
+        Field(
+            max_length=128,
+            description="Replay-safe key scoped to this tool.",
+        ),
+    ] = None,
+    auto_backup: Annotated[
+        bool | None,
+        Field(
+            description="Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Merge two records with a field-level plan, dry-run, and safety gates.
 
@@ -3059,12 +3290,15 @@ def register_merge_write_tools(
             extra_write_names=set(extra_write_names),
         ):
             continue
+        journaled = journal_tool(
+            origin="merge", destructive=True, requires_confirm=True
+        )(func)
         mcp.tool(
             name=name,
             title=MERGE_WRITE_TITLES[name],
-            description=func.__doc__,
+            description=compose_description(name, func.__doc__),
             annotations=DESTRUCTIVE_WRITE,
-        )(audit_tool(tool_errors(func)))
+        )(audit_tool(tool_errors(journaled)))
 
 
 __all__ = [

@@ -1,0 +1,15 @@
+Synthetic GEDCOM test data
+
+Every file under tests/fixtures/gedcom_corpus/files was written specifically
+for this project.  The people, events, places, sources, repositories, notes,
+and media references are fictional.  No real person or private data is
+represented.
+
+To the extent that copyright or database rights apply, the authors dedicate
+these files to the public domain under the Creative Commons CC0 1.0 Universal
+public-domain dedication:
+
+    https://creativecommons.org/publicdomain/zero/1.0/
+
+Each file is also marked with a SYNTHETIC TEST DATA note so automated checks
+can distinguish it from real-world or private data.

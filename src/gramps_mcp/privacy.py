@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Iterator, Literal
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Context
@@ -81,6 +84,62 @@ REQUIRED_REPORT_PRIVACY_OPTIONS = (
     "years_past_death",
 )
 
+MAX_LIVING_PREFETCH = 200
+
+
+@dataclass(frozen=True, slots=True)
+class LivingFacts:
+    """Cacheable raw answer from the living endpoints.
+
+    Policy (grace period, living mode) is applied separately so one raw
+    lookup can serve every subscription/policy in an operation.
+    """
+
+    known: bool
+    living: bool | None
+    death_year: int | None = None
+    death_checked: bool = False
+
+
+@dataclass
+class PrivacyOperationCache:
+    """Per-operation memo for raw living facts and reference privacy."""
+
+    living: dict[str, LivingFacts] = field(default_factory=dict)
+    private_refs: dict[tuple[str, str], bool] = field(default_factory=dict)
+    event_origins: dict[str, tuple[set[str], bool]] = field(default_factory=dict)
+    records: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    missing_records: dict[str, set[str]] = field(default_factory=dict)
+
+
+_PRIVACY_CACHE: ContextVar[PrivacyOperationCache | None] = ContextVar(
+    "gramps_mcp_privacy_cache", default=None
+)
+
+
+@contextmanager
+def privacy_cache_scope() -> Iterator[PrivacyOperationCache]:
+    """Open a reentrant per-operation privacy cache.
+
+    Tool calls and benchmark scenarios enter this scope at their public
+    boundary; nested evidence/privacy helpers share the same raw lookups.
+    """
+
+    existing = _PRIVACY_CACHE.get()
+    if existing is not None:
+        yield existing
+        return
+    cache = PrivacyOperationCache()
+    token = _PRIVACY_CACHE.set(cache)
+    try:
+        yield cache
+    finally:
+        _PRIVACY_CACHE.reset(token)
+
+
+def current_privacy_cache() -> PrivacyOperationCache | None:
+    return _PRIVACY_CACHE.get()
+
 
 class PrivacyPolicy(BaseModel):
     """Controls how private and living-person data is shared."""
@@ -155,8 +214,7 @@ def _clean_nested(value: Any, include_private: bool) -> Any:
 
     if isinstance(value, dict):
         return {
-            key: _clean_nested(item, include_private)
-            for key, item in value.items()
+            key: _clean_nested(item, include_private) for key, item in value.items()
         }
     if isinstance(value, list):
         cleaned = []
@@ -309,7 +367,10 @@ async def _resolve_private_references(
     """Resolve referenced records and return handles to remove.
 
     References are removed when their target is private or when its privacy
-    cannot be determined (fail closed).
+    cannot be determined (fail closed).  List lookups are chunked and missing
+    handles are resolved with one deduplicated batch; results are memoized
+    for the current operation so repeated bundle/privacy passes do not repeat
+    the same reference lookups.
     """
 
     if policy.include_private:
@@ -317,12 +378,39 @@ async def _resolve_private_references(
     refs: dict[str, set[str]] = {}
     for record in records:
         _collect_references(record, refs)
+    cache = current_privacy_cache()
     private_handles: set[str] = set()
+    pending: dict[str, list[str]] = {}
+    shared_records = cache.records if cache is not None else {}
     for object_type, handles in refs.items():
-        path = OBJECT_PATHS.get(object_type)
-        if not path:
+        if object_type not in OBJECT_PATHS:
             continue
-        for chunk in _chunks(sorted(handles), 100):
+        for handle in sorted(handles):
+            key = (object_type, handle)
+            if cache is not None and key in cache.private_refs:
+                if cache.private_refs[key]:
+                    private_handles.add(handle)
+                continue
+            cached_record = shared_records.get(object_type, {}).get(handle)
+            if cached_record is not None:
+                is_private = cached_record.get("private") is True
+                if cache is not None:
+                    cache.private_refs[key] = is_private
+                if is_private:
+                    private_handles.add(handle)
+                continue
+            if cache is not None and handle in cache.missing_records.get(
+                object_type, set()
+            ):
+                cache.private_refs[key] = True
+                private_handles.add(handle)
+                continue
+            pending.setdefault(object_type, []).append(handle)
+
+    fallback: list[tuple[str, str]] = []
+    for object_type, pending_handles in pending.items():
+        path = OBJECT_PATHS[object_type]
+        for chunk in _chunks(pending_handles, 100):
             found: set[str] = set()
             try:
                 payload = await client(ctx).get_list(
@@ -340,26 +428,66 @@ async def _resolve_private_references(
             for item in (payload or {}).get("items") or []:
                 if not isinstance(item, dict):
                     continue
-                handle = item.get("handle")
-                if isinstance(handle, str) and handle:
-                    found.add(handle)
-                    if item.get("private") is True:
-                        private_handles.add(handle)
-            for handle in chunk:
-                if handle in found:
-                    continue
+                item_handle = item.get("handle")
+                if isinstance(item_handle, str) and item_handle:
+                    found.add(item_handle)
+                    is_private = item.get("private") is True
+                    if cache is not None:
+                        cache.private_refs[(object_type, item_handle)] = is_private
+                    if is_private:
+                        private_handles.add(item_handle)
+            fallback.extend(
+                (object_type, handle) for handle in chunk if handle not in found
+            )
+
+    if fallback and cache is not None:
+        remaining_fallback: list[tuple[str, str]] = []
+        for object_type, handle in fallback:
+            if handle in cache.missing_records.get(object_type, set()):
+                cache.private_refs[(object_type, handle)] = True
+                private_handles.add(handle)
+            else:
+                remaining_fallback.append((object_type, handle))
+        fallback = remaining_fallback
+
+    if fallback:
+        requests = [
+            (
+                f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}",
+                {"keys": "handle,private", "strip": "true"},
+            )
+            for object_type, handle in fallback
+        ]
+        results: list[Any] = []
+        if hasattr(client(ctx), "get_many_json"):
+            results = await client(ctx).get_many_json(requests)
+        else:  # pragma: no cover - compatibility with minimal test doubles
+            for path, params in requests:
                 try:
-                    item = await client(ctx).get_json(
-                        f"/api/{path}/{quote(handle, safe='')}",
-                        params={"keys": "handle,private", "strip": "true"},
+                    results.append(
+                        type(
+                            "Result",
+                            (),
+                            {
+                                "ok": True,
+                                "data": await client(ctx).get_json(path, params=params),
+                            },
+                        )()
                     )
                 except Exception:
-                    private_handles.add(handle)
-                    continue
-                if not isinstance(item, dict):
-                    private_handles.add(handle)
-                elif item.get("private") is True:
-                    private_handles.add(handle)
+                    results.append(type("Result", (), {"ok": False, "data": None})())
+        for (object_type, handle), result in zip(fallback, results):
+            item = getattr(result, "data", None)
+            ok = bool(getattr(result, "ok", False))
+            is_private = not ok or not isinstance(item, dict)
+            if isinstance(item, dict) and item.get("private") is True:
+                is_private = True
+            if cache is not None:
+                cache.private_refs[(object_type, handle)] = is_private
+                if not ok or not isinstance(item, dict):
+                    cache.missing_records.setdefault(object_type, set()).add(handle)
+            if is_private:
+                private_handles.add(handle)
     return private_handles
 
 
@@ -382,9 +510,7 @@ def _count_private_entries(value: Any) -> int:
     return count
 
 
-def _count_private_references(
-    value: Any, private_handles: set[str]
-) -> int:
+def _count_private_references(value: Any, private_handles: set[str]) -> int:
     """Count references that point at private or unresolvable records."""
 
     count = 0
@@ -403,9 +529,7 @@ def _count_private_references(
                         if isinstance(ref, str) and ref in private_handles:
                             count += 1
                         else:
-                            count += _count_private_references(
-                                entry, private_handles
-                            )
+                            count += _count_private_references(entry, private_handles)
             elif key in _SINGLE_REFERENCE_FIELDS and isinstance(item, str):
                 if item in private_handles:
                     count += 1
@@ -446,8 +570,7 @@ def _surname_initials(name: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(surname, dict):
             continue
         text = " ".join(
-            str(surname.get(key) or "")
-            for key in ("prefix", "surname", "connector")
+            str(surname.get(key) or "") for key in ("prefix", "surname", "connector")
         ).strip()
         surnames.append({"surname": _initials(text)})
     return surnames
@@ -606,6 +729,65 @@ def _current_year() -> int:
     return datetime.now().year
 
 
+async def _fetch_living_facts(ctx: Context, handle: str) -> LivingFacts:
+    """Fetch the raw ``/living`` answer without applying any policy."""
+
+    try:
+        payload = await client(ctx).get_json(f"/api/living/{quote(handle, safe='')}")
+    except Exception:
+        return LivingFacts(known=False, living=None)
+    value = payload.get("living") if isinstance(payload, dict) else None
+    if not isinstance(value, bool):
+        return LivingFacts(known=False, living=None)
+    return LivingFacts(known=True, living=value)
+
+
+async def _fetch_death_year(ctx: Context, handle: str) -> int | None:
+    try:
+        dates = await client(ctx).get_json(
+            f"/api/living/{quote(handle, safe='')}/dates",
+            params={"date_format": 0},
+        )
+    except Exception:
+        return None
+    return _death_year(dates)
+
+
+async def prime_living(
+    ctx: Context, handles: Any, *, limit: int = MAX_LIVING_PREFETCH
+) -> None:
+    """Prefetch raw living answers for distinct handles in one batch.
+
+    Only successful answers are cached; failures are retried by the normal
+    fail-closed path.  The prefetch is bounded so a large page cannot create
+    an unbounded burst of requests.
+    """
+
+    cache = current_privacy_cache()
+    if cache is None:
+        return
+    ordered = [
+        handle
+        for handle in dict.fromkeys(
+            handle for handle in handles if isinstance(handle, str) and handle
+        )
+        if handle not in cache.living
+    ][: max(0, int(limit))]
+    if not ordered:
+        return
+    requests = [(f"/api/living/{quote(handle, safe='')}", None) for handle in ordered]
+    if not hasattr(client(ctx), "get_many_json"):
+        return
+    results = await client(ctx).get_many_json(requests)
+    for handle, result in zip(ordered, results):
+        if not getattr(result, "ok", False):
+            continue
+        payload = getattr(result, "data", None)
+        value = payload.get("living") if isinstance(payload, dict) else None
+        if isinstance(value, bool):
+            cache.living[handle] = LivingFacts(known=True, living=value)
+
+
 async def resolve_living_status(
     ctx: Context,
     handle: str,
@@ -616,42 +798,45 @@ async def resolve_living_status(
     Returns (living, info). ``living`` is None when the status is unknown.
     When a post-death grace period is configured, the estimated death date is
     consulted; an unknown or unparseable death date is treated as living.
+
+    Raw endpoint answers are cached per operation; the policy is applied to
+    those facts on every call, so different subscription policies can share
+    the same network lookups.
     """
 
+    cache = current_privacy_cache()
+    facts = cache.living.get(handle) if cache is not None else None
+    if facts is None:
+        facts = await _fetch_living_facts(ctx, handle)
+        if cache is not None and facts.known:
+            cache.living[handle] = facts
     info: dict[str, Any] = {
-        "living": None,
-        "known": False,
+        "living": facts.living if facts.known else None,
+        "known": facts.known,
         "death_year": None,
     }
-    try:
-        payload = await client(ctx).get_json(
-            f"/api/living/{quote(handle, safe='')}"
-        )
-    except Exception:
+    if not facts.known:
         return None, info
-    value = payload.get("living") if isinstance(payload, dict) else None
-    if not isinstance(value, bool):
-        return None, info
-    info.update({"living": value, "known": True})
-    if value:
+    if facts.living:
         return True, info
     if policy.years_after_death <= 0:
         return False, info
 
-    try:
-        dates = await client(ctx).get_json(
-            f"/api/living/{quote(handle, safe='')}/dates",
-            params={"date_format": 0},
+    if not facts.death_checked:
+        death_year = await _fetch_death_year(ctx, handle)
+        facts = LivingFacts(
+            known=True,
+            living=False,
+            death_year=death_year,
+            death_checked=True,
         )
-    except Exception:
+        if cache is not None and death_year is not None:
+            cache.living[handle] = facts
+    info["death_year"] = facts.death_year
+    if facts.death_year is None:
         info.update({"living": None, "known": False})
         return None, info
-    death_year = _death_year(dates)
-    info["death_year"] = death_year
-    if death_year is None:
-        info.update({"living": None, "known": False})
-        return None, info
-    protected = death_year + policy.years_after_death >= _current_year()
+    protected = facts.death_year + policy.years_after_death >= _current_year()
     info["living"] = protected
     return protected, info
 
@@ -707,90 +892,89 @@ async def gramps_get_privacy_summary(
 ) -> dict[str, Any]:
     """Summarize how a privacy policy applies to one Gramps record."""
 
-    policy = _coerce_policy(policy)
-    path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
-    payload = await client(ctx).get_json(path, params={"strip": "true"})
-    if not isinstance(payload, dict):
-        raise ToolError("Gramps returned an unexpected record shape")
+    with privacy_cache_scope():
+        policy = _coerce_policy(policy)
+        path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+        payload = await client(ctx).get_json(path, params={"strip": "true"})
+        if not isinstance(payload, dict):
+            raise ToolError("Gramps returned an unexpected record shape")
 
-    living: bool | None = None
-    living_info: dict[str, Any] | None = None
-    if object_type == "person":
-        living, living_info = await resolve_living_status(ctx, handle, policy)
-    private_record = payload.get("private") is True and not policy.include_private
-    private_name = (
-        object_type == "person"
-        and _primary_name_is_private(payload)
-        and not policy.include_private
-    )
-    private_entries = (
-        0 if policy.include_private else _count_private_entries(payload)
-    )
-    living_restricted = (
-        object_type == "person"
-        and policy.living != "include_all"
-        and living is not False
-    )
-    private_handles = (
-        set()
-        if private_record
-        else await _resolve_private_references(ctx, [payload], policy)
-    )
-    private_references = (
-        0
-        if private_record
-        else _count_private_references(payload, private_handles)
-    )
-    preserve_family = (
-        object_type == "person"
-        and policy.living != "include_all"
-        and living is not False
-    )
-    redacted_record = redact_record(
-        payload,
-        object_type,
-        policy,
-        living=living,
-        private_handles=private_handles,
-        preserve_family_refs=preserve_family,
-    )
-    would_redact = redacted_record != payload
-    action = classify_redaction(
-        private_record=private_record,
-        redacted_record=redacted_record,
-        living_restricted=living_restricted,
-        private_name=private_name,
-        private_entries=private_entries,
-        private_references=private_references,
-    )
-    return {
-        "object_type": object_type,
-        "handle": handle,
-        "gramps_id": payload.get("gramps_id"),
-        "policy": policy.model_dump(),
-        "private": payload.get("private") is True,
-        "private_record": private_record,
-        "private_name": private_name,
-        "private_entries": private_entries,
-        "private_references": private_references,
-        "private_reference_count": private_references,
-        "living": living,
-        "living_known": living is not None,
-        "living_restricted": living_restricted,
-        "would_redact": would_redact,
-        "redacted": would_redact,
-        "excluded": action in {"omit_private", "omit_living"},
-        "restricted": action
-        in {
-            "restrict_living",
-            "replace_private_name",
-            "remove_private_entries",
-            "remove_private_references",
-        },
-        "action": action,
-        "redacted_record": redacted_record,
-        "warnings": [],
-    }
+        living: bool | None = None
+        living_info: dict[str, Any] | None = None
+        if object_type == "person":
+            living, living_info = await resolve_living_status(ctx, handle, policy)
+        private_record = payload.get("private") is True and not policy.include_private
+        private_name = (
+            object_type == "person"
+            and _primary_name_is_private(payload)
+            and not policy.include_private
+        )
+        private_entries = (
+            0 if policy.include_private else _count_private_entries(payload)
+        )
+        living_restricted = (
+            object_type == "person"
+            and policy.living != "include_all"
+            and living is not False
+        )
+        private_handles = (
+            set()
+            if private_record
+            else await _resolve_private_references(ctx, [payload], policy)
+        )
+        private_references = (
+            0 if private_record else _count_private_references(payload, private_handles)
+        )
+        preserve_family = (
+            object_type == "person"
+            and policy.living != "include_all"
+            and living is not False
+        )
+        redacted_record = redact_record(
+            payload,
+            object_type,
+            policy,
+            living=living,
+            private_handles=private_handles,
+            preserve_family_refs=preserve_family,
+        )
+        would_redact = redacted_record != payload
+        action = classify_redaction(
+            private_record=private_record,
+            redacted_record=redacted_record,
+            living_restricted=living_restricted,
+            private_name=private_name,
+            private_entries=private_entries,
+            private_references=private_references,
+        )
+        return {
+            "object_type": object_type,
+            "handle": handle,
+            "gramps_id": payload.get("gramps_id"),
+            "policy": policy.model_dump(),
+            "private": payload.get("private") is True,
+            "private_record": private_record,
+            "private_name": private_name,
+            "private_entries": private_entries,
+            "private_references": private_references,
+            "private_reference_count": private_references,
+            "living": living,
+            "living_known": living is not None,
+            "living_restricted": living_restricted,
+            "would_redact": would_redact,
+            "redacted": would_redact,
+            "excluded": action in {"omit_private", "omit_living"},
+            "restricted": action
+            in {
+                "restrict_living",
+                "replace_private_name",
+                "remove_private_entries",
+                "remove_private_references",
+            },
+            "action": action,
+            "redacted_record": redacted_record,
+            "warnings": [],
+        }
 
 
 async def gramps_preview_redaction(
@@ -801,72 +985,86 @@ async def gramps_preview_redaction(
 ) -> dict[str, Any]:
     """Preview local redaction across a sample of records."""
 
-    policy = _coerce_policy(policy)
-    selected = object_types if object_types is not None else ["person"]
-    counts: dict[str, dict[str, int]] = {}
-    items: list[dict[str, Any]] = []
-    unknown_living = 0
-    records_by_type: dict[str, list[dict[str, Any]]] = {}
-    for object_type in selected:
-        payload = await client(ctx).get_list(
-            f"/api/{OBJECT_PATHS[object_type]}/",
-            params={"page": 1, "pagesize": limit, "strip": "true"},
-        )
-        records_by_type[object_type] = [
-            record
-            for record in (payload.get("items") or [])
-            if isinstance(record, dict)
+    with privacy_cache_scope():
+        policy = _coerce_policy(policy)
+        selected = object_types if object_types is not None else ["person"]
+        counts: dict[str, dict[str, int]] = {}
+        items: list[dict[str, Any]] = []
+        unknown_living = 0
+        records_by_type: dict[str, list[dict[str, Any]]] = {}
+        for object_type in selected:
+            payload = await client(ctx).get_list(
+                f"/api/{OBJECT_PATHS[object_type]}/",
+                params={"page": 1, "pagesize": limit, "strip": "true"},
+            )
+            records_by_type[object_type] = [
+                record
+                for record in (payload.get("items") or [])
+                if isinstance(record, dict)
+            ]
+        all_records = [
+            record for records in records_by_type.values() for record in records
         ]
-    all_records = [
-        record for records in records_by_type.values() for record in records
-    ]
-    private_handles = _private_record_handles(all_records, policy)
-    private_handles |= await _resolve_private_references(
-        ctx, all_records, policy
-    )
-    for object_type in selected:
-        type_counts = {"fetched": 0, "included": 0, "omitted": 0, "redacted": 0}
-        for record in records_by_type[object_type]:
-            type_counts["fetched"] += 1
-            living, living_info = await _living_for_record(
-                ctx, object_type, record, policy
+        private_handles = _private_record_handles(all_records, policy)
+        private_handles |= await _resolve_private_references(ctx, all_records, policy)
+        if "person" in records_by_type and policy.living != "include_all":
+            await prime_living(
+                ctx,
+                [
+                    record.get("handle")
+                    for record in records_by_type["person"]
+                    if isinstance(record.get("handle"), str)
+                    and (policy.include_private or record.get("private") is not True)
+                ],
             )
-            if living_info is not None and living is None:
-                unknown_living += 1
-            preserve_family = (
-                object_type == "person"
-                and policy.living != "include_all"
-                and living is not False
-            )
-            redacted = redact_record(
-                record,
-                object_type,
-                policy,
-                living=living,
-                private_handles=private_handles,
-                preserve_family_refs=preserve_family,
-            )
-            if redacted is None:
-                type_counts["omitted"] += 1
-                continue
-            if redacted != record:
-                type_counts["redacted"] += 1
-            type_counts["included"] += 1
-            items.append({"object_type": object_type, "record": redacted})
-        counts[object_type] = type_counts
-    return {
-        "policy": policy.model_dump(),
-        "object_types": selected,
-        "limit": limit,
-        "counts": counts,
-        "count": len(items),
-        "total": sum(item["fetched"] for item in counts.values()),
-        "omitted": sum(item["omitted"] for item in counts.values()),
-        "redacted": sum(item["redacted"] for item in counts.values()),
-        "unknown_living": unknown_living,
-        "items": items,
-        "warnings": [],
-    }
+        for object_type in selected:
+            type_counts = {
+                "fetched": 0,
+                "included": 0,
+                "omitted": 0,
+                "redacted": 0,
+            }
+            for record in records_by_type[object_type]:
+                type_counts["fetched"] += 1
+                living, living_info = await _living_for_record(
+                    ctx, object_type, record, policy
+                )
+                if living_info is not None and living is None:
+                    unknown_living += 1
+                preserve_family = (
+                    object_type == "person"
+                    and policy.living != "include_all"
+                    and living is not False
+                )
+                redacted = redact_record(
+                    record,
+                    object_type,
+                    policy,
+                    living=living,
+                    private_handles=private_handles,
+                    preserve_family_refs=preserve_family,
+                )
+                if redacted is None:
+                    type_counts["omitted"] += 1
+                    continue
+                if redacted != record:
+                    type_counts["redacted"] += 1
+                type_counts["included"] += 1
+                items.append({"object_type": object_type, "record": redacted})
+            counts[object_type] = type_counts
+        return {
+            "policy": policy.model_dump(),
+            "object_types": selected,
+            "limit": limit,
+            "counts": counts,
+            "count": len(items),
+            "total": sum(item["fetched"] for item in counts.values()),
+            "omitted": sum(item["omitted"] for item in counts.values()),
+            "redacted": sum(item["redacted"] for item in counts.values()),
+            "unknown_living": unknown_living,
+            "items": items,
+            "warnings": [],
+        }
 
 
 async def gramps_export_tree_redacted(
@@ -884,9 +1082,7 @@ async def gramps_export_tree_redacted(
     """Export the tree with private and living-person data filtered."""
 
     policy = _coerce_policy(policy)
-    _reject_option_overrides(
-        options, EXPORT_FORBIDDEN_OPTIONS, kind="Export"
-    )
+    _reject_option_overrides(options, EXPORT_FORBIDDEN_OPTIONS, kind="Export")
     privacy_params, warnings = export_policy_params(policy)
     params = _params(**(options or {}))
     if person is not None:
@@ -976,9 +1172,7 @@ async def gramps_generate_report_redacted(
         f"/api/reports/{quote(report_id, safe='')}",
         params={"include_help": "true"},
     )
-    options_dict = (
-        metadata.get("options_dict") if isinstance(metadata, dict) else None
-    )
+    options_dict = metadata.get("options_dict") if isinstance(metadata, dict) else None
     if not isinstance(options_dict, dict):
         raise ToolError(
             f"Report '{report_id}' does not expose options_dict; "
@@ -1050,72 +1244,84 @@ async def gramps_get_redacted_records(
 ) -> dict[str, Any]:
     """Fetch records and apply private/living-person redaction locally."""
 
-    policy = _coerce_policy(policy)
-    path = f"/api/{OBJECT_PATHS[object_type]}/"
-    if handles is not None:
-        records = []
-        for handle in handles:
-            payload = await client(ctx).get_json(
-                f"{path}{quote(handle, safe='')}", params={"strip": "true"}
+    with privacy_cache_scope():
+        policy = _coerce_policy(policy)
+        path = f"/api/{OBJECT_PATHS[object_type]}/"
+        if handles is not None:
+            from .evidence import FetchBatcher
+
+            batcher = FetchBatcher(ctx)
+            records, _truncated, missing = await batcher.fetch(
+                object_type, handles, max(len(handles), 1)
             )
-            if isinstance(payload, dict):
-                records.append(payload)
-        total: int | None = len(records)
-    else:
-        payload = await client(ctx).get_list(
-            path,
-            params={"page": page, "pagesize": pagesize, "strip": "true"},
-        )
-        records = [
-            item for item in (payload.get("items") or []) if isinstance(item, dict)
-        ]
-        total = payload.get("total")
+            if missing:
+                raise ToolError(f"Could not read {object_type} {missing[0]}")
+            total: int | None = len(records)
+        else:
+            payload = await client(ctx).get_list(
+                path,
+                params={"page": page, "pagesize": pagesize, "strip": "true"},
+            )
+            records = [
+                item for item in (payload.get("items") or []) if isinstance(item, dict)
+            ]
+            total = payload.get("total")
 
-    private_handles = _private_record_handles(records, policy)
-    private_handles |= await _resolve_private_references(ctx, records, policy)
+        private_handles = _private_record_handles(records, policy)
+        private_handles |= await _resolve_private_references(ctx, records, policy)
+        if object_type == "person" and policy.living != "include_all":
+            await prime_living(
+                ctx,
+                [
+                    record.get("handle")
+                    for record in records
+                    if isinstance(record.get("handle"), str)
+                    and (policy.include_private or record.get("private") is not True)
+                ],
+            )
 
-    items: list[dict[str, Any]] = []
-    omitted = 0
-    redacted_count = 0
-    unknown_living = 0
-    for record in records:
-        living, living_info = await _living_for_record(
-            ctx, object_type, record, policy
-        )
-        if living_info is not None and living is None:
-            unknown_living += 1
-        preserve_family = (
-            object_type == "person"
-            and policy.living != "include_all"
-            and living is not False
-        )
-        redacted = redact_record(
-            record,
-            object_type,
-            policy,
-            living=living,
-            private_handles=private_handles,
-            preserve_family_refs=preserve_family,
-        )
-        if redacted is None:
-            omitted += 1
-            continue
-        if redacted != record:
-            redacted_count += 1
-        items.append(redacted)
-    return {
-        "object_type": object_type,
-        "page": page,
-        "pagesize": pagesize,
-        "count": len(items),
-        "total": total,
-        "omitted": omitted,
-        "redacted": redacted_count,
-        "unknown_living": unknown_living,
-        "policy": policy.model_dump(),
-        "items": items,
-        "warnings": [],
-    }
+        items: list[dict[str, Any]] = []
+        omitted = 0
+        redacted_count = 0
+        unknown_living = 0
+        for record in records:
+            living, living_info = await _living_for_record(
+                ctx, object_type, record, policy
+            )
+            if living_info is not None and living is None:
+                unknown_living += 1
+            preserve_family = (
+                object_type == "person"
+                and policy.living != "include_all"
+                and living is not False
+            )
+            redacted = redact_record(
+                record,
+                object_type,
+                policy,
+                living=living,
+                private_handles=private_handles,
+                preserve_family_refs=preserve_family,
+            )
+            if redacted is None:
+                omitted += 1
+                continue
+            if redacted != record:
+                redacted_count += 1
+            items.append(redacted)
+        return {
+            "object_type": object_type,
+            "page": page,
+            "pagesize": pagesize,
+            "count": len(items),
+            "total": total,
+            "omitted": omitted,
+            "redacted": redacted_count,
+            "unknown_living": unknown_living,
+            "policy": policy.model_dump(),
+            "items": items,
+            "warnings": [],
+        }
 
 
 PRIVACY_TOOLS = [

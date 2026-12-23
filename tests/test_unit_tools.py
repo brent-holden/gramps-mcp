@@ -19,10 +19,14 @@ from gramps_mcp.review import (
 )
 from gramps_mcp.research_assistant import RESEARCH_ASSISTANT_TOOL_NAMES
 from gramps_mcp.shared import CLASS_NAMES
+from gramps_mcp.write_journal import WriteJournalStore
 from gramps_mcp.toolsets import (
     DIFF_LOCAL_WRITE_TOOL_NAMES,
     DIFF_READ_TOOL_NAMES,
     DIFF_WRITE_TOOL_NAMES,
+    DISCOVERY_TOOL_NAMES,
+    JOURNAL_READ_TOOL_NAMES,
+    JOURNAL_WRITE_TOOL_NAMES,
     MONITOR_LOCAL_WRITE_TOOL_NAMES,
     MONITOR_TOOL_NAMES,
 )
@@ -52,7 +56,13 @@ def connect(monkeypatch, handler, *, writes: bool = False, admin: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes, enable_admin=admin))
+    return Client(
+        build_server(
+            enable_writes=writes,
+            enable_admin=admin,
+            toolsets=frozenset({"all"}),
+        )
+    )
 
 
 def token_response(request: httpx.Request) -> httpx.Response | None:
@@ -66,12 +76,20 @@ def token_response(request: httpx.Request) -> httpx.Response | None:
 def test_write_tools_are_opt_in(gramps_env):
     read_only = {
         tool.name
-        for tool in anyio.run(build_server(enable_writes=False).list_tools)
+        for tool in anyio.run(
+            build_server(
+                enable_writes=False, toolsets=frozenset({"all"})
+            ).list_tools
+        )
     }
     with_writes = {
         tool.name
         for tool in anyio.run(
-            build_server(enable_writes=True, enable_admin=True).list_tools
+            build_server(
+                enable_writes=True,
+                enable_admin=True,
+                toolsets=frozenset({"all"}),
+            ).list_tools
         )
     }
     expected_writes = {
@@ -87,14 +105,17 @@ def test_write_tools_are_opt_in(gramps_env):
         *REVIEW_WRITE_TOOL_NAMES,
         *MERGE_WRITE_TOOL_NAMES,
         *DIFF_WRITE_TOOL_NAMES,
+        *JOURNAL_WRITE_TOOL_NAMES,
     }
     assert read_only == (
         {func.__name__ for func in READ_TOOLS}
+        | DISCOVERY_TOOL_NAMES
         | REVIEW_READ_TOOL_NAMES
         | REVIEW_LOCAL_WRITE_TOOL_NAMES
         | DIFF_READ_TOOL_NAMES
         | DIFF_LOCAL_WRITE_TOOL_NAMES
         | MONITOR_TOOL_NAMES
+        | JOURNAL_READ_TOOL_NAMES
     )
     assert with_writes - read_only == expected_writes
     assert "gramps_create_person" not in read_only
@@ -222,7 +243,13 @@ async def test_create_and_update_person_payload(gramps_env, monkeypatch):
         )
         assert updated.is_error is False
         assert updated.structured_content["operation"] == "updated"
-        assert [method for method, _ in requests] == ["POST", "GET", "PUT"]
+        assert [method for method, _ in requests] == [
+            "POST",
+            "GET",
+            "GET",
+            "PUT",
+            "GET",
+        ]
 
 
 @pytest.mark.anyio
@@ -262,7 +289,7 @@ async def test_delete_requires_confirmation(gramps_env, monkeypatch):
         )
         assert deleted.is_error is False
         assert deleted.structured_content["operation"] == "deleted"
-        assert methods == ["DELETE"]
+        assert methods == ["GET", "DELETE"]
 
 
 @pytest.mark.anyio
@@ -390,7 +417,11 @@ async def test_media_upload_is_confined_to_media_root(
 def test_relationship_path_depth_matches_api(gramps_env):
     tools = {
         tool.name: tool
-        for tool in anyio.run(build_server(enable_writes=False).list_tools)
+        for tool in anyio.run(
+            build_server(
+                enable_writes=False, toolsets=frozenset({"all"})
+            ).list_tools
+        )
     }
     schema = tools["gramps_get_relationship_paths"].input_schema
     assert schema["properties"]["depth"]["maximum"] == 15
@@ -458,11 +489,27 @@ async def test_extra_write_endpoints(gramps_env, monkeypatch):
             return token
         body = json.loads(request.content or b"{}")
         requests.append((request.method, request.url.path, body))
+        if request.method == "GET" and request.url.path.startswith(
+            "/api/notes/"
+        ):
+            handle = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(
+                200,
+                json={
+                    "_class": "Note",
+                    "handle": handle,
+                    "gramps_id": f"N-{handle}",
+                    "text": {"_class": "StyledText", "string": "note"},
+                },
+                headers={"ETag": f'"{handle}-v1"'},
+            )
         if request.url.path == "/api/objects/":
             assert body[0]["_class"] == "Note"
             return httpx.Response(201, json=[{"new": {"_class": "Note"}}])
         if request.url.path == "/api/notes/p1/merge/p2":
             return httpx.Response(200, json={})
+        if request.method == "GET" and request.url.path == "/api/bookmarks/notes":
+            return httpx.Response(200, json=[])
         if request.url.path == "/api/bookmarks/notes/n1":
             return httpx.Response(200, json={})
         if request.url.path == "/api/objects/edit-by-handle/":
@@ -528,11 +575,21 @@ async def test_extra_write_endpoints(gramps_env, monkeypatch):
             },
         )
         assert deleted.is_error is False
+        created_handle = requests[0][2][0]["handle"]
         assert [entry[1] for entry in requests] == [
             "/api/objects/",
+            f"/api/notes/{created_handle}",
+            "/api/notes/p1",
+            "/api/notes/p2",
             "/api/notes/p1/merge/p2",
+            "/api/notes/p1",
+            "/api/bookmarks/notes",
             "/api/bookmarks/notes/n1",
+            "/api/notes/n1",
             "/api/objects/edit-by-handle/",
+            "/api/notes/n1",
+            "/api/notes/n1",
+            "/api/notes/n2",
             "/api/objects/delete-by-handle/",
         ]
 
@@ -591,7 +648,11 @@ def test_admin_gate_and_toolsets(gramps_env, monkeypatch):
     writes_only = {
         tool.name
         for tool in anyio.run(
-            build_server(enable_writes=True, enable_admin=False).list_tools
+            build_server(
+                enable_writes=True,
+                enable_admin=False,
+                toolsets=frozenset({"all"}),
+            ).list_tools
         )
     }
     assert "gramps_create_person" in writes_only
@@ -600,7 +661,11 @@ def test_admin_gate_and_toolsets(gramps_env, monkeypatch):
     everything = {
         tool.name
         for tool in anyio.run(
-            build_server(enable_writes=True, enable_admin=True).list_tools
+            build_server(
+                enable_writes=True,
+                enable_admin=True,
+                toolsets=frozenset({"all"}),
+            ).list_tools
         )
     }
     assert "gramps_import_file" in everything
@@ -694,3 +759,130 @@ async def test_audit_log_redacts_payloads(gramps_env, monkeypatch, tmp_path):
     assert event["outcome"] == "ok"
     assert event["arguments"]["data"] == "<redacted>"
     assert "sensitive note text" not in lines[0]
+
+
+@pytest.mark.anyio
+async def test_admin_extra_batches_are_marked_requires_admin(
+    gramps_env, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("GRAMPS_MCP_JOURNAL_DIR", str(tmp_path / "journal"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.url.path == "/api/metadata/researcher/":
+            if request.method == "GET":
+                return httpx.Response(200, json={"name": "old"})
+            return httpx.Response(200, json={"name": "new"})
+        return httpx.Response(404, json={})
+
+    async with connect(monkeypatch, handler, writes=True, admin=True) as client:
+        result = await client.call_tool(
+            "gramps_update_researcher", {"data": {"name": "new"}}
+        )
+        assert result.is_error is False
+        batch_id = result.structured_content["write_batch_id"]
+
+    batch = WriteJournalStore(tmp_path / "journal").load_batch(batch_id)
+    assert batch.requires_admin is True
+
+
+@pytest.mark.anyio
+async def test_bookmark_undo_restores_prior_state(
+    gramps_env, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("GRAMPS_MCP_JOURNAL_DIR", str(tmp_path / "journal"))
+    bookmarked = {"n1"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.url.path == "/api/bookmarks/notes":
+            return httpx.Response(200, json=sorted(bookmarked))
+        if request.url.path == "/api/bookmarks/notes/n1":
+            if request.method == "PUT":
+                bookmarked.add("n1")
+            elif request.method == "DELETE":
+                bookmarked.discard("n1")
+            return httpx.Response(200, json={})
+        return httpx.Response(404, json={})
+
+    async with connect(monkeypatch, handler, writes=True) as client:
+        result = await client.call_tool(
+            "gramps_set_bookmark",
+            {"namespace": "notes", "handle": "n1", "bookmarked": False},
+        )
+        assert result.is_error is False
+        batch_id = result.structured_content["write_batch_id"]
+        batch = WriteJournalStore(tmp_path / "journal").load_batch(batch_id)
+        operation = batch.operations[0]
+        assert (
+            WriteJournalStore(tmp_path / "journal").read_snapshot_record(
+                batch.id, operation.before_ref
+            )
+            == {"bookmarked": True}
+        )
+
+        undo = await client.call_tool(
+            "gramps_undo_write_batch",
+            {
+                "batch_id": batch_id,
+                "dry_run": False,
+                "confirm": True,
+                "mode": "compensate",
+                "force": True,
+            },
+        )
+        assert undo.is_error is False
+        assert undo.structured_content["status"] == "undone"
+        assert "n1" in bookmarked
+
+
+@pytest.mark.anyio
+async def test_name_group_undo_restores_prior_state(
+    gramps_env, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("GRAMPS_MCP_JOURNAL_DIR", str(tmp_path / "journal"))
+    groups = {"Smith": "Smyth"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.url.path == "/api/name-groups/Smith":
+            return httpx.Response(200, json=groups["Smith"])
+        if request.url.path.startswith("/api/name-groups/Smith/"):
+            groups["Smith"] = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(201, json={})
+        return httpx.Response(404, json={})
+
+    async with connect(monkeypatch, handler, writes=True) as client:
+        result = await client.call_tool(
+            "gramps_set_name_group", {"surname": "Smith", "group": "Smith"}
+        )
+        assert result.is_error is False
+        batch_id = result.structured_content["write_batch_id"]
+        batch = WriteJournalStore(tmp_path / "journal").load_batch(batch_id)
+        operation = batch.operations[0]
+        assert (
+            WriteJournalStore(tmp_path / "journal").read_snapshot_record(
+                batch.id, operation.before_ref
+            )
+            == {"surname": "Smith", "group": "Smyth"}
+        )
+
+        undo = await client.call_tool(
+            "gramps_undo_write_batch",
+            {
+                "batch_id": batch_id,
+                "dry_run": False,
+                "confirm": True,
+                "mode": "compensate",
+                "force": True,
+            },
+        )
+        assert undo.is_error is False
+        assert undo.structured_content["status"] == "undone"
+        assert groups["Smith"] == "Smyth"

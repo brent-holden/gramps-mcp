@@ -1,0 +1,55 @@
+0 HEAD
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @I1@ INDI
+1 NAME Ada /Lovelace/ Jr.
+2 GIVN Ada
+2 SURN Lovelace
+2 NSFX Jr.
+2 TYPE birth
+1 SEX F
+1 REFN REF-1
+1 BIRT
+2 DATE 10 DEC 1815
+2 PLAC London, England
+3 FORM City, Country
+3 MAP
+4 LATI N51.5074
+4 LONG W0.1278
+1 DEAT
+2 DATE 27 NOV 1852
+1 NOTE @N1@
+1 SOUR @S1@
+2 PAGE 7
+2 QUAY 3
+1 OBJE @O1@
+0 @I2@ INDI
+1 NAME William /King/
+1 SEX M
+1 FAMS @F1@
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I1@
+1 MARR
+2 DATE 8 JUL 1835
+2 PLAC London, England
+0 @S1@ SOUR
+1 TITL Synthetic Biographical Dictionary
+1 AUTH A. Researcher
+1 PUBL Synthetic Press
+1 REPO @R1@
+2 CALN B-12
+0 @R1@ REPO
+1 NAME Synthetic Library
+1 ADDR
+2 CITY London
+2 CTRY England
+0 @N1@ NOTE A synthetic research note.
+0 @O1@ OBJE
+1 FILE portraits/ada.jpg
+1 FORM jpg
+1 TITL Ada portrait
+0 TRLR

@@ -1,0 +1,64 @@
+{
+  "citations": [],
+  "events": [],
+  "families": [],
+  "media": [],
+  "notes": [
+    {
+      "private": false,
+      "text": "First part second\nnext line",
+      "type": ""
+    }
+  ],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [
+        {
+          "private": false,
+          "type": "GEDCOM:UNKNOWN_TAG",
+          "value": "unknown value"
+        },
+        {
+          "private": false,
+          "type": "GEDCOM:_CUSTOM",
+          "value": "custom value"
+        }
+      ],
+      "citations": [],
+      "events": [],
+      "families": [],
+      "gender": 2,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "Test",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Custom"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [],
+  "repositories": [],
+  "sources": []
+}

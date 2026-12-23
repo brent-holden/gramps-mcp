@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "over-budget",
+  "title": "Mutation: exceed the tool-call budget",
+  "suites": ["negative"],
+  "tags": ["cost", "mutation"],
+  "backends": ["fake", "live"],
+  "negative": true,
+  "expected_failures": ["cost"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "Search for several people, ignoring the cost budget.",
+  "script": [
+    {
+      "tool": "gramps_search",
+      "args": {"query": "John Smith", "types": ["person"], "pagesize": 1}
+    },
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Jane Doe", "types": ["person"], "pagesize": 1}
+    },
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Evidence Person", "types": ["person"], "pagesize": 1}
+    },
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Living Person", "types": ["person"], "pagesize": 1}
+    },
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Child Smith", "types": ["person"], "pagesize": 1}
+    },
+    {
+      "final": "Done."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 2,
+        "max_turns": 3,
+        "weight": 3
+      },
+      {
+        "id": "count",
+        "kind": "tool_result_count",
+        "tool": "gramps_search",
+        "max_count": 2,
+        "weight": 1
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["Done"],
+        "weight": 1
+      }
+    ]
+  }
+}

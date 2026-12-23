@@ -17,3 +17,7 @@ dist/
 
 # Nix
 /result
+
+# Evaluation harness artifacts
+evals/results/
+evals/.cache/

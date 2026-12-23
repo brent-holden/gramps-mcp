@@ -3,17 +3,20 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from functools import partial, wraps
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from . import __version__
-from .cache import ResponseCache, cacheable_path, freeze_params
+from .cache import CacheEntry, ResponseCache, cacheable_path, freeze_params
 from .config import Settings, account_identity
-from .telemetry import NullTelemetry, Telemetry
+from .telemetry import NullTelemetry, OTelTelemetry, Telemetry
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +36,250 @@ class GrampsApiError(RuntimeError):
     def __init__(self, message: str, status_code: int | None = None):
         super().__init__(message)
         self.status_code = status_code
+
+
+@dataclass
+class _OperationMemo:
+    """Context-local GET memo shared by one tool operation."""
+
+    depth: int = 0
+    closed: bool = False
+    entries: dict[tuple[Any, ...], CacheEntry] = field(default_factory=dict)
+
+
+_OPERATION_MEMO: ContextVar[_OperationMemo | None] = ContextVar(
+    "gramps_mcp_operation_memo", default=None
+)
+
+
+@contextmanager
+def operation_scope() -> Iterator[None]:
+    """Open an operation-scoped GET memo for the current context.
+
+    ``tool_errors`` delimits tool calls with ``telemetry.tool_span``; the
+    client wraps that span so every tool call gets a fresh memo while the
+    response cache is enabled. Nested scopes (a tool calling another tool)
+    share the outer memo and only the outermost exit clears it.
+    """
+
+    state = _OPERATION_MEMO.get()
+    if state is None or state.closed:
+        state = _OperationMemo(depth=1)
+        token = _OPERATION_MEMO.set(state)
+        try:
+            yield
+        finally:
+            state.entries.clear()
+            state.closed = True
+            _OPERATION_MEMO.reset(token)
+        return
+    state.depth += 1
+    try:
+        yield
+    finally:
+        state.depth -= 1
+        if state.depth <= 0:
+            state.entries.clear()
+            state.closed = True
+
+
+def _current_operation_entries() -> dict[tuple[Any, ...], CacheEntry] | None:
+    state = _OPERATION_MEMO.get()
+    if state is None or state.closed:
+        return None
+    return state.entries
+
+
+def _clear_operation_memo() -> None:
+    state = _OPERATION_MEMO.get()
+    if state is not None:
+        state.entries.clear()
+
+
+def _decoded_response_headers(response: httpx.Response) -> dict[str, str]:
+    """Return headers for an already-decoded response body.
+
+    ``httpx.Response.content`` is decompressed, so replaying the original
+    ``Content-Encoding``/``Content-Length`` headers would make httpx try to
+    decompress the body a second time.
+    """
+
+    return {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower()
+        not in {"content-encoding", "content-length", "transfer-encoding"}
+    }
+
+
+def _install_operation_scope_hook(telemetry: Any) -> None:
+    """Wrap one telemetry instance's ``tool_span`` with an operation scope."""
+
+    original = getattr(telemetry, "tool_span", None)
+    if original is None or getattr(original, "_gramps_operation_scope", False):
+        return
+
+    @contextmanager
+    @wraps(original)
+    def tool_span(name: str) -> Iterator[Any]:
+        with operation_scope():
+            with original(name) as span:
+                yield span
+
+    setattr(tool_span, "_gramps_operation_scope", True)
+    try:
+        telemetry.tool_span = tool_span
+    except Exception:
+        pass
+
+
+def _install_class_operation_scope_hook(cls: type) -> None:
+    """Wrap a telemetry class's ``tool_span`` (default/fallback telemetry)."""
+
+    original = cls.__dict__.get("tool_span")
+    if original is None or getattr(original, "_gramps_operation_scope", False):
+        return
+
+    @contextmanager
+    @wraps(original)
+    def tool_span(self: Any, name: str) -> Iterator[Any]:
+        with operation_scope():
+            with original(self, name) as span:
+                yield span
+
+    setattr(tool_span, "_gramps_operation_scope", True)
+    cls.tool_span = tool_span  # type: ignore[attr-defined]
+
+
+def _install_tool_telemetry_hook() -> None:
+    """Make ``tool_errors`` open an operation scope for any telemetry object.
+
+    ``tool_errors`` resolves telemetry through ``shared._tool_telemetry`` at
+    call time. Wrapping that resolver here keeps the integration in the
+    client module while covering custom telemetry implementations too.
+    """
+
+    try:
+        from . import shared
+    except Exception:
+        return
+    original = getattr(shared, "_tool_telemetry", None)
+    if original is None or getattr(original, "_gramps_operation_scope", False):
+        return
+
+    @wraps(original)
+    def _tool_telemetry(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        telemetry = original(args, kwargs)
+        _install_operation_scope_hook(telemetry)
+        return telemetry
+
+    setattr(_tool_telemetry, "_gramps_operation_scope", True)
+    try:
+        shared._tool_telemetry = _tool_telemetry
+    except Exception:
+        pass
+
+
+# ``tool_errors`` falls back to a fresh NullTelemetry when the lifespan has
+# none, so the default implementation must open operation scopes too.
+_install_class_operation_scope_hook(NullTelemetry)
+_install_class_operation_scope_hook(OTelTelemetry)
+
+
+async def iter_list_pages(
+    client: Any,
+    path: str,
+    *,
+    params: Mapping[str, Any] | None = None,
+    page_size: int = 100,
+    use_cache: bool = True,
+    readahead: int | None = None,
+    start_page: int = 1,
+) -> AsyncIterator[dict[str, Any]]:
+    """Yield list pages in order, using ``X-Total-Count`` to stop exactly.
+
+    Page 1 is fetched first. When the server reports a total, the remaining
+    page numbers are derived from it and fetched with bounded readahead, so
+    an exact-multiple total never causes an empty trailing request. Without
+    a total, the helper falls back to short-page termination.
+    """
+
+    if page_size < 1:
+        raise ValueError("page_size must be >= 1")
+    if start_page < 1:
+        raise ValueError("start_page must be >= 1")
+    base_params = dict(params or {})
+    base_params.pop("page", None)
+    base_params["pagesize"] = page_size
+
+    async def fetch(page: int) -> dict[str, Any]:
+        page_params = dict(base_params)
+        page_params["page"] = page
+        payload = await client.get_list(
+            path, params=page_params, use_cache=use_cache
+        )
+        if isinstance(payload, list):
+            return {"items": payload, "total": None}
+        if not isinstance(payload, dict):
+            return {"items": [], "total": None}
+        return payload
+
+    def page_items(payload: dict[str, Any]) -> list[Any]:
+        items = payload.get("items")
+        return items if isinstance(items, list) else []
+
+    first = await fetch(start_page)
+    yield first
+    first_count = len(page_items(first))
+    total = first.get("total")
+    if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+        # Without a total, a short page is the only end signal. Use the first
+        # page's actual size so a server-side page-size cap does not truncate
+        # the scan.
+        effective_size = first_count if first_count > 0 else page_size
+        page = start_page
+        while first_count >= effective_size:
+            page += 1
+            payload = await fetch(page)
+            yield payload
+            first_count = len(page_items(payload))
+            if first_count < effective_size:
+                break
+        return
+
+    # A server may cap pages below the requested size. Infer the effective
+    # size from a short first page when the total proves more rows remain.
+    effective_size = page_size
+    if (
+        start_page == 1
+        and 0 < first_count < page_size
+        and total > first_count
+    ):
+        effective_size = first_count
+    last_page = max(
+        start_page, (total + effective_size - 1) // effective_size
+    )
+    if start_page >= last_page:
+        return
+
+    if readahead is None:
+        settings = getattr(client, "settings", None)
+        readahead = getattr(settings, "max_concurrency", 4)
+    limit = max(1, min(int(readahead), 32))
+    pending: dict[int, asyncio.Task[dict[str, Any]]] = {}
+    next_page = start_page + 1
+    try:
+        while next_page <= last_page or pending:
+            while next_page <= last_page and len(pending) < limit:
+                pending[next_page] = asyncio.create_task(fetch(next_page))
+                next_page += 1
+            page = min(pending)
+            yield await pending.pop(page)
+    finally:
+        for task in pending.values():
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending.values(), return_exceptions=True)
 
 
 class GrampsClient:
@@ -59,6 +306,7 @@ class GrampsClient:
         )
         self._access_token = settings.access_token
         self._refresh_token = settings.refresh_token
+        self._cache_identity_fields_snapshot = self._cache_identity_fields()
         self._cache_identity_hash = self._compute_cache_identity()
         self._token_lock = asyncio.Lock()
         self._rate_lock = asyncio.Lock()
@@ -70,8 +318,10 @@ class GrampsClient:
             max_entry_bytes=settings.cache_max_entry_bytes,
             max_bytes=settings.cache_max_bytes,
         )
+        self._inflight: dict[tuple[Any, ...], asyncio.Task[httpx.Response]] = {}
         self.telemetry: Telemetry = NullTelemetry()
         self._server_address = urlsplit(settings.api_url).hostname or ""
+        _install_tool_telemetry_hook()
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -79,12 +329,55 @@ class GrampsClient:
     def set_telemetry(self, telemetry: Telemetry) -> None:
         self.telemetry = telemetry
         self._cache.set_telemetry(telemetry)
+        _install_operation_scope_hook(telemetry)
+
+    @contextmanager
+    def operation_scope(self) -> Iterator[None]:
+        """Open an operation-scoped GET memo for a sequence of reads."""
+
+        with operation_scope():
+            yield
+
+    def iter_list_pages(
+        self,
+        path: str,
+        *,
+        params: Mapping[str, Any] | None = None,
+        page_size: int = 100,
+        use_cache: bool = True,
+        readahead: int | None = None,
+        start_page: int = 1,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield list pages in order with exact ``X-Total-Count`` bounds."""
+
+        return iter_list_pages(
+            self,
+            path,
+            params=params,
+            page_size=page_size,
+            use_cache=use_cache,
+            readahead=readahead,
+            start_page=start_page,
+        )
 
     async def cache_stats(self) -> dict[str, Any]:
         return await self._cache.stats()
 
     async def cache_clear(self) -> None:
+        _clear_operation_memo()
         await self._cache.clear()
+
+    def _cache_identity_fields(self) -> tuple[str, ...]:
+        """Return the cheap-to-compare material for the identity hash."""
+
+        return (
+            self.settings.api_url,
+            self.settings.username or "",
+            self.settings.access_token or "",
+            self.settings.refresh_token or "",
+            self.settings.semantic_tree_id or "",
+            self._access_token or "",
+        )
 
     def _compute_cache_identity(self) -> str:
         """Hash the effective API account/tree identity for cache isolation."""
@@ -103,12 +396,21 @@ class GrampsClient:
         )
         return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
 
+    def _refresh_cache_identity(self) -> None:
+        """Recompute the cached identity hash only when its inputs change."""
+
+        fields = self._cache_identity_fields()
+        if fields != self._cache_identity_fields_snapshot:
+            self._cache_identity_fields_snapshot = fields
+            self._cache_identity_hash = self._compute_cache_identity()
+
     def _cache_key(
         self, path: str, params: dict[str, Any] | None
     ) -> tuple[Any, ...]:
+        self._refresh_cache_identity()
         return (
             self.settings.api_url,
-            self._compute_cache_identity(),
+            self._cache_identity_hash,
             "GET",
             path,
             freeze_params(params or {}),
@@ -118,7 +420,9 @@ class GrampsClient:
         if token == self._access_token:
             return
         self._access_token = token
+        self._cache_identity_fields_snapshot = self._cache_identity_fields()
         self._cache_identity_hash = self._compute_cache_identity()
+        _clear_operation_memo()
         await self._cache.clear()
 
     def _url(self, path: str) -> str:
@@ -324,6 +628,7 @@ class GrampsClient:
         if response.status_code >= 400:
             raise self._error_from_response(response)
         if method.upper() != "GET":
+            _clear_operation_memo()
             await self._cache.invalidate_for_write(method, path)
         return response
 
@@ -335,15 +640,103 @@ class GrampsClient:
         use_cache: bool = True,
     ) -> httpx.Response:
         if not use_cache or not self._cache.enabled or not cacheable_path(path):
+            # Strict reads bypass the response cache, single-flight, and the
+            # operation memo. A disabled cache also disables the memo so
+            # structural re-scans still reach the server.
             return await self._request("GET", path, params=params)
 
+        memo = _current_operation_entries()
+
         # Establish the effective identity before reading or writing the cache
-        # so one account/tree can never observe another's entries.
+        # or memo so one account/tree can never observe another's entries.
         await self._token()
         key = self._cache_key(path, params)
+
+        if memo is not None:
+            entry = memo.get(key)
+            if entry is not None:
+                return entry.to_response()
+
+        # Join an in-flight fetch before touching the cache so shared callers
+        # do not inflate miss counters or repeat the lookup.
+        task = self._inflight.get(key)
+        if task is not None:
+            await self._cache.note_inflight_share()
+            response = await asyncio.shield(task)
+            if memo is not None:
+                self._memo_store(memo, key, response)
+            return self._clone_response(response)
+
         lookup = await self._cache.get(key)
         if lookup is not None and lookup.fresh:
-            return lookup.entry.to_response()
+            response = lookup.entry.to_response()
+            if memo is not None:
+                self._memo_store(memo, key, response)
+            return response
+
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(
+                self._fetch_for_cache(path, params, key, lookup)
+            )
+            self._inflight[key] = task
+            task.add_done_callback(partial(self._inflight_done, key))
+        else:
+            await self._cache.note_inflight_share()
+        response = await asyncio.shield(task)
+        if memo is not None:
+            self._memo_store(memo, key, response)
+        return self._clone_response(response)
+
+    @staticmethod
+    def _clone_response(response: httpx.Response) -> httpx.Response:
+        """Return an independent response for one single-flight caller."""
+
+        return httpx.Response(
+            response.status_code,
+            headers=_decoded_response_headers(response),
+            content=response.content,
+        )
+
+    @staticmethod
+    def _memo_store(
+        memo: dict[tuple[Any, ...], CacheEntry],
+        key: tuple[Any, ...],
+        response: httpx.Response,
+    ) -> None:
+        if response.status_code != 200:
+            return
+        try:
+            body = response.content
+        except Exception:
+            return
+        memo[key] = CacheEntry(
+            status=response.status_code,
+            headers=_decoded_response_headers(response),
+            body=body,
+            stored_at=0.0,
+        )
+
+    def _inflight_done(
+        self, key: tuple[Any, ...], task: asyncio.Task[httpx.Response]
+    ) -> None:
+        self._inflight.pop(key, None)
+        if not task.cancelled():
+            # Retrieve the exception so a failed shared fetch does not log
+            # "exception was never retrieved" when all callers were cancelled.
+            try:
+                task.exception()
+            except BaseException:
+                pass
+
+    async def _fetch_for_cache(
+        self,
+        path: str,
+        params: dict[str, Any] | None,
+        key: tuple[Any, ...],
+        lookup: Any,
+    ) -> httpx.Response:
+        """Fetch or revalidate one cache key for the single-flight leader."""
 
         if lookup is not None:
             entry = lookup.entry
@@ -366,14 +759,12 @@ class GrampsClient:
                         return refreshed
                 else:
                     if response.status_code == 200:
-                        await self._cache.put(
-                            self._cache_key(path, params), response
-                        )
+                        await self._cache.put(key, response)
                     return response
 
         response = await self._request("GET", path, params=params)
         if response.status_code == 200:
-            await self._cache.put(self._cache_key(path, params), response)
+            await self._cache.put(key, response)
         return response
 
     @staticmethod
@@ -496,11 +887,13 @@ class GrampsClient:
         requests: Sequence[tuple[str, dict[str, Any] | None]],
         *,
         max_concurrency: int | None = None,
+        use_cache: bool = True,
     ) -> list[BatchResult]:
         """Fetch many GETs concurrently, preserving input order.
 
-        Individual failures are captured in their BatchResult so one missing
-        handle does not fail the whole batch.
+        Duplicate ``(path, params)`` requests are fetched once and expanded
+        back into their input positions. Individual failures are captured in
+        their BatchResult so one missing handle does not fail the whole batch.
         """
 
         limit = (
@@ -511,10 +904,23 @@ class GrampsClient:
         limit = max(1, min(int(limit), 32))
         semaphore = asyncio.Semaphore(limit)
 
+        keys: list[tuple[Any, ...]] = []
+        unique_requests: dict[
+            tuple[Any, ...], tuple[str, dict[str, Any] | None]
+        ] = {}
+        for path, params in requests:
+            key = (path, freeze_params(params or {}))
+            keys.append(key)
+            unique_requests.setdefault(key, (path, params))
+        unique_keys = list(unique_requests)
+        await self._cache.note_deduped_requests(len(keys) - len(unique_keys))
+
         async def fetch(path: str, params: dict[str, Any] | None) -> BatchResult:
             async with semaphore:
                 try:
-                    data = await self.get_json(path, params=params)
+                    data = await self.get_json(
+                        path, params=params, use_cache=use_cache
+                    )
                     return BatchResult(path=path, ok=True, data=data)
                 except GrampsApiError as exc:
                     return BatchResult(
@@ -536,8 +942,8 @@ class GrampsClient:
                         error=f"{type(exc).__name__}: {exc}",
                     )
 
-        return list(
-            await asyncio.gather(
-                *(fetch(path, params) for path, params in requests)
-            )
+        unique_results = await asyncio.gather(
+            *(fetch(*unique_requests[key]) for key in unique_keys)
         )
+        by_key = dict(zip(unique_keys, unique_results))
+        return [by_key[key] for key in keys]

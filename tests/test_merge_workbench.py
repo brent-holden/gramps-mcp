@@ -47,7 +47,13 @@ def connect(monkeypatch, handler, *, writes: bool = False, admin: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes, enable_admin=admin))
+    return Client(
+        build_server(
+            enable_writes=writes,
+            enable_admin=admin,
+            toolsets=frozenset({"all"}),
+        )
+    )
 
 
 def person(handle: str, given: str, surname: str, **overrides: Any) -> dict[str, Any]:
@@ -1241,7 +1247,9 @@ async def test_workbench_supports_all_merge_types(merge_env, monkeypatch):
 async def test_merge_tool_gating_and_annotations(merge_env, monkeypatch):
     read_only = {
         tool.name: tool
-        for tool in await build_server(enable_writes=False).list_tools()
+        for tool in await build_server(
+            enable_writes=False, toolsets=frozenset({"all"})
+        ).list_tools()
     }
     for func in MERGE_READ_TOOLS:
         assert func.__name__ in read_only
@@ -1252,7 +1260,9 @@ async def test_merge_tool_gating_and_annotations(merge_env, monkeypatch):
     with_writes = {
         tool.name: tool
         for tool in await build_server(
-            enable_writes=True, enable_admin=True
+            enable_writes=True,
+            enable_admin=True,
+            toolsets=frozenset({"all"}),
         ).list_tools()
     }
     for name in MERGE_WRITE_TOOL_NAMES:
@@ -1282,7 +1292,7 @@ async def test_merge_interactive_confirmation_and_dry_run_skip(
         return mcp_types.ElicitResult(action="accept", content={"confirm": True})
 
     async with Client(
-        build_server(enable_writes=True),
+        build_server(enable_writes=True, toolsets=frozenset({"all"})),
         elicitation_callback=accept,
         mode="legacy",
     ) as client:

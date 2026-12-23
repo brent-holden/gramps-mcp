@@ -101,13 +101,27 @@ def test_missing_trailer_warns():
     assert any("TRLR" in warning.message for warning in doc.warnings)
 
 
-def test_gedcom_7_is_rejected():
+def test_gedcom_7_is_accepted_with_bounded_support():
+    doc = parse_gedcom(
+        make_gedcom(
+            "0 HEAD",
+            "1 GEDC",
+            "2 VERS 7.0",
+            "0 TRLR",
+        )
+    )
+    assert doc.version == "7.0"
+    assert (doc.version_major, doc.version_minor) == (7, 0)
+    assert any("bounded support" in warning.message for warning in doc.warnings)
+
+
+def test_gedcom_8_is_rejected():
     with pytest.raises(GedcomError, match="not supported"):
         parse_gedcom(
             make_gedcom(
                 "0 HEAD",
                 "1 GEDC",
-                "2 VERS 7.0",
+                "2 VERS 8.0",
                 "0 TRLR",
             )
         )

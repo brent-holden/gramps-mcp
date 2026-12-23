@@ -10,6 +10,7 @@ from pydantic import Field
 from .audit import audit_tool
 from .client import GrampsApiError
 from .research_log import ResearchResult, build_entry, render_entry
+from .tool_catalog import compose_description
 from .toolsets import tool_enabled
 from .shared import (
     OBJECT_PATHS,
@@ -20,6 +21,8 @@ from .shared import (
     client,
     tool_errors,
 )
+from .write_journal import suspend_journaling
+from .write_safety import journal_tool
 from .writes import ETagConflictError, _create, _delete, _update
 
 ResearchLogObjectType = Literal[
@@ -35,6 +38,20 @@ ResearchLogObjectType = Literal[
 
 
 APPEND_ATTEMPTS = 3
+
+IdempotencyKey = Annotated[
+    str | None,
+    Field(
+        max_length=128,
+        description="Replay-safe key scoped to this tool.",
+    ),
+]
+AutoBackup = Annotated[
+    bool | None,
+    Field(
+        description="Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+    ),
+]
 
 
 async def _append_reference(
@@ -102,7 +119,8 @@ async def _discard_note(ctx: Context, note_handle: str) -> Exception | None:
     """
 
     try:
-        await _delete(ctx, "note", note_handle, confirm=True)
+        with suspend_journaling():
+            await _delete(ctx, "note", note_handle, confirm=True)
     except Exception as exc:
         return exc
     return None
@@ -124,6 +142,8 @@ async def gramps_create_person_with_birth_death(
         Field(max_length=100, description="Date text, e.g. '4 Jul 1940'."),
     ] = None,
     death_place_handle: Handle | None = None,
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Create a person and optional birth/death events in one workflow."""
 
@@ -181,6 +201,8 @@ async def gramps_add_event_to_person(
     place_handle: Handle | None = None,
     description: Annotated[str | None, Field(max_length=500)] = None,
     role: Annotated[str, Field(min_length=1, max_length=100)] = "Primary",
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Create an event and attach it to a person."""
 
@@ -209,6 +231,8 @@ async def gramps_link_family(
     father_handle: Handle | None = None,
     mother_handle: Handle | None = None,
     child_handles: list[Handle] | None = None,
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Create a family from parent and child handles."""
 
@@ -233,6 +257,8 @@ async def gramps_create_source_and_citation(
     confidence: Annotated[int | None, Field(ge=0, le=4)] = None,
     attach_to_type: WritableObjectType | None = None,
     attach_to_handle: Handle | None = None,
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Create a source and citation, optionally attaching the citation."""
 
@@ -269,6 +295,8 @@ async def gramps_attach_note(
     handle: Handle,
     text: Annotated[str, Field(min_length=1, max_length=10000)],
     note_type: Annotated[str, Field(min_length=1, max_length=100)] = "Research",
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Create a note and attach it to any object."""
 
@@ -295,6 +323,8 @@ async def gramps_attach_media(
     object_type: WritableObjectType,
     handle: Handle,
     media_handle: Handle,
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Attach an existing media object to any object."""
 
@@ -335,6 +365,8 @@ async def gramps_add_research_log_entry(
     ) = None,
     note_type: Annotated[str, Field(min_length=1, max_length=100)] = "Research",
     dry_run: bool = False,
+    idempotency_key: IdempotencyKey = None,
+    auto_backup: AutoBackup = None,
 ) -> dict[str, Any]:
     """Create a structured research-log note and attach it to an object.
 
@@ -490,9 +522,12 @@ def register_workflow_tools(
         ):
             continue
         annotations = UPDATE if func.__name__ == "gramps_attach_media" else WRITE
+        journaled = journal_tool(origin="workflow")(func)
         mcp.tool(
             name=func.__name__,
             title=WORKFLOW_TITLES[func.__name__],
-            description=func.__doc__,
+            description=compose_description(
+                func.__name__, func.__doc__
+            ),
             annotations=annotations,
-        )(audit_tool(tool_errors(func)))
+        )(audit_tool(tool_errors(journaled)))

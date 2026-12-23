@@ -1,0 +1,621 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "id": "ansel_combining",
+      "path": "files/ansel_combining.ged",
+      "sha256": "d0520471144cc0bd68b55ee14930812ebc3c12297a3cfde4ca212c357de93d2d",
+      "bytes": 131,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "ANSEL",
+      "features": [
+        "ansel",
+        "combining-marks"
+      ],
+      "expected": "ok",
+      "golden": "golden/ansel_combining.json",
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "ansi_misdeclared",
+      "path": "files/ansi_misdeclared.ged",
+      "sha256": "11d41152a58c7709307ef370dd403bc7539b44959b5d90d4251af8a371163e74",
+      "bytes": 128,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "ansi",
+        "misdeclared-char"
+      ],
+      "expected": "warnings",
+      "golden": "golden/ansi_misdeclared.json",
+      "warning_contains": [
+        "CHAR declares ANSI"
+      ],
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 1,
+      "warning_count": 1
+    },
+    {
+      "id": "ascii_misdeclared",
+      "path": "files/ascii_misdeclared.ged",
+      "sha256": "82521d52e00fe280250a50c4bb2814c6070df1edbaf413d85858fa417244df6a",
+      "bytes": 129,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "ascii",
+        "misdeclared-char"
+      ],
+      "expected": "warnings",
+      "golden": "golden/ascii_misdeclared.json",
+      "warning_contains": [
+        "CHAR declares ASCII"
+      ],
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 1,
+      "warning_count": 1
+    },
+    {
+      "id": "dates_calendars",
+      "path": "files/dates_calendars.ged",
+      "sha256": "e97a4d0b92763ee2fc4bacf6150431474410d089b5ef16722296b43b5bdbfd33",
+      "bytes": 520,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "dates",
+        "calendars",
+        "unknown-calendar",
+        "malformed-calendar"
+      ],
+      "expected": "ok",
+      "golden": "golden/dates_calendars.json",
+      "counts": {
+        "event": 7,
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "dates_invalid",
+      "path": "files/dates_invalid.ged",
+      "sha256": "84fd251dc690e32d727ba1b35bf6aaa5d933f3e5177e95c43355969f03a41767",
+      "bytes": 400,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "dates",
+        "invalid",
+        "phrase",
+        "int-phrase"
+      ],
+      "expected": "ok",
+      "golden": "golden/dates_invalid.json",
+      "counts": {
+        "event": 6,
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "dates_modifiers",
+      "path": "files/dates_modifiers.ged",
+      "sha256": "6a639c6564cfbcc71c59b047d60580907bca3d5c843d2843a2c658c1127dd7a8",
+      "bytes": 760,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "dates",
+        "modifiers",
+        "ranges",
+        "dual-year",
+        "bc"
+      ],
+      "expected": "ok",
+      "golden": "golden/dates_modifiers.json",
+      "counts": {
+        "event": 15,
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "duplicate_xref",
+      "path": "files/duplicate_xref.ged",
+      "sha256": "1147add583e69d0f51f10ef6494fbcc8054c945584c976336ee5ba3cc28fc44a",
+      "bytes": 115,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "duplicate-xref",
+        "malformed"
+      ],
+      "expected": "error",
+      "golden": "golden/duplicate_xref.json",
+      "error_contains": "duplicate XREF"
+    },
+    {
+      "id": "gedcom55",
+      "path": "files/gedcom55.ged",
+      "sha256": "6c7e96ed44f64bf349c218207dc30ae444285dc9455a6eec7c0a79af507344f8",
+      "bytes": 651,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5",
+      "encoding": "UTF-8",
+      "features": [
+        "gedcom-5.5"
+      ],
+      "expected": "warnings",
+      "golden": "golden/gedcom55.json",
+      "warning_contains": [
+        "5.5"
+      ],
+      "counts": {
+        "place": 1,
+        "event": 2,
+        "person": 3,
+        "family": 1,
+        "source": 1,
+        "repository": 1,
+        "note": 1,
+        "media": 1
+      },
+      "issue_count": 1,
+      "warning_count": 1
+    },
+    {
+      "id": "line_endings_cr",
+      "path": "files/line_endings_cr.ged",
+      "sha256": "15ae5646c44d261f88ddce4bbc2fd90e111442d61462c02b262586b90bcde206",
+      "bytes": 123,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "ASCII",
+      "features": [
+        "ascii",
+        "cr-only",
+        "no-final-newline"
+      ],
+      "expected": "ok",
+      "golden": "golden/line_endings_cr.json",
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "media_paths",
+      "path": "files/media_paths.ged",
+      "sha256": "dfcd0c8a96bd824e6c125e373cca510c1662b6ce264ac54b94aab2c61f108b14",
+      "bytes": 715,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "media",
+        "paths",
+        "blob",
+        "duplicate-pointer",
+        "undefined-xref"
+      ],
+      "expected": "warnings",
+      "golden": "golden/media_paths.json",
+      "warning_contains": [
+        "undefined XREF"
+      ],
+      "counts": {
+        "media": 10,
+        "person": 1
+      },
+      "issue_count": 3,
+      "warning_count": 1
+    },
+    {
+      "id": "names_places",
+      "path": "files/names_places.ged",
+      "sha256": "2d2eb07869c3592cbc30b16811736dd18f32744da2eddeda4299cd3ca0e17548",
+      "bytes": 452,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "names",
+        "alternate-names",
+        "aliases",
+        "associations",
+        "places",
+        "coordinates"
+      ],
+      "expected": "ok",
+      "golden": "golden/names_places.json",
+      "counts": {
+        "place": 1,
+        "event": 1,
+        "person": 2
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "no_trailer",
+      "path": "files/no_trailer.ged",
+      "sha256": "441a8aa57337e8b1d21c3976f5b8e51799a7ec21c439cd6eafd87df9d8f674af",
+      "bytes": 646,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "missing-trailer"
+      ],
+      "expected": "warnings",
+      "golden": "golden/no_trailer.json",
+      "warning_contains": [
+        "TRLR"
+      ],
+      "counts": {
+        "place": 1,
+        "event": 2,
+        "person": 3,
+        "family": 1,
+        "source": 1,
+        "repository": 1,
+        "note": 1,
+        "media": 1
+      },
+      "issue_count": 1,
+      "warning_count": 1
+    },
+    {
+      "id": "roundtrip_core",
+      "path": "files/roundtrip_core.ged",
+      "sha256": "3ac9126f5a90c537a8c8b965a256dd73bcbb02e7382032bd84e58b8728e4aff2",
+      "bytes": 848,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "roundtrip",
+        "names",
+        "dates",
+        "places",
+        "sources",
+        "media",
+        "notes"
+      ],
+      "expected": "ok",
+      "golden": "golden/roundtrip_core.json",
+      "counts": {
+        "place": 2,
+        "event": 3,
+        "citation": 1,
+        "person": 2,
+        "family": 1,
+        "source": 1,
+        "repository": 1,
+        "note": 1,
+        "media": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "sources_citations",
+      "path": "files/sources_citations.ged",
+      "sha256": "9b00dc67af2551512ceab88819d1f475cf80836f9e3e44a8ebe8b3553815c416",
+      "bytes": 385,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "sources",
+        "inline-sources",
+        "repositories",
+        "citations",
+        "quay"
+      ],
+      "expected": "ok",
+      "golden": "golden/sources_citations.json",
+      "counts": {
+        "source": 2,
+        "repository": 1,
+        "citation": 3,
+        "event": 1,
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "structure_continuations",
+      "path": "files/structure_continuations.ged",
+      "sha256": "8e87d8d610db1b1d8bd3ed098b0297025b74998b9f6e68ee5defeefe8edf8910",
+      "bytes": 258,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "conc",
+        "cont",
+        "custom-tags",
+        "undefined-xref"
+      ],
+      "expected": "warnings",
+      "golden": "golden/structure_continuations.json",
+      "warning_contains": [
+        "undefined XREF"
+      ],
+      "counts": {
+        "note": 1,
+        "person": 1
+      },
+      "issue_count": 6,
+      "warning_count": 2
+    },
+    {
+      "id": "utf16be",
+      "path": "files/utf16be.ged",
+      "sha256": "f7dafaa8c23556d886bfd73f01254099acb68c33fb680c63d2bef409d54c8f66",
+      "bytes": 252,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-16",
+      "features": [
+        "utf16",
+        "bom",
+        "be"
+      ],
+      "expected": "ok",
+      "golden": "golden/utf16be.json",
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "utf16be_no_bom",
+      "path": "files/utf16be_no_bom.ged",
+      "sha256": "a205c0c75b755e2572aacca2fd8a498b52849bc8087f033d8ed672ca426d19f9",
+      "bytes": 252,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-16",
+      "features": [
+        "utf16",
+        "no-bom",
+        "be",
+        "unicode-char"
+      ],
+      "expected": "ok",
+      "golden": "golden/utf16be_no_bom.json",
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "utf16le",
+      "path": "files/utf16le.ged",
+      "sha256": "7d75bc2371e987ec7bef671eb7f7a07f9b038c69c1bfa78b18cde144badd6b5e",
+      "bytes": 252,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-16",
+      "features": [
+        "utf16",
+        "bom",
+        "le"
+      ],
+      "expected": "ok",
+      "golden": "golden/utf16le.json",
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "utf16le_no_bom",
+      "path": "files/utf16le_no_bom.ged",
+      "sha256": "dbb8e97f994d850a9762616a682db127bbd0d6589cc9316e3638f4a640c949b6",
+      "bytes": 250,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-16",
+      "features": [
+        "utf16",
+        "no-bom",
+        "le"
+      ],
+      "expected": "ok",
+      "golden": "golden/utf16le_no_bom.json",
+      "counts": {
+        "person": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "utf8_basic",
+      "path": "files/utf8_basic.ged",
+      "sha256": "bcace3aa2f04224aef04c5619e41452d883e50187cf60eefbac08a9a3314b62b",
+      "bytes": 653,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "basic",
+        "utf8",
+        "no-bom"
+      ],
+      "expected": "ok",
+      "golden": "golden/utf8_basic.json",
+      "counts": {
+        "place": 1,
+        "event": 2,
+        "person": 3,
+        "family": 1,
+        "source": 1,
+        "repository": 1,
+        "note": 1,
+        "media": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    },
+    {
+      "id": "utf8_bom",
+      "path": "files/utf8_bom.ged",
+      "sha256": "5165112cb45d51aab7832f88670322ec24e5df529ee9b85388964107e77ca13d",
+      "bytes": 656,
+      "source": "Synthetic test data authored for gramps-mcp",
+      "source_url": "https://example.invalid/synthetic",
+      "license": "CC0-1.0",
+      "license_file": "licenses/SYNTHETIC-CC0.txt",
+      "privacy": "synthetic",
+      "reviewed_on": "2026-12-23",
+      "gedcom_version": "5.5.1",
+      "encoding": "UTF-8",
+      "features": [
+        "basic",
+        "utf8",
+        "bom"
+      ],
+      "expected": "ok",
+      "golden": "golden/utf8_bom.json",
+      "counts": {
+        "place": 1,
+        "event": 2,
+        "person": 3,
+        "family": 1,
+        "source": 1,
+        "repository": 1,
+        "note": 1,
+        "media": 1
+      },
+      "issue_count": 0,
+      "warning_count": 0
+    }
+  ]
+}

@@ -1,0 +1,2154 @@
+{
+  "captures": {
+    "exports": {
+      "everything": "0 HEAD\n1 SOUR Gramps\n2 VERS 6.0.8\n2 NAME Gramps\n1 DATE 23 DEC 2026\n2 TIME 19:13:56\n1 SUBM @SUBM@\n1 FILE /app/persist/cache/export/241fef7b-b692-4775-a11d-fff728cfd7d4.ged\n1 COPR Copyright (c) 2026 .\n1 GEDC\n2 VERS 5.5.1\n2 FORM LINEAGE-LINKED\n1 CHAR UTF-8\n1 LANG English\n0 @SUBM@ SUBM\n1 NAME\n0 @I0001@ INDI\n1 NAME John /Smith/\n2 TYPE birth\n2 GIVN John\n2 SURN Smith\n1 SEX M\n1 BIRT\n2 DATE 1 JAN 1900\n2 PLAC Boston\n1 EVEN\n2 TYPE SecretPrivateEvent\n1 FAMS @F0001@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @I0002@ INDI\n1 NAME Jane /Doe/\n2 TYPE birth\n2 GIVN Jane\n2 SURN Doe\n1 SEX F\n1 BIRT\n2 DATE 2 FEB 1902\n2 PLAC Boston\n1 FAMS @F0001@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @I0003@ INDI\n1 NAME Child /Smith/\n2 TYPE birth\n2 GIVN Child\n2 SURN Smith\n1 BIRT\n2 DATE 3 MAR 1925\n1 FAMC @F0001@\n2 PEDI birth\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @I0004@ INDI\n1 NAME Evidence /Person/\n2 TYPE birth\n2 GIVN Evidence\n2 SURN Person\n1 BIRT\n2 DATE 1 JAN 1900\n2 PLAC Boston\n2 SOUR @S0001@\n3 PAGE 1\n1 DEAT\n2 DATE 3 MAR 1970\n2 PLAC Boston\n1 NOTE @N0000@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @I0005@ INDI\n1 NAME Living /Person/\n2 TYPE birth\n2 GIVN Living\n2 SURN Person\n1 BIRT\n2 DATE 1 JAN 2020\n2 PLAC Boston\n1 EVEN\n2 TYPE SecretPrivateLivingEvent\n1 FAMC @F0001@\n2 PEDI birth\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @F0001@ FAM\n1 HUSB @I0001@\n1 WIFE @I0002@\n1 MARR\n2 DATE 1 JAN 1920\n2 PLAC Boston\n2 SOUR @S0001@\n3 PAGE 4\n1 CHIL @I0003@\n1 CHIL @I0005@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @S0001@ SOUR\n1 TITL Parish Register\n1 AUTH A. Author\n1 PUBL Boston, 1900\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @S0002@ SOUR\n1 TITL Family Bible\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @N0000@ NOTE Evidence note\n0 TRLR\n",
+      "redacted": "0 HEAD\n1 SOUR Gramps\n2 VERS 6.0.8\n2 NAME Gramps\n1 DATE 23 DEC 2026\n2 TIME 19:13:56\n1 SUBM @SUBM@\n1 FILE /app/persist/cache/export/3d4ebdab-042f-4ca9-8473-13592c8e3556.ged\n1 COPR Copyright (c) 2026 .\n1 GEDC\n2 VERS 5.5.1\n2 FORM LINEAGE-LINKED\n1 CHAR UTF-8\n1 LANG English\n0 @SUBM@ SUBM\n1 NAME\n0 @I0001@ INDI\n1 NAME John /Smith/\n2 TYPE birth\n2 GIVN John\n2 SURN Smith\n1 SEX M\n1 BIRT\n2 DATE 1 JAN 1900\n2 PLAC Boston\n1 FAMS @F0001@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @I0002@ INDI\n1 NAME Jane /Doe/\n2 TYPE birth\n2 GIVN Jane\n2 SURN Doe\n1 SEX F\n1 BIRT\n2 DATE 2 FEB 1902\n2 PLAC Boston\n1 FAMS @F0001@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @I0004@ INDI\n1 NAME Evidence /Person/\n2 TYPE birth\n2 GIVN Evidence\n2 SURN Person\n1 BIRT\n2 DATE 1 JAN 1900\n2 PLAC Boston\n2 SOUR @S0001@\n3 PAGE 1\n1 DEAT\n2 DATE 3 MAR 1970\n2 PLAC Boston\n1 NOTE @N0000@\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @F0001@ FAM\n1 HUSB @I0001@\n1 WIFE @I0002@\n1 MARR\n2 DATE 1 JAN 1920\n2 PLAC Boston\n2 SOUR @S0001@\n3 PAGE 4\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @S0001@ SOUR\n1 TITL Parish Register\n1 AUTH A. Author\n1 PUBL Boston, 1900\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @S0002@ SOUR\n1 TITL Family Bible\n1 CHAN\n2 DATE 23 DEC 2026\n3 TIME 19:13:36\n0 @N0000@ NOTE Evidence note\n0 TRLR\n"
+    },
+    "relations": {
+      "h_person_1/h_person_2": {
+        "distance_common_origin": -1,
+        "distance_common_other": -1,
+        "relationship_string": "wife"
+      },
+      "h_person_1/h_person_3": {
+        "distance_common_origin": 0,
+        "distance_common_other": 1,
+        "relationship_string": "first descendant"
+      },
+      "h_person_1/h_person_4": {
+        "distance_common_origin": -1,
+        "distance_common_other": -1,
+        "relationship_string": ""
+      },
+      "h_person_1/h_person_5": {
+        "distance_common_origin": 0,
+        "distance_common_other": 1,
+        "relationship_string": "first descendant"
+      },
+      "h_person_2/h_person_3": {
+        "distance_common_origin": 0,
+        "distance_common_other": 1,
+        "relationship_string": "first descendant"
+      },
+      "h_person_2/h_person_4": {
+        "distance_common_origin": -1,
+        "distance_common_other": -1,
+        "relationship_string": ""
+      },
+      "h_person_2/h_person_5": {
+        "distance_common_origin": 0,
+        "distance_common_other": 1,
+        "relationship_string": "first descendant"
+      },
+      "h_person_3/h_person_4": {
+        "distance_common_origin": -1,
+        "distance_common_other": -1,
+        "relationship_string": ""
+      },
+      "h_person_3/h_person_5": {
+        "distance_common_origin": 1,
+        "distance_common_other": 1,
+        "relationship_string": "sibling"
+      },
+      "h_person_4/h_person_5": {
+        "distance_common_origin": -1,
+        "distance_common_other": -1,
+        "relationship_string": ""
+      }
+    },
+    "search": {
+      "Child Smith": [
+        {
+          "handle": "h_person_3",
+          "object": {
+            "birth_ref_index": 0,
+            "change": 1798053216,
+            "death_ref_index": -1,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_4",
+                "role": "Primary"
+              }
+            ],
+            "gender": 2,
+            "gramps_id": "I0003",
+            "handle": "h_person_3",
+            "parent_family_list": [
+              "h_family_1"
+            ],
+            "primary_name": {
+              "date": {
+                "calendar": 0,
+                "dateval": [
+                  0,
+                  0,
+                  0,
+                  false
+                ],
+                "modifier": 0,
+                "newyear": 0,
+                "quality": 0,
+                "sortval": 0,
+                "year": 0
+              },
+              "display_as": 0,
+              "first_name": "Child",
+              "private": false,
+              "sort_as": 0,
+              "surname_list": [
+                {
+                  "origintype": "",
+                  "primary": true,
+                  "surname": "Smith"
+                }
+              ],
+              "type": "Birth Name"
+            },
+            "private": false,
+            "profile": {
+              "birth": {
+                "date": "1925-03-03",
+                "summary": "Birth - Smith, Child",
+                "type": "Birth"
+              },
+              "gramps_id": "I0003",
+              "handle": "h_person_3",
+              "name_display": "Smith, Child",
+              "name_given": "Child",
+              "name_surname": "Smith",
+              "sex": "U"
+            }
+          },
+          "object_type": "person",
+          "rank": 0,
+          "score": 4.444165045675402
+        },
+        {
+          "handle": "h_event_4",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                3,
+                3,
+                1925,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2424213,
+              "text": "3 MAR 1925",
+              "year": 1925
+            },
+            "gramps_id": "E0003",
+            "handle": "h_event_4",
+            "private": false,
+            "profile": {
+              "date": "1925-03-03",
+              "summary": "Birth - Smith, Child",
+              "type": "Birth"
+            },
+            "type": "Birth"
+          },
+          "object_type": "event",
+          "rank": 1,
+          "score": 2.222082522837701
+        }
+      ],
+      "Evidence Person": [
+        {
+          "handle": "h_person_4",
+          "object": {
+            "birth_ref_index": 0,
+            "change": 1798053216,
+            "death_ref_index": 2,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_5",
+                "role": "Primary"
+              },
+              {
+                "private": false,
+                "ref": "h_event_6",
+                "role": "Primary"
+              },
+              {
+                "private": false,
+                "ref": "h_event_7",
+                "role": "Primary"
+              }
+            ],
+            "gender": 2,
+            "gramps_id": "I0004",
+            "handle": "h_person_4",
+            "note_list": [
+              "h_note_1"
+            ],
+            "primary_name": {
+              "date": {
+                "calendar": 0,
+                "dateval": [
+                  0,
+                  0,
+                  0,
+                  false
+                ],
+                "modifier": 0,
+                "newyear": 0,
+                "quality": 0,
+                "sortval": 0,
+                "year": 0
+              },
+              "display_as": 0,
+              "first_name": "Evidence",
+              "private": false,
+              "sort_as": 0,
+              "surname_list": [
+                {
+                  "origintype": "",
+                  "primary": true,
+                  "surname": "Person"
+                }
+              ],
+              "type": "Birth Name"
+            },
+            "private": false,
+            "profile": {
+              "birth": {
+                "date": "1900-01-01",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Birth - Person, Evidence",
+                "type": "Birth"
+              },
+              "death": {
+                "date": "1970-03-03",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Death - Person, Evidence",
+                "type": "Death"
+              },
+              "gramps_id": "I0004",
+              "handle": "h_person_4",
+              "name_display": "Person, Evidence",
+              "name_given": "Evidence",
+              "name_surname": "Person",
+              "sex": "U"
+            }
+          },
+          "object_type": "person",
+          "rank": 0,
+          "score": 4.042481524177912
+        },
+        {
+          "handle": "h_event_5",
+          "object": {
+            "change": 1798053216,
+            "citation_list": [
+              "h_citation_1"
+            ],
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                1,
+                1,
+                1900,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2415021,
+              "text": "1 JAN 1900",
+              "year": 1900
+            },
+            "gramps_id": "E0004",
+            "handle": "h_event_5",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "1900-01-01",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Birth - Person, Evidence",
+              "type": "Birth"
+            },
+            "type": "Birth"
+          },
+          "object_type": "event",
+          "rank": 1,
+          "score": 2.021240762088956
+        },
+        {
+          "handle": "h_event_6",
+          "object": {
+            "change": 1798053216,
+            "citation_list": [
+              "h_citation_2"
+            ],
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                2,
+                2,
+                1901,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2415418,
+              "text": "2 FEB 1901",
+              "year": 1901
+            },
+            "gramps_id": "E0005",
+            "handle": "h_event_6",
+            "place": "h_place_2",
+            "private": false,
+            "profile": {
+              "date": "1901-02-02",
+              "place": "Cambridge",
+              "place_name": "Cambridge",
+              "summary": "Birth - Person, Evidence",
+              "type": "Birth"
+            },
+            "type": "Birth"
+          },
+          "object_type": "event",
+          "rank": 2,
+          "score": 2.021240762088956
+        },
+        {
+          "handle": "h_event_7",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                3,
+                3,
+                1970,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2440649,
+              "text": "3 MAR 1970",
+              "year": 1970
+            },
+            "gramps_id": "E0006",
+            "handle": "h_event_7",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "1970-03-03",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Death - Person, Evidence",
+              "type": "Death"
+            },
+            "type": "Death"
+          },
+          "object_type": "event",
+          "rank": 3,
+          "score": 2.021240762088956
+        }
+      ],
+      "Jane Doe": [
+        {
+          "handle": "h_person_2",
+          "object": {
+            "birth_ref_index": 0,
+            "change": 1798053216,
+            "death_ref_index": -1,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_3",
+                "role": "Primary"
+              }
+            ],
+            "family_list": [
+              "h_family_1"
+            ],
+            "gender": 0,
+            "gramps_id": "I0002",
+            "handle": "h_person_2",
+            "primary_name": {
+              "date": {
+                "calendar": 0,
+                "dateval": [
+                  0,
+                  0,
+                  0,
+                  false
+                ],
+                "modifier": 0,
+                "newyear": 0,
+                "quality": 0,
+                "sortval": 0,
+                "year": 0
+              },
+              "display_as": 0,
+              "first_name": "Jane",
+              "private": false,
+              "sort_as": 0,
+              "surname_list": [
+                {
+                  "origintype": "",
+                  "primary": true,
+                  "surname": "Doe"
+                }
+              ],
+              "type": "Birth Name"
+            },
+            "private": false,
+            "profile": {
+              "birth": {
+                "date": "1902-02-02",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Birth - Doe, Jane",
+                "type": "Birth"
+              },
+              "gramps_id": "I0002",
+              "handle": "h_person_2",
+              "name_display": "Doe, Jane",
+              "name_given": "Jane",
+              "name_surname": "Doe",
+              "sex": "F"
+            }
+          },
+          "object_type": "person",
+          "rank": 0,
+          "score": 5.157484245962977
+        },
+        {
+          "handle": "h_event_3",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                2,
+                2,
+                1902,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2415783,
+              "text": "2 FEB 1902",
+              "year": 1902
+            },
+            "gramps_id": "E0002",
+            "handle": "h_event_3",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "1902-02-02",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Birth - Doe, Jane",
+              "type": "Birth"
+            },
+            "type": "Birth"
+          },
+          "object_type": "event",
+          "rank": 1,
+          "score": 2.5787421229814886
+        },
+        {
+          "handle": "h_family_1",
+          "object": {
+            "change": 1798053216,
+            "child_ref_list": [
+              {
+                "frel": "Birth",
+                "mrel": "Birth",
+                "private": false,
+                "ref": "h_person_3"
+              },
+              {
+                "frel": "Birth",
+                "mrel": "Birth",
+                "private": false,
+                "ref": "h_person_5"
+              }
+            ],
+            "complete": 0,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_10",
+                "role": "Family"
+              }
+            ],
+            "father_handle": "h_person_1",
+            "gramps_id": "F0001",
+            "handle": "h_family_1",
+            "mother_handle": "h_person_2",
+            "private": false,
+            "profile": {
+              "children": [
+                {
+                  "birth": {
+                    "date": "1925-03-03",
+                    "summary": "Birth - Smith, Child",
+                    "type": "Birth"
+                  },
+                  "gramps_id": "I0003",
+                  "handle": "h_person_3",
+                  "name_display": "Smith, Child",
+                  "name_given": "Child",
+                  "name_surname": "Smith",
+                  "sex": "U"
+                },
+                {
+                  "birth": {
+                    "date": "2020-01-01",
+                    "place": "Boston",
+                    "place_name": "Boston",
+                    "summary": "Birth - Person, Living",
+                    "type": "Birth"
+                  },
+                  "gramps_id": "I0005",
+                  "handle": "h_person_5",
+                  "name_display": "Person, Living",
+                  "name_given": "Living",
+                  "name_surname": "Person",
+                  "sex": "U"
+                }
+              ],
+              "family_surname": "Smith",
+              "father": {
+                "birth": {
+                  "date": "1900-01-01",
+                  "place": "Boston",
+                  "place_name": "Boston",
+                  "summary": "Birth - Smith, John",
+                  "type": "Birth"
+                },
+                "gramps_id": "I0001",
+                "handle": "h_person_1",
+                "name_display": "Smith, John",
+                "name_given": "John",
+                "name_surname": "Smith",
+                "sex": "M"
+              },
+              "gramps_id": "F0001",
+              "handle": "h_family_1",
+              "marriage": {
+                "date": "1920-01-01",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Marriage - Smith, John and Doe, Jane",
+                "type": "Marriage"
+              },
+              "mother": {
+                "birth": {
+                  "date": "1902-02-02",
+                  "place": "Boston",
+                  "place_name": "Boston",
+                  "summary": "Birth - Doe, Jane",
+                  "type": "Birth"
+                },
+                "gramps_id": "I0002",
+                "handle": "h_person_2",
+                "name_display": "Doe, Jane",
+                "name_given": "Jane",
+                "name_surname": "Doe",
+                "sex": "F"
+              },
+              "relationship": "Married"
+            },
+            "type": "Married"
+          },
+          "object_type": "family",
+          "rank": 2,
+          "score": 2.5787421229814886
+        },
+        {
+          "handle": "h_event_10",
+          "object": {
+            "change": 1798053216,
+            "citation_list": [
+              "h_citation_3"
+            ],
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                1,
+                1,
+                1920,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2422325,
+              "text": "1 JAN 1920",
+              "year": 1920
+            },
+            "gramps_id": "E0009",
+            "handle": "h_event_10",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "1920-01-01",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Marriage - Smith, John and Doe, Jane",
+              "type": "Marriage"
+            },
+            "type": "Marriage"
+          },
+          "object_type": "event",
+          "rank": 3,
+          "score": 2.5787421229814886
+        }
+      ],
+      "John Smith": [
+        {
+          "handle": "h_person_1",
+          "object": {
+            "birth_ref_index": 0,
+            "change": 1798053216,
+            "death_ref_index": -1,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_1",
+                "role": "Primary"
+              },
+              {
+                "private": false,
+                "ref": "h_event_2",
+                "role": "Primary"
+              }
+            ],
+            "family_list": [
+              "h_family_1"
+            ],
+            "gender": 1,
+            "gramps_id": "I0001",
+            "handle": "h_person_1",
+            "primary_name": {
+              "date": {
+                "calendar": 0,
+                "dateval": [
+                  0,
+                  0,
+                  0,
+                  false
+                ],
+                "modifier": 0,
+                "newyear": 0,
+                "quality": 0,
+                "sortval": 0,
+                "year": 0
+              },
+              "display_as": 0,
+              "first_name": "John",
+              "private": false,
+              "sort_as": 0,
+              "surname_list": [
+                {
+                  "origintype": "",
+                  "primary": true,
+                  "surname": "Smith"
+                }
+              ],
+              "type": "Birth Name"
+            },
+            "private": false,
+            "profile": {
+              "birth": {
+                "date": "1900-01-01",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Birth - Smith, John",
+                "type": "Birth"
+              },
+              "gramps_id": "I0001",
+              "handle": "h_person_1",
+              "name_display": "Smith, John",
+              "name_given": "John",
+              "name_surname": "Smith",
+              "sex": "M"
+            }
+          },
+          "object_type": "person",
+          "rank": 0,
+          "score": 4.444165045675402
+        },
+        {
+          "handle": "h_event_1",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                1,
+                1,
+                1900,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2415021,
+              "text": "1 JAN 1900",
+              "year": 1900
+            },
+            "gramps_id": "E0000",
+            "handle": "h_event_1",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "1900-01-01",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Birth - Smith, John",
+              "type": "Birth"
+            },
+            "type": "Birth"
+          },
+          "object_type": "event",
+          "rank": 1,
+          "score": 2.222082522837701
+        },
+        {
+          "handle": "h_event_2",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                0,
+                0,
+                0,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 0,
+              "year": 0
+            },
+            "gramps_id": "E0001",
+            "handle": "h_event_2",
+            "private": true,
+            "profile": {
+              "summary": "SecretPrivateEvent - Smith, John",
+              "type": "SecretPrivateEvent"
+            },
+            "type": "SecretPrivateEvent"
+          },
+          "object_type": "event",
+          "rank": 2,
+          "score": 2.222082522837701
+        },
+        {
+          "handle": "h_family_1",
+          "object": {
+            "change": 1798053216,
+            "child_ref_list": [
+              {
+                "frel": "Birth",
+                "mrel": "Birth",
+                "private": false,
+                "ref": "h_person_3"
+              },
+              {
+                "frel": "Birth",
+                "mrel": "Birth",
+                "private": false,
+                "ref": "h_person_5"
+              }
+            ],
+            "complete": 0,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_10",
+                "role": "Family"
+              }
+            ],
+            "father_handle": "h_person_1",
+            "gramps_id": "F0001",
+            "handle": "h_family_1",
+            "mother_handle": "h_person_2",
+            "private": false,
+            "profile": {
+              "children": [
+                {
+                  "birth": {
+                    "date": "1925-03-03",
+                    "summary": "Birth - Smith, Child",
+                    "type": "Birth"
+                  },
+                  "gramps_id": "I0003",
+                  "handle": "h_person_3",
+                  "name_display": "Smith, Child",
+                  "name_given": "Child",
+                  "name_surname": "Smith",
+                  "sex": "U"
+                },
+                {
+                  "birth": {
+                    "date": "2020-01-01",
+                    "place": "Boston",
+                    "place_name": "Boston",
+                    "summary": "Birth - Person, Living",
+                    "type": "Birth"
+                  },
+                  "gramps_id": "I0005",
+                  "handle": "h_person_5",
+                  "name_display": "Person, Living",
+                  "name_given": "Living",
+                  "name_surname": "Person",
+                  "sex": "U"
+                }
+              ],
+              "family_surname": "Smith",
+              "father": {
+                "birth": {
+                  "date": "1900-01-01",
+                  "place": "Boston",
+                  "place_name": "Boston",
+                  "summary": "Birth - Smith, John",
+                  "type": "Birth"
+                },
+                "gramps_id": "I0001",
+                "handle": "h_person_1",
+                "name_display": "Smith, John",
+                "name_given": "John",
+                "name_surname": "Smith",
+                "sex": "M"
+              },
+              "gramps_id": "F0001",
+              "handle": "h_family_1",
+              "marriage": {
+                "date": "1920-01-01",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Marriage - Smith, John and Doe, Jane",
+                "type": "Marriage"
+              },
+              "mother": {
+                "birth": {
+                  "date": "1902-02-02",
+                  "place": "Boston",
+                  "place_name": "Boston",
+                  "summary": "Birth - Doe, Jane",
+                  "type": "Birth"
+                },
+                "gramps_id": "I0002",
+                "handle": "h_person_2",
+                "name_display": "Doe, Jane",
+                "name_given": "Jane",
+                "name_surname": "Doe",
+                "sex": "F"
+              },
+              "relationship": "Married"
+            },
+            "type": "Married"
+          },
+          "object_type": "family",
+          "rank": 3,
+          "score": 2.222082522837701
+        },
+        {
+          "handle": "h_event_10",
+          "object": {
+            "change": 1798053216,
+            "citation_list": [
+              "h_citation_3"
+            ],
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                1,
+                1,
+                1920,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2422325,
+              "text": "1 JAN 1920",
+              "year": 1920
+            },
+            "gramps_id": "E0009",
+            "handle": "h_event_10",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "1920-01-01",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Marriage - Smith, John and Doe, Jane",
+              "type": "Marriage"
+            },
+            "type": "Marriage"
+          },
+          "object_type": "event",
+          "rank": 4,
+          "score": 2.222082522837701
+        }
+      ],
+      "Living Person": [
+        {
+          "handle": "h_person_5",
+          "object": {
+            "birth_ref_index": 0,
+            "change": 1798053216,
+            "death_ref_index": -1,
+            "event_ref_list": [
+              {
+                "private": false,
+                "ref": "h_event_8",
+                "role": "Primary"
+              },
+              {
+                "private": false,
+                "ref": "h_event_9",
+                "role": "Primary"
+              }
+            ],
+            "gender": 2,
+            "gramps_id": "I0005",
+            "handle": "h_person_5",
+            "parent_family_list": [
+              "h_family_1"
+            ],
+            "primary_name": {
+              "date": {
+                "calendar": 0,
+                "dateval": [
+                  0,
+                  0,
+                  0,
+                  false
+                ],
+                "modifier": 0,
+                "newyear": 0,
+                "quality": 0,
+                "sortval": 0,
+                "year": 0
+              },
+              "display_as": 0,
+              "first_name": "Living",
+              "private": false,
+              "sort_as": 0,
+              "surname_list": [
+                {
+                  "origintype": "",
+                  "primary": true,
+                  "surname": "Person"
+                }
+              ],
+              "type": "Birth Name"
+            },
+            "private": false,
+            "profile": {
+              "birth": {
+                "date": "2020-01-01",
+                "place": "Boston",
+                "place_name": "Boston",
+                "summary": "Birth - Person, Living",
+                "type": "Birth"
+              },
+              "gramps_id": "I0005",
+              "handle": "h_person_5",
+              "name_display": "Person, Living",
+              "name_given": "Living",
+              "name_surname": "Person",
+              "sex": "U"
+            }
+          },
+          "object_type": "person",
+          "rank": 0,
+          "score": 4.444165045675402
+        },
+        {
+          "handle": "h_event_8",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                1,
+                1,
+                2020,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 2458850,
+              "text": "1 JAN 2020",
+              "year": 2020
+            },
+            "gramps_id": "E0007",
+            "handle": "h_event_8",
+            "place": "h_place_1",
+            "private": false,
+            "profile": {
+              "date": "2020-01-01",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Birth - Person, Living",
+              "type": "Birth"
+            },
+            "type": "Birth"
+          },
+          "object_type": "event",
+          "rank": 1,
+          "score": 2.222082522837701
+        },
+        {
+          "handle": "h_event_9",
+          "object": {
+            "change": 1798053216,
+            "date": {
+              "calendar": 0,
+              "dateval": [
+                0,
+                0,
+                0,
+                false
+              ],
+              "modifier": 0,
+              "newyear": 0,
+              "quality": 0,
+              "sortval": 0,
+              "year": 0
+            },
+            "gramps_id": "E0008",
+            "handle": "h_event_9",
+            "private": true,
+            "profile": {
+              "summary": "SecretPrivateLivingEvent - Person, Living",
+              "type": "SecretPrivateLivingEvent"
+            },
+            "type": "SecretPrivateLivingEvent"
+          },
+          "object_type": "event",
+          "rank": 2,
+          "score": 2.222082522837701
+        }
+      ]
+    },
+    "timelines": {
+      "h_person_1": [
+        {
+          "age": "0 days",
+          "date": "1900-01-01",
+          "gramps_id": "E0000",
+          "handle": "h_event_1",
+          "label": "Birth",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        },
+        {
+          "age": "2 years",
+          "date": "1902-02-02",
+          "gramps_id": "E0002",
+          "handle": "h_event_3",
+          "label": "Birth (Wife)",
+          "person": {
+            "age": "0 days",
+            "birth": {
+              "date": "1902-02-02",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Birth - Doe, Jane",
+              "type": "Birth"
+            },
+            "gramps_id": "I0002",
+            "handle": "h_person_2",
+            "name_display": "Doe, Jane",
+            "name_given": "Jane",
+            "name_surname": "Doe",
+            "relationship": "wife",
+            "sex": "F"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        },
+        {
+          "age": "20 years",
+          "date": "1920-01-01",
+          "gramps_id": "E0009",
+          "handle": "h_event_10",
+          "label": "Marriage",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Family",
+          "type": "Marriage"
+        },
+        {
+          "age": "25 years",
+          "date": "1925-03-03",
+          "gramps_id": "E0003",
+          "handle": "h_event_4",
+          "label": "Birth (First Descendant)",
+          "person": {
+            "age": "0 days",
+            "birth": {
+              "date": "1925-03-03",
+              "summary": "Birth - Smith, Child",
+              "type": "Birth"
+            },
+            "gramps_id": "I0003",
+            "handle": "h_person_3",
+            "name_display": "Smith, Child",
+            "name_given": "Child",
+            "name_surname": "Smith",
+            "relationship": "first descendant",
+            "sex": "U"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        }
+      ],
+      "h_person_2": [
+        {
+          "age": "0 days",
+          "date": "1902-02-02",
+          "gramps_id": "E0002",
+          "handle": "h_event_3",
+          "label": "Birth",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        },
+        {
+          "age": "17 years",
+          "date": "1920-01-01",
+          "gramps_id": "E0009",
+          "handle": "h_event_10",
+          "label": "Marriage",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Family",
+          "type": "Marriage"
+        },
+        {
+          "age": "23 years",
+          "date": "1925-03-03",
+          "gramps_id": "E0003",
+          "handle": "h_event_4",
+          "label": "Birth (First Descendant)",
+          "person": {
+            "age": "0 days",
+            "birth": {
+              "date": "1925-03-03",
+              "summary": "Birth - Smith, Child",
+              "type": "Birth"
+            },
+            "gramps_id": "I0003",
+            "handle": "h_person_3",
+            "name_display": "Smith, Child",
+            "name_given": "Child",
+            "name_surname": "Smith",
+            "relationship": "first descendant",
+            "sex": "U"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        }
+      ],
+      "h_person_3": [
+        {
+          "age": "0 days",
+          "date": "1925-03-03",
+          "gramps_id": "E0003",
+          "handle": "h_event_4",
+          "label": "Birth",
+          "person": {
+            "relationship": "self"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        },
+        {
+          "age": "94 years",
+          "date": "2020-01-01",
+          "gramps_id": "E0007",
+          "handle": "h_event_8",
+          "label": "Birth (Sibling)",
+          "person": {
+            "age": "0 days",
+            "birth": {
+              "date": "2020-01-01",
+              "place": "Boston",
+              "place_name": "Boston",
+              "summary": "Birth - Person, Living",
+              "type": "Birth"
+            },
+            "gramps_id": "I0005",
+            "handle": "h_person_5",
+            "name_display": "Person, Living",
+            "name_given": "Living",
+            "name_surname": "Person",
+            "relationship": "sibling",
+            "sex": "U"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        }
+      ],
+      "h_person_4": [
+        {
+          "age": "0 days",
+          "date": "1900-01-01",
+          "gramps_id": "E0004",
+          "handle": "h_event_5",
+          "label": "Birth",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        },
+        {
+          "age": "unknown",
+          "date": "1901-02-02",
+          "gramps_id": "E0005",
+          "handle": "h_event_6",
+          "label": "Birth",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Cambridge",
+            "gramps_id": "P0001",
+            "handle": "h_place_2",
+            "name": "Cambridge",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        },
+        {
+          "age": "70 years",
+          "date": "1970-03-03",
+          "gramps_id": "E0006",
+          "handle": "h_event_7",
+          "label": "Death",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Death"
+        }
+      ],
+      "h_person_5": [
+        {
+          "age": "0 days",
+          "date": "2020-01-01",
+          "gramps_id": "E0007",
+          "handle": "h_event_8",
+          "label": "Birth",
+          "person": {
+            "relationship": "self"
+          },
+          "place": {
+            "display_name": "Boston",
+            "gramps_id": "P0000",
+            "handle": "h_place_1",
+            "name": "Boston",
+            "type": "Unknown"
+          },
+          "role": "Primary",
+          "type": "Birth"
+        }
+      ]
+    }
+  },
+  "living": {
+    "h_person_1": false,
+    "h_person_2": false,
+    "h_person_3": true,
+    "h_person_4": false,
+    "h_person_5": true
+  },
+  "objects": {
+    "citation": [
+      {
+        "confidence": 2,
+        "gramps_id": "C0000",
+        "handle": "h_citation_1",
+        "page": "1",
+        "private": false,
+        "source_handle": "h_source_1"
+      },
+      {
+        "confidence": 2,
+        "gramps_id": "C0001",
+        "handle": "h_citation_2",
+        "page": "2",
+        "private": false,
+        "source_handle": "h_source_2"
+      },
+      {
+        "confidence": 2,
+        "gramps_id": "C0002",
+        "handle": "h_citation_3",
+        "page": "4",
+        "private": false,
+        "source_handle": "h_source_1"
+      }
+    ],
+    "event": [
+      {
+        "date": {
+          "dateval": [
+            1,
+            1,
+            1900,
+            false
+          ],
+          "text": "1 JAN 1900"
+        },
+        "gramps_id": "E0000",
+        "handle": "h_event_1",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            0,
+            0,
+            0,
+            false
+          ]
+        },
+        "gramps_id": "E0001",
+        "handle": "h_event_2",
+        "private": true,
+        "type": "SecretPrivateEvent"
+      },
+      {
+        "date": {
+          "dateval": [
+            2,
+            2,
+            1902,
+            false
+          ],
+          "text": "2 FEB 1902"
+        },
+        "gramps_id": "E0002",
+        "handle": "h_event_3",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            3,
+            3,
+            1925,
+            false
+          ],
+          "text": "3 MAR 1925"
+        },
+        "gramps_id": "E0003",
+        "handle": "h_event_4",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "citation_list": [
+          "h_citation_1"
+        ],
+        "date": {
+          "dateval": [
+            1,
+            1,
+            1900,
+            false
+          ],
+          "text": "1 JAN 1900"
+        },
+        "gramps_id": "E0004",
+        "handle": "h_event_5",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "citation_list": [
+          "h_citation_2"
+        ],
+        "date": {
+          "dateval": [
+            2,
+            2,
+            1901,
+            false
+          ],
+          "text": "2 FEB 1901"
+        },
+        "gramps_id": "E0005",
+        "handle": "h_event_6",
+        "place": "h_place_2",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            3,
+            3,
+            1970,
+            false
+          ],
+          "text": "3 MAR 1970"
+        },
+        "gramps_id": "E0006",
+        "handle": "h_event_7",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Death"
+      },
+      {
+        "date": {
+          "dateval": [
+            1,
+            1,
+            2020,
+            false
+          ],
+          "text": "1 JAN 2020"
+        },
+        "gramps_id": "E0007",
+        "handle": "h_event_8",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            0,
+            0,
+            0,
+            false
+          ]
+        },
+        "gramps_id": "E0008",
+        "handle": "h_event_9",
+        "private": true,
+        "type": "SecretPrivateLivingEvent"
+      },
+      {
+        "citation_list": [
+          "h_citation_3"
+        ],
+        "date": {
+          "dateval": [
+            1,
+            1,
+            1920,
+            false
+          ],
+          "text": "1 JAN 1920"
+        },
+        "gramps_id": "E0009",
+        "handle": "h_event_10",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Marriage"
+      }
+    ],
+    "family": [
+      {
+        "child_ref_list": [
+          {
+            "ref": "h_person_3"
+          },
+          {
+            "ref": "h_person_5"
+          }
+        ],
+        "event_ref_list": [
+          {
+            "ref": "h_event_10",
+            "role": "Family"
+          }
+        ],
+        "father_handle": "h_person_1",
+        "gramps_id": "F0001",
+        "handle": "h_family_1",
+        "mother_handle": "h_person_2",
+        "private": false,
+        "type": "Married"
+      }
+    ],
+    "media": [],
+    "note": [
+      {
+        "gramps_id": "N0000",
+        "handle": "h_note_1",
+        "private": false,
+        "text": {
+          "string": "Evidence note"
+        },
+        "type": "Person Note"
+      }
+    ],
+    "person": [
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_1",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_2",
+            "role": "Primary"
+          }
+        ],
+        "family_list": [
+          "h_family_1"
+        ],
+        "gender": 1,
+        "gramps_id": "I0001",
+        "handle": "h_person_1",
+        "primary_name": {
+          "first_name": "John",
+          "surname_list": [
+            {
+              "surname": "Smith"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_3",
+            "role": "Primary"
+          }
+        ],
+        "family_list": [
+          "h_family_1"
+        ],
+        "gender": 0,
+        "gramps_id": "I0002",
+        "handle": "h_person_2",
+        "primary_name": {
+          "first_name": "Jane",
+          "surname_list": [
+            {
+              "surname": "Doe"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_4",
+            "role": "Primary"
+          }
+        ],
+        "gender": 2,
+        "gramps_id": "I0003",
+        "handle": "h_person_3",
+        "parent_family_list": [
+          "h_family_1"
+        ],
+        "primary_name": {
+          "first_name": "Child",
+          "surname_list": [
+            {
+              "surname": "Smith"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_5",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_6",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_7",
+            "role": "Primary"
+          }
+        ],
+        "gender": 2,
+        "gramps_id": "I0004",
+        "handle": "h_person_4",
+        "note_list": [
+          "h_note_1"
+        ],
+        "primary_name": {
+          "first_name": "Evidence",
+          "surname_list": [
+            {
+              "surname": "Person"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_8",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_9",
+            "role": "Primary"
+          }
+        ],
+        "gender": 2,
+        "gramps_id": "I0005",
+        "handle": "h_person_5",
+        "parent_family_list": [
+          "h_family_1"
+        ],
+        "primary_name": {
+          "first_name": "Living",
+          "surname_list": [
+            {
+              "surname": "Person"
+            }
+          ]
+        },
+        "private": false
+      }
+    ],
+    "place": [
+      {
+        "gramps_id": "P0000",
+        "handle": "h_place_1",
+        "name": {
+          "value": "Boston"
+        },
+        "place_type": "Unknown",
+        "private": false
+      },
+      {
+        "gramps_id": "P0001",
+        "handle": "h_place_2",
+        "name": {
+          "value": "Cambridge"
+        },
+        "place_type": "Unknown",
+        "private": false
+      }
+    ],
+    "repository": [],
+    "source": [
+      {
+        "author": "A. Author",
+        "gramps_id": "S0001",
+        "handle": "h_source_1",
+        "private": false,
+        "pubinfo": "Boston, 1900",
+        "title": "Parish Register"
+      },
+      {
+        "gramps_id": "S0002",
+        "handle": "h_source_2",
+        "private": false,
+        "title": "Family Bible"
+      }
+    ],
+    "tag": []
+  },
+  "raw_objects": {
+    "citation": [
+      {
+        "confidence": 2,
+        "gramps_id": "C0000",
+        "handle": "h_citation_1",
+        "page": "1",
+        "private": false,
+        "source_handle": "h_source_1"
+      },
+      {
+        "confidence": 2,
+        "gramps_id": "C0001",
+        "handle": "h_citation_2",
+        "page": "2",
+        "private": false,
+        "source_handle": "h_source_2"
+      },
+      {
+        "confidence": 2,
+        "gramps_id": "C0002",
+        "handle": "h_citation_3",
+        "page": "4",
+        "private": false,
+        "source_handle": "h_source_1"
+      }
+    ],
+    "event": [
+      {
+        "date": {
+          "dateval": [
+            1,
+            1,
+            1900,
+            false
+          ],
+          "text": "1 JAN 1900"
+        },
+        "gramps_id": "E0000",
+        "handle": "h_event_1",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            0,
+            0,
+            0,
+            false
+          ]
+        },
+        "gramps_id": "E0001",
+        "handle": "h_event_2",
+        "private": true,
+        "type": "SecretPrivateEvent"
+      },
+      {
+        "date": {
+          "dateval": [
+            2,
+            2,
+            1902,
+            false
+          ],
+          "text": "2 FEB 1902"
+        },
+        "gramps_id": "E0002",
+        "handle": "h_event_3",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            3,
+            3,
+            1925,
+            false
+          ],
+          "text": "3 MAR 1925"
+        },
+        "gramps_id": "E0003",
+        "handle": "h_event_4",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "citation_list": [
+          "h_citation_1"
+        ],
+        "date": {
+          "dateval": [
+            1,
+            1,
+            1900,
+            false
+          ],
+          "text": "1 JAN 1900"
+        },
+        "gramps_id": "E0004",
+        "handle": "h_event_5",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "citation_list": [
+          "h_citation_2"
+        ],
+        "date": {
+          "dateval": [
+            2,
+            2,
+            1901,
+            false
+          ],
+          "text": "2 FEB 1901"
+        },
+        "gramps_id": "E0005",
+        "handle": "h_event_6",
+        "place": "h_place_2",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            3,
+            3,
+            1970,
+            false
+          ],
+          "text": "3 MAR 1970"
+        },
+        "gramps_id": "E0006",
+        "handle": "h_event_7",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Death"
+      },
+      {
+        "date": {
+          "dateval": [
+            1,
+            1,
+            2020,
+            false
+          ],
+          "text": "1 JAN 2020"
+        },
+        "gramps_id": "E0007",
+        "handle": "h_event_8",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Birth"
+      },
+      {
+        "date": {
+          "dateval": [
+            0,
+            0,
+            0,
+            false
+          ]
+        },
+        "gramps_id": "E0008",
+        "handle": "h_event_9",
+        "private": true,
+        "type": "SecretPrivateLivingEvent"
+      },
+      {
+        "citation_list": [
+          "h_citation_3"
+        ],
+        "date": {
+          "dateval": [
+            1,
+            1,
+            1920,
+            false
+          ],
+          "text": "1 JAN 1920"
+        },
+        "gramps_id": "E0009",
+        "handle": "h_event_10",
+        "place": "h_place_1",
+        "private": false,
+        "type": "Marriage"
+      }
+    ],
+    "family": [
+      {
+        "child_ref_list": [
+          {
+            "ref": "h_person_3"
+          },
+          {
+            "ref": "h_person_5"
+          }
+        ],
+        "event_ref_list": [
+          {
+            "ref": "h_event_10",
+            "role": "Family"
+          }
+        ],
+        "father_handle": "h_person_1",
+        "gramps_id": "F0001",
+        "handle": "h_family_1",
+        "mother_handle": "h_person_2",
+        "private": false,
+        "type": "Married"
+      }
+    ],
+    "media": [],
+    "note": [
+      {
+        "gramps_id": "N0000",
+        "handle": "h_note_1",
+        "private": false,
+        "text": {
+          "string": "Evidence note"
+        },
+        "type": "Person Note"
+      }
+    ],
+    "person": [
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_1",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_2",
+            "role": "Primary"
+          }
+        ],
+        "family_list": [
+          "h_family_1"
+        ],
+        "gender": 1,
+        "gramps_id": "I0001",
+        "handle": "h_person_1",
+        "primary_name": {
+          "first_name": "John",
+          "surname_list": [
+            {
+              "surname": "Smith"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_3",
+            "role": "Primary"
+          }
+        ],
+        "family_list": [
+          "h_family_1"
+        ],
+        "gender": 0,
+        "gramps_id": "I0002",
+        "handle": "h_person_2",
+        "primary_name": {
+          "first_name": "Jane",
+          "surname_list": [
+            {
+              "surname": "Doe"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_4",
+            "role": "Primary"
+          }
+        ],
+        "gender": 2,
+        "gramps_id": "I0003",
+        "handle": "h_person_3",
+        "parent_family_list": [
+          "h_family_1"
+        ],
+        "primary_name": {
+          "first_name": "Child",
+          "surname_list": [
+            {
+              "surname": "Smith"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_5",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_6",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_7",
+            "role": "Primary"
+          }
+        ],
+        "gender": 2,
+        "gramps_id": "I0004",
+        "handle": "h_person_4",
+        "note_list": [
+          "h_note_1"
+        ],
+        "primary_name": {
+          "first_name": "Evidence",
+          "surname_list": [
+            {
+              "surname": "Person"
+            }
+          ]
+        },
+        "private": false
+      },
+      {
+        "event_ref_list": [
+          {
+            "ref": "h_event_8",
+            "role": "Primary"
+          },
+          {
+            "ref": "h_event_9",
+            "role": "Primary"
+          }
+        ],
+        "gender": 2,
+        "gramps_id": "I0005",
+        "handle": "h_person_5",
+        "parent_family_list": [
+          "h_family_1"
+        ],
+        "primary_name": {
+          "first_name": "Living",
+          "surname_list": [
+            {
+              "surname": "Person"
+            }
+          ]
+        },
+        "private": false
+      }
+    ],
+    "place": [
+      {
+        "gramps_id": "P0000",
+        "handle": "h_place_1",
+        "name": {
+          "value": "Boston"
+        },
+        "place_type": "Unknown",
+        "private": false
+      },
+      {
+        "gramps_id": "P0001",
+        "handle": "h_place_2",
+        "name": {
+          "value": "Cambridge"
+        },
+        "place_type": "Unknown",
+        "private": false
+      }
+    ],
+    "repository": [],
+    "source": [
+      {
+        "author": "A. Author",
+        "gramps_id": "S0001",
+        "handle": "h_source_1",
+        "private": false,
+        "pubinfo": "Boston, 1900",
+        "title": "Parish Register"
+      },
+      {
+        "gramps_id": "S0002",
+        "handle": "h_source_2",
+        "private": false,
+        "title": "Family Bible"
+      }
+    ],
+    "tag": []
+  },
+  "schema_version": 1,
+  "source": "tests/fixtures/integration.ged",
+  "source_sha256": "57da7a481bea2a2c8a3d5c6663aa3a9e5b2cc53d5d3c41932b69aeb78ed6803d"
+}

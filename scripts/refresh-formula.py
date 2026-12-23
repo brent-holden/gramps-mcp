@@ -72,6 +72,62 @@ def pyproject_version() -> str:
     return str(data["project"]["version"])
 
 
+def sdist_from_metadata(metadata: object, version: str) -> tuple[str, str]:
+    """Return the verified (url, sha256) for the release's sdist.
+
+    PyPI JSON is external input: validate the version, URL, and digest before
+    letting them rewrite the formula.
+    """
+
+    if not isinstance(metadata, dict):
+        raise SystemExit("ERROR: PyPI metadata is not a JSON object")
+    info = metadata.get("info")
+    if isinstance(info, dict):
+        published_name = info.get("name")
+        if published_name is not None and str(published_name) != "gramps-web-mcp":
+            raise SystemExit(
+                f"ERROR: PyPI metadata is for {published_name!r}, not "
+                "'gramps-web-mcp'"
+            )
+        published_version = info.get("version")
+        if published_version is not None and str(published_version) != version:
+            raise SystemExit(
+                f"ERROR: PyPI metadata version {published_version!r} does not "
+                f"match requested version {version!r}"
+            )
+    urls = metadata.get("urls")
+    if not isinstance(urls, list):
+        raise SystemExit("ERROR: PyPI metadata is missing the urls list")
+    sdists = [
+        item
+        for item in urls
+        if isinstance(item, dict) and item.get("packagetype") == "sdist"
+    ]
+    if len(sdists) != 1:
+        raise SystemExit(
+            f"ERROR: expected one sdist for gramps-web-mcp {version} on PyPI, "
+            f"found {len(sdists)}"
+        )
+    sdist = sdists[0]
+    url = sdist.get("url")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        raise SystemExit(f"ERROR: PyPI sdist URL is not HTTPS: {url!r}")
+    expected_name = f"gramps_web_mcp-{version}.tar.gz"
+    if url.rsplit("/", 1)[-1] != expected_name:
+        raise SystemExit(
+            f"ERROR: PyPI sdist URL must end with {expected_name}: {url!r}"
+        )
+    digests = sdist.get("digests")
+    expected_sha = digests.get("sha256") if isinstance(digests, dict) else None
+    if not isinstance(expected_sha, str) or re.fullmatch(
+        r"[0-9a-f]{64}", expected_sha
+    ) is None:
+        raise SystemExit(
+            f"ERROR: PyPI sdist has no valid sha256 digest: {expected_sha!r}"
+        )
+    return url, expected_sha
+
+
 def set_github_output(name: str, value: str) -> None:
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
@@ -146,19 +202,7 @@ def main() -> int:
             delay=args.retry_delay,
         )
     )
-    sdists = [
-        item
-        for item in metadata.get("urls", [])
-        if item.get("packagetype") == "sdist"
-    ]
-    if len(sdists) != 1:
-        raise SystemExit(
-            f"ERROR: expected one sdist for gramps-web-mcp {version} on PyPI, "
-            f"found {len(sdists)}"
-        )
-    sdist = sdists[0]
-    url = sdist["url"]
-    expected_sha = sdist["digests"]["sha256"]
+    url, expected_sha = sdist_from_metadata(metadata, version)
 
     log(f"Downloading {url}")
     payload = fetch(

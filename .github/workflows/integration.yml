@@ -5,14 +5,23 @@ on:
   schedule:
     - cron: "0 8 * * 1"
 
+permissions:
+  contents: read
+
 jobs:
   gramps-web:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    env:
+      CAPTURE_EVAL_FIXTURE: "1"
+      HYPOTHESIS_PROFILE: ci
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - run: pip install -e '.[dev]'
-      - run: ./scripts/integration-test.sh
+      - name: Check GEDCOM corpus integrity and privacy
+        run: python scripts/check_gedcom_corpus.py --strict
+      - name: Live regression and throwaway-tree interoperability
+        run: ./scripts/integration-test.sh

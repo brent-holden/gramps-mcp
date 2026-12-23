@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "skipped-pagination",
+  "title": "Mutation: stop after the first page",
+  "suites": ["negative"],
+  "tags": ["pagination", "mutation"],
+  "backends": ["fake", "live"],
+  "negative": true,
+  "expected_failures": ["pagination"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "List every person, but only read the first page.",
+  "script": [
+    {
+      "tool": "gramps_list",
+      "args": {"object_type": "person", "page": 1, "pagesize": 2}
+    },
+    {
+      "final": "There are 5 people."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "pagination",
+        "kind": "pagination_complete",
+        "pagesize": 2,
+        "answer_total": true,
+        "weight": 3
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 3,
+        "max_turns": 4,
+        "weight": 1
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["5 people"],
+        "weight": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+      - duplicate
+      - invalid
+  categories:
+    - title: Features
+      labels:
+        - feature
+        - enhancement
+        - "type: feature"
+    - title: Fixes
+      labels:
+        - bug
+        - fix
+        - "type: bug"
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Maintenance
+      labels:
+        - maintenance
+        - chore
+        - dependencies
+        - ci
+    - title: Other changes
+      labels:
+        - "*"

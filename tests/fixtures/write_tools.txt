@@ -24,6 +24,7 @@ gramps_delete_backup
 gramps_delete_custom_filter
 gramps_delete_object
 gramps_delete_objects_by_handle
+gramps_discard_write_batch
 gramps_edit_objects_by_handle
 gramps_import_file
 gramps_link_family
@@ -31,6 +32,7 @@ gramps_merge_objects
 gramps_merge_records
 gramps_migrate_tree
 gramps_ocr_media
+gramps_recover_write_batch
 gramps_reindex_search
 gramps_repair_tree
 gramps_restore_backup
@@ -43,6 +45,7 @@ gramps_set_tree_config
 gramps_set_tree_enabled
 gramps_undo_diff
 gramps_undo_transaction
+gramps_undo_write_batch
 gramps_update_citation
 gramps_update_event
 gramps_update_family

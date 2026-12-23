@@ -1,0 +1,47 @@
+{
+  "citations": [],
+  "events": [],
+  "families": [],
+  "media": [],
+  "notes": [],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [],
+      "families": [],
+      "gender": 2,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "José",
+        "nick": "",
+        "private": false,
+        "suffix": "Đ́ukasz",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Peą"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [],
+  "repositories": [],
+  "sources": []
+}

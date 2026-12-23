@@ -1,6 +1,7 @@
 name: packaging
 
 on:
+  workflow_dispatch:
   push:
     paths:
       - "Formula/**"
@@ -14,6 +15,11 @@ on:
       - "scripts/build-mcpb.sh"
       - "scripts/check-packaging.py"
       - "scripts/refresh-formula.py"
+      - "scripts/smoke-stdio.py"
+      - "scripts/mcp_smoke.py"
+      - "scripts/bump-version.py"
+      - "hermes/**"
+      - "tests/fixtures/**"
       - ".github/workflows/packaging.yml"
       - ".github/workflows/release.yml"
   pull_request:
@@ -29,6 +35,11 @@ on:
       - "scripts/build-mcpb.sh"
       - "scripts/check-packaging.py"
       - "scripts/refresh-formula.py"
+      - "scripts/smoke-stdio.py"
+      - "scripts/mcp_smoke.py"
+      - "scripts/bump-version.py"
+      - "hermes/**"
+      - "tests/fixtures/**"
       - ".github/workflows/packaging.yml"
       - ".github/workflows/release.yml"
 
@@ -38,6 +49,7 @@ permissions:
 jobs:
   metadata:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -62,6 +74,27 @@ jobs:
           /tmp/gramps-wheel-venv/bin/pip install "dist/gramps_web_mcp-${VERSION}-py3-none-any.whl"
           /tmp/gramps-wheel-venv/bin/gramps-mcp --help >/dev/null
           /tmp/gramps-wheel-venv/bin/gramps-mcp-doctor --help >/dev/null
+      - name: Smoke-test the wheel over MCP stdio
+        run: |
+          set -euo pipefail
+          smoke=(/tmp/gramps-wheel-venv/bin/python scripts/smoke-stdio.py)
+          server=(/tmp/gramps-wheel-venv/bin/gramps-mcp)
+          "${smoke[@]}" --expect read -- "${server[@]}"
+          "${smoke[@]}" --expect write \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            -- "${server[@]}"
+          "${smoke[@]}" --expect admin \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            --env GRAMPS_MCP_ENABLE_ADMIN=true \
+            -- "${server[@]}"
+      - name: Upload wheel and sdist artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: python-dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
 
   homebrew:
     runs-on: ubuntu-latest
@@ -126,6 +159,7 @@ jobs:
 
   mcpb:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -149,6 +183,39 @@ jobs:
           unzip -q "dist/gramps-mcp-${VERSION}.mcpb" -d /tmp/mcpb-smoke
           uv run --directory /tmp/mcpb-smoke gramps-mcp --help >/dev/null
           uv run --directory /tmp/mcpb-smoke gramps-mcp-doctor --help >/dev/null
+      - name: Smoke-test the extracted bundle over MCP stdio
+        run: |
+          set -euo pipefail
+          smoke=(uv run --directory /tmp/mcpb-smoke python "$GITHUB_WORKSPACE/scripts/smoke-stdio.py")
+          server=(uv run --directory /tmp/mcpb-smoke gramps-mcp)
+          "${smoke[@]}" --expect read -- "${server[@]}"
+          "${smoke[@]}" --expect write \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            -- "${server[@]}"
+          "${smoke[@]}" --expect admin \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            --env GRAMPS_MCP_ENABLE_ADMIN=true \
+            -- "${server[@]}"
+      - name: MCP protocol smoke against the extracted bundle
+        run: |
+          set -euo pipefail
+          cp scripts/mcp_smoke.py /tmp/mcpb-smoke/mcp_smoke.py
+          uv run --directory /tmp/mcpb-smoke python /tmp/mcpb-smoke/mcp_smoke.py \
+            > /tmp/mcpb-mcp-smoke.json
+          python3 - <<'PY'
+          import json
+          with open("/tmp/mcpb-mcp-smoke.json", encoding="utf-8") as handle:
+              payload = json.load(handle)
+          assert payload["tool_count"] >= 1, payload
+          assert payload["is_error"] is False, payload
+          assert payload["protocol_version"], payload
+          PY
+      - name: Upload MCPB artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mcpb
+          path: dist/*.mcpb
+          if-no-files-found: error
 
   docker:
     runs-on: ubuntu-latest
@@ -175,6 +242,50 @@ jobs:
           done
           docker logs gramps-mcp-test
           exit 1
+      - name: MCP protocol smoke against the container
+        run: |
+          set -euo pipefail
+          docker cp scripts/mcp_smoke.py gramps-mcp-test:/tmp/mcp_smoke.py
+          docker exec gramps-mcp-test \
+            python /tmp/mcp_smoke.py \
+            --transport streamable-http \
+            --url http://127.0.0.1:8000/mcp \
+            > /tmp/docker-mcp-smoke.json
+          python3 - <<'PY'
+          import json
+          with open("/tmp/docker-mcp-smoke.json", encoding="utf-8") as handle:
+              payload = json.load(handle)
+          assert payload["tool_count"] >= 1, payload
+          assert payload["is_error"] is False, payload
+          assert payload["protocol_version"], payload
+          PY
       - name: Remove test container
         if: always()
         run: docker rm -f gramps-mcp-test >/dev/null 2>&1 || true
+
+  hermes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install into a temp directory from this checkout
+        env:
+          GRAMPS_MCP_REPO: ${{ github.workspace }}
+          GRAMPS_MCP_REF: ${{ github.sha }}
+        run: ./hermes/install.sh /tmp/gramps-hermes-smoke
+      - name: Smoke-test the Hermes install over MCP stdio
+        run: |
+          set -euo pipefail
+          smoke=(/tmp/gramps-hermes-smoke/.venv/bin/python scripts/smoke-stdio.py)
+          server=(/tmp/gramps-hermes-smoke/.venv/bin/gramps-mcp)
+          "${smoke[@]}" --expect read -- "${server[@]}"
+          "${smoke[@]}" --expect write \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            -- "${server[@]}"
+          "${smoke[@]}" --expect admin \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            --env GRAMPS_MCP_ENABLE_ADMIN=true \
+            -- "${server[@]}"

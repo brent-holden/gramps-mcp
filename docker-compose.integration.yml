@@ -1,5 +1,9 @@
 x-gramps-env: &gramps-env
-  GRAMPSWEB_TREE: "Gramps Web"
+  # Multi-tree mode lets the interoperability suite create isolated,
+  # disposable trees through /api/trees/.  The integration script creates
+  # the regular test tree and a tree-scoped user explicitly.
+  GRAMPSWEB_TREE: "*"
+  GRAMPSWEB_MEDIA_PREFIX_TREE: "true"
   GRAMPSWEB_BASE_URL: "http://localhost:5001"
   GRAMPSWEB_SECRET_KEY: "integration-test-secret"
   GRAMPSWEB_USER_DB_URI: "sqlite:////app/persist/users/users.sqlite"

@@ -49,6 +49,18 @@ REVIEW_LOCAL_WRITE_TOOL_NAMES = {
 }
 REVIEW_WRITE_TOOL_NAMES = {"gramps_apply_proposal"}
 
+JOURNAL_READ_TOOL_NAMES = {
+    "gramps_list_write_batches",
+    "gramps_get_write_batch",
+    "gramps_check_write_batch",
+}
+JOURNAL_WRITE_TOOL_NAMES = {
+    "gramps_undo_write_batch",
+    "gramps_recover_write_batch",
+    "gramps_discard_write_batch",
+}
+JOURNAL_TOOL_NAMES = JOURNAL_READ_TOOL_NAMES | JOURNAL_WRITE_TOOL_NAMES
+
 DIFF_READ_TOOL_NAMES = {
     "gramps_list_diff_sessions",
     "gramps_get_diff_session",
@@ -118,6 +130,65 @@ CORE_TOOL_NAMES = {
     "gramps_get_capabilities",
 } | SEMANTIC_TOOL_NAMES
 
+# A small, genuinely read-only default surface. These tools are additive to
+# the existing category_for() result; selecting ``essential`` never removes
+# tools from another selected category.
+ESSENTIAL_TOOL_NAMES = {
+    "gramps_search",
+    "gramps_list",
+    "gramps_get",
+    "gramps_get_many",
+    "gramps_query",
+    "gramps_get_types",
+    "gramps_get_tree_stats",
+    "gramps_get_capabilities",
+    "gramps_get_relationship",
+    "gramps_get_person_timeline",
+    "gramps_get_ancestors",
+    "gramps_get_descendants",
+    "gramps_get_common_ancestors",
+    "gramps_get_recent_changes",
+    "gramps_get_person_evidence",
+    "gramps_get_proof_summary",
+    "gramps_get_person_briefing",
+    "gramps_get_family_group_sheet",
+    "gramps_get_source_backed_biography",
+    "gramps_suggest_research_questions",
+    "gramps_recommend_next_records",
+    "gramps_research_query",
+}
+
+# Discovery tools are registered unconditionally, independent of toolsets and
+# write/admin gates. They only read the local catalog and never call Gramps.
+DISCOVERY_TOOL_NAMES = {
+    "gramps_find_tools",
+    "gramps_describe_tool",
+}
+
+# Tools that mutate only local state (review/monitor/diff stores or the local
+# semantic index). They are not Gramps writes and do not require the write
+# gate, but the read-only default deliberately excludes them.
+LOCAL_WRITE_TOOL_NAMES = (
+    REVIEW_LOCAL_WRITE_TOOL_NAMES
+    | MONITOR_LOCAL_WRITE_TOOL_NAMES
+    | DIFF_LOCAL_WRITE_TOOL_NAMES
+    | {"gramps_semantic_index"}
+)
+
+KNOWN_TOOLSETS = frozenset(
+    {
+        "all",
+        "essential",
+        "core",
+        "research",
+        "media",
+        "writes",
+        "review",
+        "monitor",
+        "admin",
+    }
+)
+
 MEDIA_MARKERS = (
     "media",
     "ocr",
@@ -131,8 +202,16 @@ MEDIA_MARKERS = (
 def category_for(
     tool_name: str, extra_write_names: set[str] | frozenset[str]
 ) -> str:
+    """Return the primary legacy category for a tool.
+
+    This mapping is intentionally unchanged for compatibility. New additive
+    categories such as ``essential`` are exposed by :func:`categories_for`.
+    """
+
     if tool_name in ADMIN_TOOL_NAMES:
         return "admin"
+    if tool_name in JOURNAL_TOOL_NAMES:
+        return "writes"
     if tool_name in REVIEW_TOOL_NAMES:
         return "review"
     if tool_name in MONITOR_TOOL_NAMES:
@@ -146,6 +225,45 @@ def category_for(
     return "research"
 
 
+def is_write_tool(
+    tool_name: str,
+    extra_write_names: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether a tool modifies Gramps and therefore needs the write gate."""
+
+    return (
+        tool_name in BASE_WRITE_TOOL_NAMES
+        or tool_name in extra_write_names
+        or tool_name in REVIEW_WRITE_TOOL_NAMES
+        or tool_name in JOURNAL_WRITE_TOOL_NAMES
+    )
+
+
+def categories_for(
+    tool_name: str,
+    extra_write_names: set[str] | frozenset[str] = frozenset(),
+) -> frozenset[str]:
+    """Return every selectable category a tool belongs to.
+
+    ``essential`` and ``discovery`` are additive. Existing categories keep
+    their historical meaning, so explicit toolset selections behave exactly
+    as they did before the essential profile was introduced.
+    """
+
+    if tool_name in DISCOVERY_TOOL_NAMES:
+        return frozenset({"discovery"})
+    categories = {category_for(tool_name, extra_write_names)}
+    if tool_name in SEMANTIC_TOOL_NAMES:
+        categories.add("research")
+    if is_write_tool(tool_name, extra_write_names):
+        categories.add("writes")
+        if tool_name in ADMIN_TOOL_NAMES:
+            categories.add("admin")
+    if tool_name in ESSENTIAL_TOOL_NAMES:
+        categories.add("essential")
+    return frozenset(categories)
+
+
 def tool_enabled(
     tool_name: str,
     *,
@@ -156,11 +274,9 @@ def tool_enabled(
 ) -> bool:
     """Return whether a tool should be registered for this configuration."""
 
-    is_write = (
-        tool_name in BASE_WRITE_TOOL_NAMES
-        or tool_name in extra_write_names
-        or tool_name in REVIEW_WRITE_TOOL_NAMES
-    )
+    if tool_name in DISCOVERY_TOOL_NAMES:
+        return True
+    is_write = is_write_tool(tool_name, extra_write_names)
     if is_write:
         if not writes_enabled:
             return False
@@ -168,11 +284,4 @@ def tool_enabled(
             return False
     if "all" in toolsets:
         return True
-    categories = {category_for(tool_name, extra_write_names)}
-    if tool_name in SEMANTIC_TOOL_NAMES:
-        categories.add("research")
-    if is_write:
-        categories.add("writes")
-        if tool_name in ADMIN_TOOL_NAMES:
-            categories.add("admin")
-    return bool(categories & toolsets)
+    return bool(categories_for(tool_name, extra_write_names) & toolsets)

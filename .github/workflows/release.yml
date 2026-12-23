@@ -7,13 +7,34 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
 jobs:
-  verify:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[dev]'
+      - run: python -m gramps_mcp.tool_docs --check
+      - run: ruff check src tests
+      - run: mypy src/gramps_mcp --ignore-missing-imports
+      - run: pytest -q
+
+  verify:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       tag: ${{ steps.verify-tag.outputs.tag }}
+      version: ${{ steps.verify-tag.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -25,22 +46,27 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           python scripts/check-packaging.py --release-tag "$RELEASE_TAG"
-          printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\nversion=%s\n' "$RELEASE_TAG" "$version" >> "$GITHUB_OUTPUT"
 
   pypi:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Trusted publishing only: no PyPI token is stored. A missing/misconfigured
+    # publisher fails this job and skips pypi-smoke and formula; container and
+    # MCPB are independent and may still publish.
     permissions:
       contents: read
       id-token: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - name: Read package version
-        run: echo "VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
       - run: pip install build twine
       - run: python scripts/check-packaging.py
       - run: python -m build
@@ -51,6 +77,7 @@ jobs:
   container:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -68,7 +95,7 @@ jobs:
           tags: |
             type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
             type=raw,value=${{ needs.verify.outputs.tag }}
-            type=semver,pattern={{version}}
+            type=raw,value=${{ needs.verify.outputs.version }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -79,10 +106,12 @@ jobs:
   mcpb:
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     env:
       MCPB_CLI_VERSION: "2.1.2"
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -91,8 +120,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: Read package version
-        run: echo "VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
       - run: ./scripts/build-mcpb.sh
       - name: Configure MCPB signing
         id: signing
@@ -115,12 +142,7 @@ jobs:
             echo "::warning::Only one of MCPB_SIGNING_CERT/MCPB_SIGNING_KEY is configured; publishing an unsigned bundle."
             message="MCPB signing: unsigned (incomplete signing secrets)"
           fi
-          printf '%s\n' "$message" | tee dist/MCPB-SIGNING.txt
-          {
-            echo "### MCPB signing"
-            echo
-            echo "$message"
-          } >> "$GITHUB_STEP_SUMMARY"
+          printf 'message=%s\n' "$message" >> "$GITHUB_OUTPUT"
       - name: Sign MCPB bundle
         if: steps.signing.outputs.enabled == 'true'
         env:
@@ -161,8 +183,33 @@ jobs:
           grep -a -q 'MCPB_SIG_V1' "dist/gramps-mcp-${VERSION}.mcpb"
           grep -a -q 'MCPB_SIG_END' "dist/gramps-mcp-${VERSION}.mcpb"
           echo "MCPB signature block is present."
-      - name: Show MCPB bundle info
+      - name: Record MCPB signing outcome
+        if: always()
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          UNSIGNED_MESSAGE: ${{ steps.signing.outputs.message }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [[ "$SIGNING_ENABLED" == "true" && "${{ job.status }}" == "success" ]]; then
+            message="MCPB signing: signed (signature block verified)"
+          elif [[ "$SIGNING_ENABLED" == "true" ]]; then
+            message="MCPB signing: signing failed"
+          else
+            message="$UNSIGNED_MESSAGE"
+          fi
+          printf '%s\n' "$message" | tee dist/MCPB-SIGNING.txt
+          if [[ -f "dist/gramps-mcp-${VERSION}.mcpb" ]]; then
+            sha256sum "dist/gramps-mcp-${VERSION}.mcpb" | tee -a dist/MCPB-SIGNING.txt
+          fi
+          {
+            echo "### MCPB signing"
+            echo
+            echo "$message"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Show MCPB bundle info (non-gating)
         if: always() && hashFiles('dist/*.mcpb') != ''
+        continue-on-error: true
         run: npx --yes "@anthropic-ai/mcpb@${MCPB_CLI_VERSION}" info "dist/gramps-mcp-${VERSION}.mcpb"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -170,13 +217,200 @@ jobs:
             dist/*.mcpb
             dist/MCPB-SIGNING.txt
 
+  pypi-smoke:
+    needs: [verify, pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install the published distribution with retries
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/gramps-pypi-verify
+          installed=false
+          for attempt in $(seq 1 10); do
+            if /tmp/gramps-pypi-verify/bin/pip install --no-cache-dir "gramps-web-mcp==${VERSION}"; then
+              installed=true
+              break
+            fi
+            echo "PyPI install attempt ${attempt} failed; retrying"
+            sleep 15
+          done
+          if [[ "$installed" != true ]]; then
+            echo "Could not install gramps-web-mcp==${VERSION} from PyPI" >&2
+            exit 1
+          fi
+          /tmp/gramps-pypi-verify/bin/python -c 'import gramps_mcp, os; assert gramps_mcp.__version__ == os.environ["VERSION"], gramps_mcp.__version__'
+          /tmp/gramps-pypi-verify/bin/gramps-mcp --help >/dev/null
+          /tmp/gramps-pypi-verify/bin/gramps-mcp-doctor --help >/dev/null
+
+  ghcr-smoke:
+    needs: [verify, container]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      PRERELEASE: ${{ github.event.release.prerelease }}
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify tags and run the published image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/brent-holden/gramps-mcp"
+          digest_for() {
+            docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
+          }
+          expected=("$image:$VERSION" "$image:$TAG")
+          if [[ "$PRERELEASE" != "true" ]]; then
+            expected+=("$image:latest")
+          fi
+          verified=false
+          for attempt in $(seq 1 10); do
+            digests=()
+            ok=true
+            for ref in "${expected[@]}"; do
+              if digest="$(digest_for "$ref")"; then
+                digests+=("$digest")
+              else
+                ok=false
+                break
+              fi
+            done
+            if [[ "$ok" == true ]]; then
+              first="${digests[0]}"
+              for digest in "${digests[@]}"; do
+                if [[ "$digest" != "$first" ]]; then
+                  ok=false
+                  break
+                fi
+              done
+            fi
+            if [[ "$ok" == true ]]; then
+              verified=true
+              break
+            fi
+            echo "GHCR tag verification attempt ${attempt} failed; retrying"
+            sleep 15
+          done
+          if [[ "$verified" != true ]]; then
+            echo "GHCR tags did not resolve to one digest: ${expected[*]}" >&2
+            exit 1
+          fi
+          docker pull "$image:$VERSION"
+          docker run -d --name gramps-mcp-verify \
+            -e GRAMPS_API_URL=http://127.0.0.1:59999 \
+            -e GRAMPS_USERNAME=test \
+            -e GRAMPS_PASSWORD=test \
+            -p 127.0.0.1:18000:8000 \
+            "$image:$VERSION"
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18000/health >/tmp/gramps-health.json 2>/dev/null; then
+              cat /tmp/gramps-health.json
+              python3 -c 'import json; d=json.load(open("/tmp/gramps-health.json")); assert d.get("status") == "healthy", d'
+              docker rm -f gramps-mcp-verify >/dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs gramps-mcp-verify
+          docker rm -f gramps-mcp-verify >/dev/null 2>&1 || true
+          exit 1
+
+  mcpb-smoke:
+    needs: [verify, mcpb]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Download release assets with retries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mcpb-verify
+          downloaded=false
+          for attempt in $(seq 1 10); do
+            if gh release download "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern '*.mcpb' \
+              --pattern 'MCPB-SIGNING.txt' \
+              --dir /tmp/mcpb-verify; then
+              downloaded=true
+              break
+            fi
+            echo "Release asset download attempt ${attempt} failed; retrying"
+            sleep 10
+          done
+          if [[ "$downloaded" != true ]]; then
+            echo "Could not download MCPB release assets" >&2
+            exit 1
+          fi
+          cat /tmp/mcpb-verify/MCPB-SIGNING.txt
+      - name: Install uv
+        run: python -m pip install --quiet uv
+      - name: Validate the downloaded bundle
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mcpb-smoke
+          mkdir -p /tmp/mcpb-smoke
+          unzip -q "/tmp/mcpb-verify/gramps-mcp-${VERSION}.mcpb" -d /tmp/mcpb-smoke
+          npx --yes "@anthropic-ai/mcpb@2.1.2" validate /tmp/mcpb-smoke/manifest.json
+      - name: Show MCPB bundle info (non-gating)
+        continue-on-error: true
+        run: npx --yes "@anthropic-ai/mcpb@2.1.2" info "/tmp/mcpb-verify/gramps-mcp-${VERSION}.mcpb"
+      - name: Extract and run stdio smoke tests
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mcpb-smoke
+          mkdir -p /tmp/mcpb-smoke
+          unzip -q "/tmp/mcpb-verify/gramps-mcp-${VERSION}.mcpb" -d /tmp/mcpb-smoke
+          smoke=(
+            uv run --directory /tmp/mcpb-smoke
+            python "$GITHUB_WORKSPACE/scripts/smoke-stdio.py"
+          )
+          server=(uv run --directory /tmp/mcpb-smoke gramps-mcp)
+          "${smoke[@]}" --expect read -- "${server[@]}"
+          "${smoke[@]}" --expect write \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            -- "${server[@]}"
+          "${smoke[@]}" --expect admin \
+            --env GRAMPS_MCP_ENABLE_WRITES=true \
+            --env GRAMPS_MCP_ENABLE_ADMIN=true \
+            -- "${server[@]}"
+
   formula:
     needs: [verify, pypi]
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
       pull-requests: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -187,23 +421,23 @@ jobs:
           python-version: "3.12"
       - name: Refresh formula from the published PyPI sdist
         id: refresh
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -euo pipefail
-          version="${RELEASE_TAG#v}"
-          python scripts/refresh-formula.py --version "$version"
+        run: python scripts/refresh-formula.py --version "$VERSION"
       - uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # main
       - name: Verify formula URL and SHA with Homebrew
         run: |
           set -euo pipefail
           brew tap brent-holden/gramps-mcp "$GITHUB_WORKSPACE"
           brew fetch --formula brent-holden/gramps-mcp/gramps-web-mcp
+      - name: Build and test the refreshed formula
+        run: |
+          set -euo pipefail
+          brew install --build-from-source brent-holden/gramps-mcp/gramps-web-mcp
+          brew test brent-holden/gramps-mcp/gramps-web-mcp
       - name: Open formula refresh PR
         if: steps.refresh.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"

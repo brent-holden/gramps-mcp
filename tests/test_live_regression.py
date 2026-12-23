@@ -24,6 +24,13 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def _full_tool_surface(monkeypatch):
+    """Live regression exercises the full surface, not the essential default."""
+
+    monkeypatch.setenv("GRAMPS_MCP_TOOLSETS", "all")
+
+
 @pytest.mark.anyio
 async def test_read_surface_and_core_workflows():
     async with Client(build_server(enable_writes=False)) as client:
@@ -1831,3 +1838,497 @@ async def test_gedcom_full_mode_deletion_apply_and_undo(tmp_path, monkeypatch):
                     "gramps_delete_object",
                     {"object_type": object_type, "handle": handle, "confirm": True},
                 )
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_write_journal_idempotency_and_unified_undo(monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_CACHE_TTL", "0")
+    monkeypatch.setenv("GRAMPS_MCP_TREE_ID", "live-test-tree")
+    suffix = os.urandom(4).hex()
+    key = f"live-journal-{suffix}"
+    async with Client(build_server(enable_writes=True)) as client:
+        created = await client.call_tool(
+            "gramps_create_note",
+            {
+                "data": {"text": f"journal {suffix}", "type": "Research"},
+                "idempotency_key": key,
+            },
+        )
+        assert created.is_error is False, created.content
+        handle = created.structured_content["handle"]
+        batch_id = created.structured_content["write_batch_id"]
+        try:
+            replay = await client.call_tool(
+                "gramps_create_note",
+                {
+                    "data": {
+                        "text": f"journal {suffix}",
+                        "type": "Research",
+                    },
+                    "idempotency_key": key,
+                },
+            )
+            assert replay.is_error is False, replay.content
+            assert replay.structured_content["idempotent_replay"] is True
+            assert replay.structured_content["handle"] == handle
+            assert replay.structured_content["write_batch_id"] == batch_id
+
+            listed = await client.call_tool(
+                "gramps_list_write_batches", {"tool": "gramps_create_note"}
+            )
+            assert listed.is_error is False, listed.content
+            assert any(
+                item["id"] == batch_id
+                for item in listed.structured_content["batches"]
+            )
+            fetched = await client.call_tool(
+                "gramps_get_write_batch", {"batch_id": batch_id}
+            )
+            assert fetched.is_error is False, fetched.content
+            assert fetched.structured_content["batch"]["origin"] == "direct"
+            checked = await client.call_tool(
+                "gramps_check_write_batch", {"batch_id": batch_id}
+            )
+            assert checked.is_error is False, checked.content
+            assert checked.structured_content["undo_safe"] is True, (
+                checked.structured_content
+            )
+
+            preview = await client.call_tool(
+                "gramps_undo_write_batch",
+                {
+                    "batch_id": batch_id,
+                    "dry_run": True,
+                    "mode": "compensate",
+                    "force": True,
+                },
+            )
+            assert preview.is_error is False, preview.content
+            assert preview.structured_content["steps"]
+            undone = await client.call_tool(
+                "gramps_undo_write_batch",
+                {
+                    "batch_id": batch_id,
+                    "dry_run": False,
+                    "confirm": True,
+                    "mode": "compensate",
+                    "force": True,
+                },
+            )
+            assert undone.is_error is False, undone.content
+            assert undone.structured_content["status"] == "undone"
+            missing = await client.call_tool(
+                "gramps_get", {"object_type": "note", "handle": handle}
+            )
+            assert missing.is_error is True
+        finally:
+            await client.call_tool(
+                "gramps_delete_object",
+                {
+                    "object_type": "note",
+                    "handle": handle,
+                    "confirm": True,
+                },
+            )
+
+        # Update undo restores the original text.
+        original = f"original {suffix}"
+        created = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": original, "type": "Research"}},
+        )
+        assert created.is_error is False, created.content
+        handle = created.structured_content["handle"]
+        try:
+            updated = await client.call_tool(
+                "gramps_update_note",
+                {"handle": handle, "data": {"text": f"updated {suffix}"}},
+            )
+            assert updated.is_error is False, updated.content
+            update_batch = updated.structured_content["write_batch_id"]
+            undone = await client.call_tool(
+                "gramps_undo_write_batch",
+                {
+                    "batch_id": update_batch,
+                    "dry_run": False,
+                    "confirm": True,
+                    "mode": "compensate",
+                    "force": True,
+                },
+            )
+            assert undone.is_error is False, undone.content
+            assert undone.structured_content["status"] == "undone"
+            restored = await client.call_tool(
+                "gramps_get", {"object_type": "note", "handle": handle}
+            )
+            assert restored.is_error is False, restored.content
+            assert original in str(restored.structured_content)
+        finally:
+            await client.call_tool(
+                "gramps_delete_object",
+                {
+                    "object_type": "note",
+                    "handle": handle,
+                    "confirm": True,
+                },
+            )
+
+        # Delete undo restores the record through transaction history.
+        created = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": f"delete {suffix}", "type": "Research"}},
+        )
+        assert created.is_error is False, created.content
+        handle = created.structured_content["handle"]
+        deleted = await client.call_tool(
+            "gramps_delete_object",
+            {
+                "object_type": "note",
+                "handle": handle,
+                "confirm": True,
+            },
+        )
+        assert deleted.is_error is False, deleted.content
+        delete_batch = deleted.structured_content["write_batch_id"]
+        undone = await client.call_tool(
+            "gramps_undo_write_batch",
+            {
+                "batch_id": delete_batch,
+                "dry_run": False,
+                "confirm": True,
+                "mode": "transaction",
+                "force": True,
+            },
+        )
+        assert undone.is_error is False, undone.content
+        assert undone.structured_content["status"] == "undone"
+        restored = await client.call_tool(
+            "gramps_get", {"object_type": "note", "handle": handle}
+        )
+        assert restored.is_error is False, restored.content
+        await client.call_tool(
+            "gramps_delete_object",
+            {
+                "object_type": "note",
+                "handle": handle,
+                "confirm": True,
+            },
+        )
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_workflow_batch_undo_removes_created_records(monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_CACHE_TTL", "0")
+    suffix = os.urandom(4).hex()
+    async with Client(build_server(enable_writes=True)) as client:
+        created = await client.call_tool(
+            "gramps_create_person_with_birth_death",
+            {
+                "given_name": f"Journal{suffix}",
+                "surname": "Workflow",
+                "birth_date": "1 Jan 1900",
+                "death_date": "2 Jan 1980",
+            },
+        )
+        assert created.is_error is False, created.content
+        result = created.structured_content
+        batch_id = result["write_batch_id"]
+        handles = [
+            ("person", result["person"]["handle"]),
+            ("event", result["birth_event"]["handle"]),
+            ("event", result["death_event"]["handle"]),
+        ]
+        try:
+            undone = await client.call_tool(
+                "gramps_undo_write_batch",
+                {
+                    "batch_id": batch_id,
+                    "dry_run": False,
+                    "confirm": True,
+                    "mode": "compensate",
+                    "force": True,
+                },
+            )
+            assert undone.is_error is False, undone.content
+            assert undone.structured_content["status"] == "undone"
+            for object_type, handle in handles:
+                missing = await client.call_tool(
+                    "gramps_get",
+                    {"object_type": object_type, "handle": handle},
+                )
+                assert missing.is_error is True
+        finally:
+            for object_type, handle in handles:
+                await client.call_tool(
+                    "gramps_delete_object",
+                    {
+                        "object_type": object_type,
+                        "handle": handle,
+                        "confirm": True,
+                    },
+                )
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_merge_round_trip_uses_unified_undo(monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_CACHE_TTL", "0")
+    suffix = os.urandom(4).hex()
+    async with Client(build_server(enable_writes=True)) as client:
+        first = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": f"unified phoenix {suffix}", "type": "Research"}},
+        )
+        second = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": f"unified titanic {suffix}", "type": "Research"}},
+        )
+        assert first.is_error is False, first.content
+        assert second.is_error is False, second.content
+        phoenix = first.structured_content["handle"]
+        titanic = second.structured_content["handle"]
+        try:
+            planned = await client.call_tool(
+                "gramps_plan_merge",
+                {
+                    "object_type": "note",
+                    "phoenix_handle": phoenix,
+                    "titanic_handle": titanic,
+                    "choices": {"text": "titanic"},
+                },
+            )
+            assert planned.is_error is False, planned.content
+            merged = await client.call_tool(
+                "gramps_merge_records",
+                {
+                    "object_type": "note",
+                    "phoenix_handle": phoenix,
+                    "titanic_handle": titanic,
+                    "plan": planned.structured_content["plan"],
+                    "dry_run": False,
+                    "confirm": True,
+                },
+            )
+            assert merged.is_error is False, merged.content
+            batch_id = merged.structured_content["write_batch_id"]
+            batch = await client.call_tool(
+                "gramps_get_write_batch", {"batch_id": batch_id}
+            )
+            assert batch.is_error is False, batch.content
+            assert batch.structured_content["batch"]["origin"] == "merge"
+            assert batch.structured_content["batch"]["references"][
+                "merge_undo_plan"
+            ]["steps"]
+            undone = await client.call_tool(
+                "gramps_undo_write_batch",
+                {
+                    "batch_id": batch_id,
+                    "dry_run": False,
+                    "confirm": True,
+                    "force": True,
+                },
+            )
+            assert undone.is_error is False, undone.content
+            assert undone.structured_content["status"] == "undone"
+            for handle in (phoenix, titanic):
+                restored = await client.call_tool(
+                    "gramps_get", {"object_type": "note", "handle": handle}
+                )
+                assert restored.is_error is False, restored.content
+        finally:
+            for handle in (phoenix, titanic):
+                await client.call_tool(
+                    "gramps_delete_object",
+                    {
+                        "object_type": "note",
+                        "handle": handle,
+                        "confirm": True,
+                    },
+                )
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_diff_apply_creates_envelope_and_unified_undo(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("GRAMPS_MCP_CACHE_TTL", "0")
+    import_root = _diff_env(tmp_path, monkeypatch)
+    path = _write_gedcom(
+        import_root,
+        f"diff-envelope-{os.getpid()}.ged",
+        "0 @I1@ INDI\n1 NAME Envelope /Person/\n1 SEX U\n",
+    )
+    async with Client(build_server(enable_writes=True)) as client:
+        compared = _ok(
+            await client.call_tool(
+                "gramps_compare_gedcom", {"file_path": path}
+            ),
+            "compare envelope",
+        )
+        session_id = compared["session_id"]
+        applied = await _apply_session(client, session_id)
+        assert applied["status"] == "applied"
+        batch_id = applied["write_batch_id"]
+        batch = _ok(
+            await client.call_tool(
+                "gramps_get_write_batch", {"batch_id": batch_id}
+            ),
+            "get diff envelope",
+        )["batch"]
+        assert batch["origin"] == "diff"
+        assert batch["operations"] == []
+        assert batch["references"]["diff_session_id"] == session_id
+        undone = _ok(
+            await client.call_tool(
+                "gramps_undo_write_batch",
+                {
+                    "batch_id": batch_id,
+                    "dry_run": False,
+                    "confirm": True,
+                    "force": True,
+                },
+            ),
+            "unified diff undo",
+        )
+        assert undone["status"] == "undone"
+        assert await _person_by_name(client, "Envelope") is None
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not (
+        LIVE_WRITES
+        and os.environ.get("GRAMPS_MCP_LIVE_BACKUP_TESTS") == "1"
+    ),
+    reason=(
+        "Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 and "
+        "GRAMPS_MCP_LIVE_BACKUP_TESTS=1 for backup coverage"
+    ),
+)
+async def test_auto_backup_precedes_destructive_write(monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_CACHE_TTL", "0")
+    monkeypatch.setenv("GRAMPS_MCP_WRITE_AUTO_BACKUP", "destructive")
+    async with Client(
+        build_server(enable_writes=True, enable_admin=True)
+    ) as client:
+        before = await client.call_tool("gramps_list_backups", {})
+        assert before.is_error is False, before.content
+        created = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": "backup probe", "type": "Research"}},
+        )
+        assert created.is_error is False, created.content
+        handle = created.structured_content["handle"]
+        try:
+            deleted = await client.call_tool(
+                "gramps_delete_object",
+                {
+                    "object_type": "note",
+                    "handle": handle,
+                    "confirm": True,
+                    "auto_backup": True,
+                },
+            )
+            assert deleted.is_error is False, deleted.content
+            batch_id = deleted.structured_content["write_batch_id"]
+            batch = await client.call_tool(
+                "gramps_get_write_batch", {"batch_id": batch_id}
+            )
+            assert batch.is_error is False, batch.content
+            assert batch.structured_content["batch"]["backup"]["status"] == (
+                "succeeded"
+            )
+            after = await client.call_tool("gramps_list_backups", {})
+            assert after.is_error is False, after.content
+            assert len(after.structured_content["backups"]) >= len(
+                before.structured_content["backups"]
+            )
+        finally:
+            await client.call_tool(
+                "gramps_delete_object",
+                {
+                    "object_type": "note",
+                    "handle": handle,
+                    "confirm": True,
+                },
+            )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["warn", "redact", "strict"])
+async def test_server_wide_privacy_modes(monkeypatch, mode):
+    """Exercise the server-wide guard against the live integration tree."""
+
+    monkeypatch.setenv("GRAMPS_MCP_PRIVACY_MODE", mode)
+    async with Client(build_server(enable_writes=False)) as client:
+        capabilities = await client.call_tool("gramps_get_capabilities", {})
+        assert capabilities.is_error is False
+        assert capabilities.structured_content["privacy"]["mode"] == mode
+
+        listing = await client.call_tool(
+            "gramps_list", {"object_type": "person", "pagesize": 5}
+        )
+        assert listing.is_error is False
+        listed = listing.structured_content
+        assert listed["privacy"]["mode"] == mode
+        assert listed["privacy"]["enforced"] is (mode != "warn")
+        handles = [
+            item["handle"]
+            for item in listed["items"]
+            if isinstance(item, dict) and item.get("handle")
+        ]
+
+        search = await client.call_tool(
+            "gramps_search",
+            {"query": "a", "types": ["person"], "pagesize": 5},
+        )
+        assert search.is_error is False
+        assert search.structured_content["privacy"]["mode"] == mode
+
+        if not handles:
+            pytest.skip("The integration tree has no listable people")
+
+        fetched = await client.call_tool(
+            "gramps_get", {"object_type": "person", "handle": handles[0]}
+        )
+        assert fetched.is_error is False
+        assert fetched.structured_content["privacy"]["mode"] == mode
+
+        timeline = await client.call_tool(
+            "gramps_get_person_timeline", {"handle": handles[0]}
+        )
+        assert timeline.is_error is False
+        assert timeline.structured_content["privacy"]["mode"] == mode
+
+        if len(handles) >= 2:
+            relationship = await client.call_tool(
+                "gramps_get_relationship",
+                {"handle1": handles[0], "handle2": handles[1]},
+            )
+            assert relationship.is_error is False
+            assert relationship.structured_content["privacy"]["mode"] == mode
+
+        facts = await client.call_tool(
+            "gramps_get_facts",
+            {"living": "IncludeAll", "private": True},
+        )
+        assert facts.is_error is False
+        facts_privacy = facts.structured_content["privacy"]
+        assert facts_privacy["mode"] == mode
+        if mode in {"redact", "strict"}:
+            assert "applied" in facts_privacy

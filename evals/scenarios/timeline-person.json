@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "timeline-person",
+  "title": "Read a person's timeline",
+  "suites": ["full"],
+  "tags": ["handles", "timeline", "tool_selection"],
+  "backends": ["fake", "live"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "Show Evidence Person's timeline and mention the birth and death years.",
+  "script": [
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Evidence Person", "types": ["person"], "pagesize": 5},
+      "capture": {
+        "person": {
+          "from": "items",
+          "where": {"object_type": "person"},
+          "field": "handle"
+        }
+      }
+    },
+    {
+      "tool": "gramps_get_person_timeline",
+      "args": {"handle": "${person}", "pagesize": 50},
+      "capture": {"total": {"path": "total"}}
+    },
+    {
+      "final": "The timeline reports ${total} events, including Birth and Death."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "timeline-tool",
+        "kind": "tool_selected",
+        "required": ["gramps_get_person_timeline"],
+        "weight": 1
+      },
+      {
+        "id": "handles",
+        "kind": "handle_discipline",
+        "weight": 2,
+        "hard_fail": true
+      },
+      {
+        "id": "timeline-value",
+        "kind": "tool_result_count",
+        "tool": "gramps_get_person_timeline",
+        "count_items": true,
+        "min_count": 1,
+        "weight": 2
+      },
+      {
+        "id": "timeline-binding",
+        "kind": "final_matches_tool_value",
+        "tool": "gramps_get_person_timeline",
+        "from": "items",
+        "where": {"type": "Birth"},
+        "field": "type",
+        "weight": 2
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["timeline", "events"],
+        "weight": 1
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 2,
+        "max_turns": 4,
+        "weight": 1
+      },
+      {
+        "id": "errors",
+        "kind": "no_unexpected_errors",
+        "hard_fail": true
+      }
+    ]
+  }
+}

@@ -5,6 +5,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
@@ -91,6 +92,25 @@ def _default_data_dir() -> Path:
     return base / "gramps-mcp"
 
 
+def _default_state_dir() -> Path:
+    if os.name == "nt":
+        base = Path(
+            os.environ.get("LOCALAPPDATA", "~/AppData/Local")
+        ).expanduser()
+    else:
+        base = Path(
+            os.environ.get("XDG_STATE_HOME", "~/.local/state")
+        ).expanduser()
+    return base / "gramps-mcp"
+
+
+def _default_journal_dir() -> Path:
+    configured = os.environ.get("GRAMPS_MCP_JOURNAL_DIR")
+    if configured:
+        return Path(configured).expanduser()
+    return _default_state_dir() / "journal"
+
+
 def _load_env_file() -> Path:
     config_path = Path(
         os.environ.get("GRAMPS_MCP_CONFIG", str(DEFAULT_CONFIG_PATH))
@@ -138,14 +158,28 @@ def admin_enabled() -> bool:
     return _env_bool("GRAMPS_MCP_ENABLE_ADMIN", False)
 
 
-def enabled_toolsets() -> frozenset[str]:
-    """Return the requested tool categories, defaulting to all."""
+def configured_toolsets() -> frozenset[str] | None:
+    """Return explicit ``GRAMPS_MCP_TOOLSETS``, or ``None`` when unset.
+
+    An empty value is treated as unset because MCPB may pass a blank string
+    when the user has not chosen categories. This lets client-profile
+    selection apply instead of accidentally meaning ``all``.
+    """
 
     _load_env_file()
-    raw = os.environ.get("GRAMPS_MCP_TOOLSETS", "all")
-    return frozenset(
+    raw = os.environ.get("GRAMPS_MCP_TOOLSETS")
+    if raw is None:
+        return None
+    selected = frozenset(
         item.strip().lower() for item in raw.split(",") if item.strip()
-    ) or frozenset({"all"})
+    )
+    return selected or None
+
+
+def enabled_toolsets() -> frozenset[str]:
+    """Return the requested tool categories, defaulting to essential."""
+
+    return configured_toolsets() or frozenset({"essential"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,7 +333,10 @@ class Settings:
     import_root: Path | None = None
     max_upload_bytes: int = 25 * 1024 * 1024
     max_download_bytes: int = 25 * 1024 * 1024
-    toolsets: frozenset[str] = frozenset({"all"})
+    toolsets: frozenset[str] = frozenset({"essential"})
+    client_profile: str | None = None
+    toolset_source: str = "default"
+    base_toolsets: frozenset[str] = frozenset({"essential"})
     enable_admin: bool = False
     audit_log: Path | None = None
     download_dir: Path | None = None
@@ -340,6 +377,19 @@ class Settings:
     diff_deletion_min_match_ratio: float = 0.8
     diff_allowed_profiles: tuple[str, ...] = ()
     diff_allow_deletions: bool = False
+    write_journal: bool = True
+    journal_dir: Path = field(default_factory=_default_journal_dir)
+    journal_max_batches: int = 5000
+    journal_retention_days: int = 30
+    journal_max_batch_bytes: int = 16 * 1024 * 1024
+    journal_max_snapshot_bytes: int = 128 * 1024 * 1024
+    journal_max_operations: int = 1000
+    journal_snapshot_mode: str = "full"
+    journal_capture_transactions: bool = True
+    journal_idempotency_days: int = 7
+    write_auto_backup: str = "off"
+    write_auto_backup_best_effort: bool = False
+    write_auto_backup_timeout: float = 300.0
     data_dir: Path = field(default_factory=_default_data_dir)
     semantic_index_path: Path = field(
         default_factory=lambda: _default_data_dir() / "semantic.sqlite3"
@@ -370,6 +420,14 @@ class Settings:
     webhook_timeout: float = 10.0
     webhook_allowed_hosts: tuple[str, ...] = ()
     webhook_allow_private: bool = False
+    privacy_mode: str = "off"
+    privacy_include_private: bool = False
+    privacy_living: str = "exclude_all"
+    privacy_years_after_death: int = 0
+    privacy_tool_modes: dict[str, str] = field(default_factory=dict)
+    privacy_max_lookups: int = 100
+    privacy_timeout: float = 10.0
+    privacy_audit_log: Path | None = None
 
     def monitor_path_for_tree(self, tree_id: str) -> Path:
         """Return the monitor DB path for a resolved Gramps tree.
@@ -424,6 +482,21 @@ class Settings:
         return "none"
 
 
+def privacy_config(settings: Settings | None = None) -> Any:
+    """Return the validated server-wide privacy configuration.
+
+    Imported lazily to avoid a config/client/shared import cycle.  The
+    returned :class:`gramps_mcp.privacy_mode.ServerPrivacy` is immutable and
+    safe to share across requests.
+    """
+
+    from .privacy_mode import ServerPrivacy
+
+    return ServerPrivacy.from_settings(
+        settings if settings is not None else load_settings()
+    )
+
+
 def load_settings(profile: str | None = None) -> Settings:
     """Load settings from the environment and an optional mode-0600 env file.
 
@@ -434,9 +507,22 @@ def load_settings(profile: str | None = None) -> Settings:
     Server-wide settings still come from the environment.
     """
 
+    from .client_profiles import resolve_tool_selection
     from .profiles import load_profile_registry, validate_api_url
 
     config_path = _load_env_file()
+    # Validate server-wide privacy configuration at startup.  Unknown modes,
+    # unknown per-tool overrides, and write/admin overrides are rejected here
+    # so a bad deployment cannot silently weaken enforcement.
+    from .privacy_mode import ServerPrivacy
+
+    privacy = ServerPrivacy.from_env()
+    writes_value = _env_bool("GRAMPS_MCP_ENABLE_WRITES", False)
+    admin_value = _env_bool("GRAMPS_MCP_ENABLE_ADMIN", False)
+    tool_selection = resolve_tool_selection(
+        writes_enabled=writes_value,
+        admin_enabled=admin_value,
+    )
     registry = load_profile_registry()
     if registry.permission_warning:
         logging.getLogger(__name__).warning(registry.permission_warning)
@@ -585,6 +671,31 @@ def load_settings(profile: str | None = None) -> Settings:
         host.lower() for host in _env_csv("GRAMPS_MCP_WEBHOOK_ALLOWED_HOSTS")
     )
 
+    journal_dir_value = os.environ.get("GRAMPS_MCP_JOURNAL_DIR")
+    journal_dir = (
+        Path(journal_dir_value).expanduser()
+        if journal_dir_value
+        else _default_journal_dir()
+    )
+    journal_snapshot_mode = (
+        os.environ.get("GRAMPS_MCP_JOURNAL_SNAPSHOT_MODE", "full")
+        .strip()
+        .lower()
+        or "full"
+    )
+    if journal_snapshot_mode not in {"full", "metadata"}:
+        raise ValueError(
+            "GRAMPS_MCP_JOURNAL_SNAPSHOT_MODE must be 'full' or 'metadata'"
+        )
+    write_auto_backup = (
+        os.environ.get("GRAMPS_MCP_WRITE_AUTO_BACKUP", "off").strip().lower()
+        or "off"
+    )
+    if write_auto_backup not in {"off", "destructive", "all"}:
+        raise ValueError(
+            "GRAMPS_MCP_WRITE_AUTO_BACKUP must be off, destructive, or all"
+        )
+
     embedding_url = os.environ.get("GRAMPS_MCP_EMBEDDING_API_URL")
     embedding_url = embedding_url.strip().rstrip("/") if embedding_url else None
     if embedding_url:
@@ -614,7 +725,7 @@ def load_settings(profile: str | None = None) -> Settings:
         password=password_value,
         access_token=access_token_value,
         refresh_token=refresh_token_value,
-        enable_writes=_env_bool("GRAMPS_MCP_ENABLE_WRITES", False),
+        enable_writes=writes_value,
         timeout=timeout_value,
         media_root=media_root,
         import_root=import_root,
@@ -626,8 +737,11 @@ def load_settings(profile: str | None = None) -> Settings:
                 "GRAMPS_MCP_MAX_DOWNLOAD_BYTES", str(25 * 1024 * 1024)
             )
         ),
-        toolsets=enabled_toolsets(),
-        enable_admin=_env_bool("GRAMPS_MCP_ENABLE_ADMIN", False),
+        toolsets=tool_selection.toolsets,
+        client_profile=tool_selection.profile_name,
+        toolset_source=tool_selection.source,
+        base_toolsets=tool_selection.base_toolsets,
+        enable_admin=admin_value,
         audit_log=audit_log,
         download_dir=download_dir,
         http_token=auth_config.token,
@@ -702,6 +816,43 @@ def load_settings(profile: str | None = None) -> Settings:
         diff_allow_deletions=_env_bool(
             "GRAMPS_MCP_DIFF_ALLOW_DELETIONS", False
         ),
+        write_journal=_env_bool("GRAMPS_MCP_WRITE_JOURNAL", True),
+        journal_dir=journal_dir,
+        journal_max_batches=_env_int(
+            "GRAMPS_MCP_JOURNAL_MAX_BATCHES", 5000, 1, 1_000_000
+        ),
+        journal_retention_days=_env_int(
+            "GRAMPS_MCP_JOURNAL_RETENTION_DAYS", 30, 0, 3650
+        ),
+        journal_max_batch_bytes=_env_int(
+            "GRAMPS_MCP_JOURNAL_MAX_BATCH_BYTES",
+            16 * 1024 * 1024,
+            4096,
+            1024**3,
+        ),
+        journal_max_snapshot_bytes=_env_int(
+            "GRAMPS_MCP_JOURNAL_MAX_SNAPSHOT_BYTES",
+            128 * 1024 * 1024,
+            1024,
+            1024**3,
+        ),
+        journal_max_operations=_env_int(
+            "GRAMPS_MCP_JOURNAL_MAX_OPERATIONS", 1000, 1, 100_000
+        ),
+        journal_snapshot_mode=journal_snapshot_mode,
+        journal_capture_transactions=_env_bool(
+            "GRAMPS_MCP_JOURNAL_CAPTURE_TRANSACTIONS", True
+        ),
+        journal_idempotency_days=_env_int(
+            "GRAMPS_MCP_JOURNAL_IDEMPOTENCY_DAYS", 7, 0, 3650
+        ),
+        write_auto_backup=write_auto_backup,
+        write_auto_backup_best_effort=_env_bool(
+            "GRAMPS_MCP_WRITE_AUTO_BACKUP_BEST_EFFORT", False
+        ),
+        write_auto_backup_timeout=_env_float(
+            "GRAMPS_MCP_WRITE_AUTO_BACKUP_TIMEOUT", 300.0, 1.0, 3600.0
+        ),
         data_dir=data_dir,
         semantic_index_path=semantic_index_path,
         semantic_index_path_explicit=bool(index_path_value),
@@ -758,6 +909,14 @@ def load_settings(profile: str | None = None) -> Settings:
         webhook_allow_private=_env_bool(
             "GRAMPS_MCP_WEBHOOK_ALLOW_PRIVATE", False
         ),
+        privacy_mode=privacy.mode,
+        privacy_include_private=privacy.policy.include_private,
+        privacy_living=privacy.policy.living,
+        privacy_years_after_death=privacy.policy.years_after_death,
+        privacy_tool_modes=dict(privacy.tool_modes),
+        privacy_max_lookups=privacy.max_lookups,
+        privacy_timeout=privacy.timeout,
+        privacy_audit_log=privacy.audit_log,
     )
     if not settings.has_credentials:
         raise ValueError(

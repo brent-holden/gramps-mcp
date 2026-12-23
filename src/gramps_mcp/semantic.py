@@ -7,9 +7,12 @@ import math
 import os
 import re
 import sqlite3
-import struct
+import sys
+import tempfile
 import time
+from array import array
 from collections.abc import AsyncIterator, Sequence
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -20,6 +23,7 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from .client import iter_list_pages
 from .config import Settings, account_identity
 from .semantic_store import (
     InvalidIndexError,
@@ -28,6 +32,13 @@ from .semantic_store import (
     normalize_vector,
 )
 from .shared import client, settings
+
+# Set by the server-wide privacy guard for the duration of a semantic tool
+# call.  A ContextVar keeps concurrent requests isolated without mutating the
+# frozen Settings object.
+_PRIVACY_MODE_OVERRIDE: ContextVar[str | None] = ContextVar(
+    "gramps_semantic_privacy_mode", default=None
+)
 
 SEMANTIC_TOOL_NAMES = {
     "gramps_semantic_index",
@@ -193,7 +204,9 @@ def _document_parts(
         first_line = next(
             (line.strip() for line in body.splitlines() if line.strip()), ""
         )
-        title = first_line[:100] or note_type or f"Note {gramps_id or obj.get('handle')}"
+        title = (
+            first_line[:100] or note_type or f"Note {gramps_id or obj.get('handle')}"
+        )
         if note_type:
             lines.append(f"Type: {note_type}")
         lines.append(body)
@@ -303,6 +316,15 @@ def _embedding_input(title: str, body: str, limit: int) -> str:
     return _truncate(f"{title}\n{body}", limit)
 
 
+def _pack_embedding(vector: Sequence[float]) -> bytes:
+    """Pack floats as little-endian float32 without per-value struct calls."""
+
+    packed = array("f", (float(value) for value in vector))
+    if sys.byteorder != "little":  # pragma: no cover - big-endian hosts
+        packed.byteswap()
+    return packed.tobytes()
+
+
 def _embedding_input_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -338,10 +360,7 @@ def _embedding_fingerprint(settings: Settings) -> str:
     # The character budget changes the actual embedding input, so it must
     # invalidate old vectors just like a model or endpoint change.
     chars = getattr(settings, "semantic_embedding_chars", 6000)
-    raw = (
-        f"{settings.embedding_api_url}\n{settings.embedding_model}\n"
-        f"chars={chars}"
-    )
+    raw = f"{settings.embedding_api_url}\n{settings.embedding_model}\nchars={chars}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
@@ -376,9 +395,7 @@ async def _post_embeddings(
             if attempt < 2:
                 await asyncio.sleep(min(2**attempt, 4))
                 continue
-            raise EmbeddingError(
-                f"Embedding endpoint request failed: {exc}"
-            ) from exc
+            raise EmbeddingError(f"Embedding endpoint request failed: {exc}") from exc
         if response.status_code < 500 and response.status_code != 429:
             break
         if attempt < 2:
@@ -416,17 +433,13 @@ async def _post_embeddings(
         vector: list[float] = []
         for value in raw:
             if not isinstance(value, (int, float)) or isinstance(value, bool):
-                raise EmbeddingError(
-                    "Embedding vector contains a non-numeric value."
-                )
+                raise EmbeddingError("Embedding vector contains a non-numeric value.")
             try:
                 finite = math.isfinite(value)
             except (OverflowError, TypeError):
                 finite = False
             if not finite:
-                raise EmbeddingError(
-                    "Embedding vector contains a non-finite value."
-                )
+                raise EmbeddingError("Embedding vector contains a non-finite value.")
             vector.append(float(value))
         if dimension is None:
             dimension = len(vector)
@@ -449,17 +462,43 @@ async def _report_progress(
 
 
 def _account_id(config: Settings) -> str:
-    return account_identity(
-        config.username, config.access_token, config.refresh_token
-    )
+    return account_identity(config.username, config.access_token, config.refresh_token)
 
 
-def _local_index_error(
-    path: Path, exc: OSError, action: str = "access"
-) -> ToolError:
-    return ToolError(
-        f"Could not {action} the local semantic index at {path}: {exc}"
-    )
+def _effective_include_private(ctx: Context, config: Settings, tool_name: str) -> bool:
+    """Return semantic private-row inclusion after server privacy clamping."""
+
+    override = _PRIVACY_MODE_OVERRIDE.get()
+    if override is not None:
+        return (
+            False
+            if override in {"redact", "strict"}
+            else bool(config.semantic_include_private)
+        )
+    try:
+        lifespan = ctx.request_context.lifespan_context
+    except Exception:
+        lifespan = {}
+    server = lifespan.get("privacy")
+    if server is not None:
+        try:
+            mode = server.mode_for(tool_name)
+        except Exception:
+            mode = getattr(server, "mode", "off")
+    else:
+        settings_obj = lifespan.get("settings")
+        mode = (
+            getattr(settings_obj, "privacy_mode", "off")
+            if settings_obj is not None
+            else "off"
+        )
+    if mode in {"redact", "strict"}:
+        return False
+    return bool(config.semantic_include_private)
+
+
+def _local_index_error(path: Path, exc: OSError, action: str = "access") -> ToolError:
+    return ToolError(f"Could not {action} the local semantic index at {path}: {exc}")
 
 
 def _path_is_file(path: Path) -> bool:
@@ -586,9 +625,7 @@ def _write_pointer(
         "tree_identity_verified": bool(verified),
         "index_path": str(index_path),
     }
-    temporary = path.with_name(
-        f"{path.name}.tmp-{os.getpid()}-{time.time_ns()}"
-    )
+    temporary = path.with_name(f"{path.name}.tmp-{os.getpid()}-{time.time_ns()}")
     try:
         path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         temporary.write_text(json.dumps(payload), encoding="utf-8")
@@ -610,9 +647,7 @@ def _extract_tree_id(payload: Any) -> str | None:
     if isinstance(payload, list):
         for item in payload:
             if isinstance(item, dict) and (
-                item.get("is_current")
-                or item.get("current")
-                or item.get("selected")
+                item.get("is_current") or item.get("current") or item.get("selected")
             ):
                 found = _extract_tree_id(item)
                 if found:
@@ -651,21 +686,15 @@ def _peek_tree_identity(path: Path) -> tuple[str | None, bool]:
         store = SemanticStore(path)
         with store.connect() as connection:
             tree_id = SemanticStore.get_meta(connection, "tree_id")
-            source = SemanticStore.get_meta(
-                connection, "tree_identity_source"
-            )
-            verified_raw = SemanticStore.get_meta(
-                connection, "tree_identity_verified"
-            )
+            source = SemanticStore.get_meta(connection, "tree_identity_source")
+            verified_raw = SemanticStore.get_meta(connection, "tree_identity_verified")
     except (sqlite3.Error, SemanticIndexError):
         return None, False
     except OSError as exc:
         raise _local_index_error(path, exc) from exc
     if not tree_id:
         return None, False
-    return tree_id, _stored_identity_verified(
-        tree_id, source, verified_raw
-    )
+    return tree_id, _stored_identity_verified(tree_id, source, verified_raw)
 
 
 async def _resolve_tree_for_index(
@@ -774,15 +803,9 @@ def _verify_identity(
     source_api_url = SemanticStore.get_meta(connection, "source_api_url")
     tree_id = SemanticStore.get_meta(connection, "tree_id")
     account_id = SemanticStore.get_meta(connection, "account_id")
-    identity_source = SemanticStore.get_meta(
-        connection, "tree_identity_source"
-    )
-    verified_raw = SemanticStore.get_meta(
-        connection, "tree_identity_verified"
-    )
-    stored_verified = _stored_identity_verified(
-        tree_id, identity_source, verified_raw
-    )
+    identity_source = SemanticStore.get_meta(connection, "tree_identity_source")
+    verified_raw = SemanticStore.get_meta(connection, "tree_identity_verified")
+    stored_verified = _stored_identity_verified(tree_id, identity_source, verified_raw)
 
     if source_api_url and source_api_url != config.api_url:
         raise ToolError(
@@ -801,11 +824,7 @@ def _verify_identity(
             f"The semantic index at {index_path} has no tree identity. "
             "Run gramps_semantic_index with full=true to rebuild it."
         )
-    if (
-        expected_tree_id
-        and tree_id != expected_tree_id
-        and not stored_verified
-    ):
+    if expected_tree_id and tree_id != expected_tree_id and not stored_verified:
         raise ToolError(
             f"The semantic index at {index_path} has an unverified tree "
             f"identity {tree_id!r}. Run gramps_semantic_index with "
@@ -823,14 +842,9 @@ def _verify_identity(
             f"The semantic index at {index_path} has an unverified tree "
             "identity. Run gramps_semantic_index with full=true to rebind it."
         )
-    if (
-        account_id
-        and current_account
-        and account_id != current_account
-    ):
+    if account_id and current_account and account_id != current_account:
         raise ToolError(
-            f"The semantic index at {index_path} belongs to a different "
-            "Gramps account."
+            f"The semantic index at {index_path} belongs to a different Gramps account."
         )
     return {
         "source_api_url": source_api_url,
@@ -858,12 +872,8 @@ def _verify_rebuild_target(
             source = SemanticStore.get_meta(connection, "source_api_url")
             existing_tree = SemanticStore.get_meta(connection, "tree_id")
             account = SemanticStore.get_meta(connection, "account_id")
-            existing_source = SemanticStore.get_meta(
-                connection, "tree_identity_source"
-            )
-            verified_raw = SemanticStore.get_meta(
-                connection, "tree_identity_verified"
-            )
+            existing_source = SemanticStore.get_meta(connection, "tree_identity_source")
+            verified_raw = SemanticStore.get_meta(connection, "tree_identity_verified")
     except (sqlite3.Error, SemanticIndexError):
         return
     except OSError as exc:
@@ -879,11 +889,7 @@ def _verify_rebuild_target(
             "server; choose another GRAMPS_MCP_SEMANTIC_INDEX_PATH."
         )
     current_account = _account_id(config)
-    if (
-        (account or "").strip()
-        and current_account
-        and account != current_account
-    ):
+    if (account or "").strip() and current_account and account != current_account:
         raise ToolError(
             "The existing semantic index belongs to a different Gramps "
             "account; choose another GRAMPS_MCP_SEMANTIC_INDEX_PATH."
@@ -914,9 +920,7 @@ def _validate_existing_index(path: Path) -> None:
     except SemanticIndexError:
         raise
     except sqlite3.Error as exc:
-        raise InvalidIndexError(
-            "The semantic index is corrupt or unreadable."
-        ) from exc
+        raise InvalidIndexError("The semantic index is corrupt or unreadable.") from exc
     except OSError as exc:
         raise _local_index_error(path, exc) from exc
 
@@ -940,9 +944,7 @@ def _record_index_failure(
                     {
                         "complete": False,
                         "error": message,
-                        "tree_id": SemanticStore.get_meta(
-                            connection, "tree_id"
-                        ),
+                        "tree_id": SemanticStore.get_meta(connection, "tree_id"),
                     }
                 ),
             )
@@ -962,7 +964,7 @@ def _json_object(value: Any) -> dict[str, Any]:
     return {}
 
 
-def _metadata_changed(existing: sqlite3.Row, doc: dict[str, Any]) -> bool:
+def _metadata_changed(existing: Any, doc: dict[str, Any]) -> bool:
     if (existing["gramps_id"] or None) != (doc.get("gramps_id") or None):
         return True
     if bool(existing["private"]) != bool(doc.get("private")):
@@ -983,36 +985,31 @@ async def _iter_type_items(
     ctx: Context,
     phase: str,
 ) -> AsyncIterator[dict[str, Any]]:
-    page = 1
-    while True:
-        params: dict[str, Any] = {
-            "page": page,
-            "pagesize": config.semantic_page_size,
-            "strip": "true",
-        }
-        if object_type in PROFILE_INDEX_TYPES:
-            params["profile"] = "self"
-        payload = await gramps.get_list(
-            f"/api/{INDEX_PATHS[object_type]}/", params=params
-        )
+    params: dict[str, Any] = {"strip": "true"}
+    if object_type in PROFILE_INDEX_TYPES:
+        params["profile"] = "self"
+    page = 0
+    async for payload in iter_list_pages(
+        gramps,
+        f"/api/{INDEX_PATHS[object_type]}/",
+        params=params,
+        page_size=config.semantic_page_size,
+    ):
+        page += 1
         items = payload.get("items")
         if not isinstance(items, list):
-            raise ToolError(
-                f"Unexpected response while listing {object_type} records."
-            )
+            raise ToolError(f"Unexpected response while listing {object_type} records.")
         total = payload.get("total")
         for item in items:
             if isinstance(item, dict):
                 yield item
-        if len(items) < config.semantic_page_size:
-            break
-        if isinstance(total, int) and page * config.semantic_page_size >= total:
-            break
-        page += 1
         await _report_progress(
             ctx,
             page,
-            max((total or 0) // max(config.semantic_page_size, 1), page),
+            max(
+                (total or 0) // max(config.semantic_page_size, 1),
+                page,
+            ),
             f"{phase} {object_type} records",
         )
 
@@ -1029,6 +1026,7 @@ async def _index_documents(
     tree_identity_verified: bool,
 ) -> dict[str, Any]:
     config = settings(ctx)
+    include_private = _effective_include_private(ctx, config, "gramps_semantic_index")
     gramps = client(ctx)
     started = time.monotonic()
     warnings: list[str] = []
@@ -1043,9 +1041,29 @@ async def _index_documents(
     embeddings_added = 0
     embeddings_skipped = 0
 
+    def metadata_entry(doc: dict[str, Any], rowid: int | None) -> dict[str, Any]:
+        return {
+            "rowid": rowid,
+            "handle": doc["handle"],
+            "content_hash": doc["content_hash"],
+            "gramps_id": doc.get("gramps_id"),
+            "private": 1 if doc.get("private") else 0,
+            "citations_json": json.dumps(
+                doc.get("citations") or {"count": 0, "items": []}
+            ),
+            "extra_json": json.dumps(doc.get("extra") or {}, ensure_ascii=False),
+            "embedding_input_hash": None,
+            "has_embedding": 0,
+            "title_len": len(doc["title"]),
+            "body_len": len(doc["body"]),
+        }
+
     with store.connect(write=True) as connection:
         SemanticStore.initialize(connection)
-        SemanticStore.create_seen_table(connection)
+        if full:
+            # Bulk rebuilds maintain FTS with one rebuild after the load
+            # instead of paying trigger cost for every inserted row.
+            SemanticStore.drop_fts_triggers(connection)
         # Persist the in-progress state before any network work. A crash or
         # mid-run failure can therefore never leave a stale success marker.
         SemanticStore.set_meta(connection, "index_run_state", "running")
@@ -1058,63 +1076,54 @@ async def _index_documents(
             SemanticStore.clear_embeddings_not_matching(connection, fingerprint)
         else:
             SemanticStore.clear_all_embeddings(connection)
-        if not config.semantic_include_private:
+        if not include_private:
             # A previous opt-in run may have indexed private rows. Purge them
             # even when this refresh selects only a subset of object types.
             counts["deleted"] += SemanticStore.delete_private(connection)
 
-        if not full:
-            # Discovery is deliberately independent of insertion budgets.
-            # Mark every current record first, then remove stale rows so their
-            # object/character budget is available for replacements.
-            seen_batch: list[tuple[str, str]] = []
-            for object_type in object_types:
-                async for item in _iter_type_items(
-                    gramps, config, object_type, ctx, "Scanned"
-                ):
-                    handle = _string(item.get("handle"))
-                    if not handle:
-                        continue
-                    if item.get("private") and not config.semantic_include_private:
-                        continue
-                    seen_batch.append((object_type, handle))
-                    if len(seen_batch) >= 500:
-                        SemanticStore.mark_seen_many(connection, seen_batch)
-                        seen_batch.clear()
-            if seen_batch:
-                SemanticStore.mark_seen_many(connection, seen_batch)
-            for object_type in object_types:
-                counts["deleted"] += SemanticStore.delete_missing(
-                    connection, object_type
-                )
-
-        current_chars = SemanticStore.total_chars(connection)
-        existing_count = SemanticStore.document_count(connection)
-        type_existing = SemanticStore.counts_by_type(connection)
+        current_chars = 0
+        existing_count = 0
+        type_existing: dict[str, int] = {}
         inserted_by_type: dict[str, int] = {}
-
-        if existing_count > config.semantic_max_objects:
-            complete = False
-        if any(
-            count > config.semantic_max_objects_per_type
-            for count in type_existing.values()
-        ):
-            complete = False
-        if current_chars > config.semantic_max_index_chars:
-            complete = False
-
         processed = 0
-        for object_type in object_types:
-            async for item in _iter_type_items(
-                gramps, config, object_type, ctx, "Indexed"
-            ):
+
+        async def index_items(
+            object_type: str,
+            items: AsyncIterator[dict[str, Any]],
+            *,
+            private_filtered: bool,
+        ) -> None:
+            nonlocal processed, current_chars, complete, excluded_private
+            metadata = {
+                str(row["handle"]): dict(row)
+                for row in SemanticStore.document_metadata(connection, object_type)
+            }
+            pending_inserts: list[dict[str, Any]] = []
+            pending_updates: list[dict[str, Any]] = []
+            pending_metadata: list[dict[str, Any]] = []
+
+            def flush() -> None:
+                if pending_inserts:
+                    SemanticStore.insert_documents(connection, pending_inserts)
+                    pending_inserts.clear()
+                if pending_updates:
+                    SemanticStore.update_documents(connection, pending_updates)
+                    pending_updates.clear()
+                if pending_metadata:
+                    SemanticStore.update_document_metadata_many(
+                        connection, pending_metadata
+                    )
+                    pending_metadata.clear()
+
+            async for item in items:
                 processed += 1
                 handle = _string(item.get("handle"))
                 if not handle:
                     continue
                 is_private = bool(item.get("private"))
-                if is_private and not config.semantic_include_private:
-                    excluded_private += 1
+                if is_private and not include_private:
+                    if not private_filtered:
+                        excluded_private += 1
                     continue
                 title, body, citations, extra = _document_parts(object_type, item)
                 title = _truncate(title, 500)
@@ -1132,9 +1141,10 @@ async def _index_documents(
                     "extra": extra,
                     "updated_at": time.time(),
                 }
-                existing = SemanticStore.get_document(
-                    connection, object_type, handle
-                )
+                existing = metadata.get(handle)
+                if existing is not None and existing.get("rowid") is None:
+                    # Duplicate row in the same listing: already inserted.
+                    continue
                 if existing is None:
                     type_count = type_existing.get(
                         object_type, 0
@@ -1152,55 +1162,68 @@ async def _index_documents(
                     if projected > config.semantic_max_index_chars:
                         complete = False
                         continue
-                    SemanticStore.insert_document(connection, doc)
+                    pending_inserts.append(doc)
+                    metadata[handle] = metadata_entry(doc, None)
                     counts["inserted"] += 1
                     inserted_by_type[object_type] = (
                         inserted_by_type.get(object_type, 0) + 1
                     )
                     current_chars = projected
-                    continue
-
-                rowid = int(existing["rowid"])
-                content_changed = existing["content_hash"] != content_hash
-                metadata_changed = _metadata_changed(existing, doc)
-                if content_changed:
-                    projected = (
-                        current_chars
-                        - len(existing["title"])
-                        - len(existing["body"])
-                        + len(title)
-                        + len(body)
-                    )
-                    if projected > config.semantic_max_index_chars:
-                        complete = False
-                        continue
-                    embedding_input = _embedding_input(
-                        title, body, config.semantic_embedding_chars
-                    )
-                    input_hash = _embedding_input_hash(embedding_input)
-                    has_embedding = existing["embedding"] is not None
-                    old_input_hash = existing["embedding_input_hash"]
-                    clear_embedding = has_embedding and old_input_hash != input_hash
-                    SemanticStore.update_document(
-                        connection,
-                        rowid,
-                        doc,
-                        clear_embedding=clear_embedding,
-                        embedding_input_hash=(
-                            None if clear_embedding else old_input_hash
-                        ),
-                    )
-                    counts["updated"] += 1
-                    current_chars = projected
-                elif metadata_changed:
-                    # This UPDATE does not name title/body, so the FTS
-                    # triggers do not rewrite unchanged search rows.
-                    SemanticStore.update_document_metadata(
-                        connection, rowid, doc
-                    )
-                    counts["updated"] += 1
                 else:
-                    counts["unchanged"] += 1
+                    rowid = int(existing["rowid"])
+                    content_changed = existing["content_hash"] != content_hash
+                    metadata_changed = _metadata_changed(existing, doc)
+                    if content_changed:
+                        projected = (
+                            current_chars
+                            - int(existing["title_len"])
+                            - int(existing["body_len"])
+                            + len(title)
+                            + len(body)
+                        )
+                        if projected > config.semantic_max_index_chars:
+                            complete = False
+                            continue
+                        embedding_input = _embedding_input(
+                            title, body, config.semantic_embedding_chars
+                        )
+                        input_hash = _embedding_input_hash(embedding_input)
+                        has_embedding = bool(existing["has_embedding"])
+                        old_input_hash = existing["embedding_input_hash"]
+                        clear_embedding = has_embedding and old_input_hash != input_hash
+                        pending_updates.append(
+                            {
+                                "rowid": rowid,
+                                "doc": doc,
+                                "clear_embedding": clear_embedding,
+                                "embedding_input_hash": (
+                                    None if clear_embedding else old_input_hash
+                                ),
+                            }
+                        )
+                        counts["updated"] += 1
+                        current_chars = projected
+                        existing.update(metadata_entry(doc, rowid))
+                        existing["embedding_input_hash"] = (
+                            None if clear_embedding else old_input_hash
+                        )
+                        existing["has_embedding"] = (
+                            0 if clear_embedding else has_embedding
+                        )
+                    elif metadata_changed:
+                        # This UPDATE does not name title/body, so the FTS
+                        # triggers do not rewrite unchanged search rows.
+                        pending_metadata.append({"rowid": rowid, "doc": doc})
+                        counts["updated"] += 1
+                        old_input_hash = existing.get("embedding_input_hash")
+                        old_has_embedding = existing.get("has_embedding")
+                        existing.update(metadata_entry(doc, rowid))
+                        existing["embedding_input_hash"] = old_input_hash
+                        existing["has_embedding"] = old_has_embedding
+                    else:
+                        counts["unchanged"] += 1
+                if len(pending_inserts) >= 500 or len(pending_updates) >= 500:
+                    flush()
                 if processed % 250 == 0:
                     await _report_progress(
                         ctx,
@@ -1208,6 +1231,86 @@ async def _index_documents(
                         max(processed, existing_count),
                         f"Indexed {processed} records",
                     )
+            flush()
+
+        def refresh_budget_inputs() -> None:
+            nonlocal current_chars, existing_count, type_existing, complete
+            current_chars = SemanticStore.total_chars(connection)
+            existing_count = SemanticStore.document_count(connection)
+            type_existing = SemanticStore.counts_by_type(connection)
+            if existing_count > config.semantic_max_objects:
+                complete = False
+            if any(
+                count > config.semantic_max_objects_per_type
+                for count in type_existing.values()
+            ):
+                complete = False
+            if current_chars > config.semantic_max_index_chars:
+                complete = False
+
+        if full:
+            refresh_budget_inputs()
+            for object_type in object_types:
+                await index_items(
+                    object_type,
+                    _iter_type_items(gramps, config, object_type, ctx, "Indexed"),
+                    private_filtered=False,
+                )
+        else:
+            # One listing scan feeds both discovery and indexing. Items are
+            # spooled to a temporary file so stale rows can be deleted before
+            # insertion budgets are evaluated, exactly as the old two-scan
+            # implementation did, without a second network scan.
+            spools: dict[str, Any] = {}
+            seen_by_type: dict[str, set[str]] = {}
+            for object_type in object_types:
+                spool = tempfile.TemporaryFile()
+                spools[object_type] = spool
+                seen = seen_by_type.setdefault(object_type, set())
+                async for item in _iter_type_items(
+                    gramps, config, object_type, ctx, "Scanned"
+                ):
+                    handle = _string(item.get("handle"))
+                    if not handle:
+                        continue
+                    if item.get("private") and not include_private:
+                        excluded_private += 1
+                        continue
+                    seen.add(handle)
+                    spool.write(
+                        json.dumps(
+                            item,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                        + b"\n"
+                    )
+            for object_type in object_types:
+                stale = SemanticStore.handles_for_type(
+                    connection, object_type
+                ) - seen_by_type.get(object_type, set())
+                counts["deleted"] += SemanticStore.delete_handles(
+                    connection, object_type, sorted(stale)
+                )
+            refresh_budget_inputs()
+
+            async def spool_items(spool: Any) -> AsyncIterator[dict[str, Any]]:
+                spool.seek(0)
+                for line in spool:
+                    if line.strip():
+                        yield json.loads(line)
+
+            for object_type in object_types:
+                spool = spools[object_type]
+                await index_items(
+                    object_type,
+                    spool_items(spool),
+                    private_filtered=True,
+                )
+                spool.close()
+
+        if full:
+            SemanticStore.rebuild_fts(connection)
 
         # Document changes are one atomic unit. Embedding batches may commit
         # independently, but the run-state marker remains "running" until the
@@ -1217,21 +1320,18 @@ async def _index_documents(
         if embeddings_enabled:
             existing_embeddings = SemanticStore.embedding_count(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
             pending = SemanticStore.embedding_pending_count(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
-            remaining = max(
-                config.semantic_max_embeddings - existing_embeddings, 0
-            )
+            remaining = max(config.semantic_max_embeddings - existing_embeddings, 0)
             target = min(pending, remaining)
             embeddings_skipped = max(pending - target, 0)
             if embeddings_skipped:
                 warnings.append(
-                    "Embedding limit reached; some records have lexical "
-                    "indexing only."
+                    "Embedding limit reached; some records have lexical indexing only."
                 )
             done = 0
             if target:
@@ -1248,7 +1348,7 @@ async def _index_documents(
                                     config.embedding_batch_size,
                                     target - done,
                                 ),
-                                include_private=config.semantic_include_private,
+                                include_private=include_private,
                             )
                             if not batch:
                                 break
@@ -1261,26 +1361,24 @@ async def _index_documents(
                                 for row in batch
                             ]
                             try:
-                                vectors = await _post_embeddings(
-                                    config, texts, http
-                                )
+                                vectors = await _post_embeddings(config, texts, http)
                             except Exception as exc:
-                                warnings.append(
-                                    f"Embedding generation stopped: {exc}"
-                                )
+                                warnings.append(f"Embedding generation stopped: {exc}")
                                 embeddings_skipped += target - done
                                 break
-                            for row, text, vector in zip(batch, texts, vectors):
-                                SemanticStore.update_embedding(
-                                    connection,
-                                    int(row["rowid"]),
-                                    struct.pack(f"<{len(vector)}f", *vector),
-                                    model=config.embedding_model or "",
-                                    fingerprint=fingerprint,
-                                    dim=len(vector),
-                                    input_hash=_embedding_input_hash(text),
-                                )
-                                embeddings_added += 1
+                            embedding_rows = [
+                                {
+                                    "rowid": int(row["rowid"]),
+                                    "vector": _pack_embedding(vector),
+                                    "model": config.embedding_model or "",
+                                    "fingerprint": fingerprint,
+                                    "dim": len(vector),
+                                    "input_hash": _embedding_input_hash(text),
+                                }
+                                for row, text, vector in zip(batch, texts, vectors)
+                            ]
+                            SemanticStore.update_embeddings(connection, embedding_rows)
+                            embeddings_added += len(embedding_rows)
                             done += len(batch)
                             last_rowid = int(batch[-1]["rowid"])
                             connection.commit()
@@ -1299,17 +1397,13 @@ async def _index_documents(
         SemanticStore.set_meta(
             connection, "last_full_at" if full else "last_incremental_at", time.time()
         )
-        SemanticStore.set_meta(
-            connection, "index_complete", "1" if complete else "0"
-        )
+        SemanticStore.set_meta(connection, "index_complete", "1" if complete else "0")
         SemanticStore.set_meta(connection, "index_run_state", run_state)
         SemanticStore.set_meta(connection, "last_error", "")
         SemanticStore.set_meta(connection, "source_api_url", config.api_url)
         SemanticStore.set_meta(connection, "tree_id", tree_id)
         SemanticStore.set_meta(connection, "account_id", account_id)
-        SemanticStore.set_meta(
-            connection, "tree_identity_source", identity_source
-        )
+        SemanticStore.set_meta(connection, "tree_identity_source", identity_source)
         SemanticStore.set_meta(
             connection,
             "tree_identity_verified",
@@ -1318,13 +1412,13 @@ async def _index_documents(
         SemanticStore.set_meta(
             connection,
             "semantic_include_private",
-            "1" if config.semantic_include_private else "0",
+            "1" if include_private else "0",
         )
         if embeddings_enabled:
-            SemanticStore.set_meta(connection, "embedding_model", config.embedding_model)
             SemanticStore.set_meta(
-                connection, "embedding_fingerprint", fingerprint
+                connection, "embedding_model", config.embedding_model
             )
+            SemanticStore.set_meta(connection, "embedding_fingerprint", fingerprint)
         SemanticStore.set_meta(
             connection,
             "last_result",
@@ -1340,13 +1434,13 @@ async def _index_documents(
             ),
         )
         counts_by_type = SemanticStore.counts_by_type(
-            connection, include_private=config.semantic_include_private
+            connection, include_private=include_private
         )
         total_documents = SemanticStore.document_count(
-            connection, include_private=config.semantic_include_private
+            connection, include_private=include_private
         )
         total_embeddings = SemanticStore.embedding_count(
-            connection, include_private=config.semantic_include_private
+            connection, include_private=include_private
         )
         fts_enabled = SemanticStore.fts_enabled(connection)
 
@@ -1363,7 +1457,7 @@ async def _index_documents(
         "embeddings_added": embeddings_added,
         "embeddings_skipped": embeddings_skipped,
         "embeddings_configured": embeddings_enabled,
-        "include_private": config.semantic_include_private,
+        "include_private": include_private,
         "excluded_private": excluded_private,
         "tree_id": tree_id,
         "account_id": account_id,
@@ -1420,9 +1514,7 @@ async def gramps_semantic_index(
     _ensure_index_directory(target.parent)
     needs_full = full or not _path_exists(target)
     if needs_full:
-        _verify_rebuild_target(
-            target, config, tree_id, tree_identity_verified
-        )
+        _verify_rebuild_target(target, config, tree_id, tree_identity_verified)
         temporary = target.with_name(
             f"{target.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}"
         )
@@ -1493,9 +1585,7 @@ async def gramps_semantic_index(
     except OSError as exc:
         raise _local_index_error(target, exc) from exc
 
-    if not _write_pointer(
-        config, tree_id, target, verified=tree_identity_verified
-    ):
+    if not _write_pointer(config, tree_id, target, verified=tree_identity_verified):
         # The index remains usable; only offline tree selection is degraded.
         pass
     try:
@@ -1514,12 +1604,8 @@ async def gramps_semantic_index(
         if isinstance(exc, OSError):
             raise _local_index_error(target, exc) from exc
         raise
-    if not _write_pointer(
-        config, tree_id, target, verified=tree_identity_verified
-    ):
-        result["warnings"].append(
-            "Could not write the local tree identity pointer."
-        )
+    if not _write_pointer(config, tree_id, target, verified=tree_identity_verified):
+        result["warnings"].append("Could not write the local tree identity pointer.")
     return result
 
 
@@ -1543,13 +1629,13 @@ def _snippet(body: str, terms: Sequence[str], size: int = 260) -> str:
 
 
 def _coverage(
-    connection: sqlite3.Connection, config: Settings
+    connection: sqlite3.Connection,
+    config: Settings,
+    include_private: bool,
 ) -> dict[str, Any]:
-    total = SemanticStore.document_count(
-        connection, include_private=config.semantic_include_private
-    )
+    total = SemanticStore.document_count(connection, include_private=include_private)
     embedded = SemanticStore.embedding_count(
-        connection, include_private=config.semantic_include_private
+        connection, include_private=include_private
     )
     return {
         "total": total,
@@ -1577,6 +1663,7 @@ async def gramps_semantic_search(
     """
 
     config = settings(ctx)
+    include_private = _effective_include_private(ctx, config, "gramps_semantic_search")
     (
         path,
         expected_tree_id,
@@ -1617,21 +1704,17 @@ async def gramps_semantic_search(
             fts_enabled = SemanticStore.fts_enabled(connection)
             document_count = SemanticStore.document_count(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
             embedding_count = SemanticStore.embedding_count(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
             stored_fingerprint = SemanticStore.get_meta(
                 connection, "embedding_fingerprint"
             )
-            last_indexed_at = SemanticStore.get_meta(
-                connection, "last_indexed_at"
-            )
-            index_complete = (
-                SemanticStore.get_meta(connection, "index_complete") == "1"
-            )
+            last_indexed_at = SemanticStore.get_meta(connection, "last_indexed_at")
+            index_complete = SemanticStore.get_meta(connection, "index_complete") == "1"
             run_state = SemanticStore.get_meta(connection, "index_run_state")
             last_error = SemanticStore.get_meta(connection, "last_error")
             if run_state in {"running", "error"}:
@@ -1655,7 +1738,7 @@ async def gramps_semantic_search(
                     selected,
                     candidate_limit,
                     use_fts=fts_enabled,
-                    include_private=config.semantic_include_private,
+                    include_private=include_private,
                 )
             semantic: list[dict[str, Any]] = []
             semantic_used = False
@@ -1690,15 +1773,11 @@ async def gramps_semantic_search(
                     )
                 else:
                     try:
-                        query_vector = (
-                            await _post_embeddings(config, [query])
-                        )[0]
+                        query_vector = (await _post_embeddings(config, [query]))[0]
                     except EmbeddingError as exc:
                         if mode == "semantic":
                             raise
-                        warnings.append(
-                            f"{exc}; returning lexical results."
-                        )
+                        warnings.append(f"{exc}; returning lexical results.")
                     else:
                         semantic = SemanticStore.vector_candidates(
                             connection,
@@ -1706,7 +1785,7 @@ async def gramps_semantic_search(
                             stored_fingerprint or "",
                             selected,
                             candidate_limit,
-                            include_private=config.semantic_include_private,
+                            include_private=include_private,
                         )
                         semantic_used = True
 
@@ -1714,10 +1793,7 @@ async def gramps_semantic_search(
                 warnings.append(
                     "FTS5 is unavailable; lexical search used the LIKE fallback."
                 )
-            if (
-                config.embeddings_configured
-                and embedding_count < document_count
-            ):
+            if config.embeddings_configured and embedding_count < document_count:
                 warnings.append(
                     "Embedding coverage is partial "
                     f"({embedding_count}/{document_count}); semantic results "
@@ -1732,9 +1808,7 @@ async def gramps_semantic_search(
             for item in lexical:
                 rowid = int(item["rowid"])
                 lexical_score = (
-                    float(item["raw_score"]) / lexical_max
-                    if lexical_max > 0
-                    else 0.0
+                    float(item["raw_score"]) / lexical_max if lexical_max > 0 else 0.0
                 )
                 combined[rowid] = {
                     "rowid": rowid,
@@ -1751,9 +1825,7 @@ async def gramps_semantic_search(
                         "semantic_score": None,
                     },
                 )
-                entry["semantic_score"] = round(
-                    float(item["semantic_score"]), 6
-                )
+                entry["semantic_score"] = round(float(item["semantic_score"]), 6)
             for entry in combined.values():
                 lexical_score = entry["lexical_score"]
                 semantic_score = entry["semantic_score"]
@@ -1775,7 +1847,7 @@ async def gramps_semantic_search(
             # rowids. A concurrent full rebuild may os.replace the path, but it
             # must not make this result set mix two database snapshots.
             rows = SemanticStore.fetch_rows(connection, rowids)
-            coverage = _coverage(connection, config)
+            coverage = _coverage(connection, config, include_private)
 
         results = []
         for entry in ranked:
@@ -1818,14 +1890,10 @@ async def gramps_semantic_search(
             "embedding_coverage": coverage,
             "embedding_coverage_ratio": coverage["ratio"],
             "tree_id": identity.get("tree_id"),
-            "tree_identity_verified": identity.get(
-                "tree_identity_verified"
-            ),
+            "tree_identity_verified": identity.get("tree_identity_verified"),
             "source_api_url": identity.get("source_api_url"),
             "account_id": identity.get("account_id"),
-            "account_identity_verified": identity.get(
-                "account_identity_verified"
-            ),
+            "account_identity_verified": identity.get("account_identity_verified"),
             "warnings": warnings,
             "results": results,
         }
@@ -1848,6 +1916,9 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
     """Report semantic index location, size, counts, freshness, and embeddings."""
 
     config = settings(ctx)
+    include_private = _effective_include_private(
+        ctx, config, "gramps_semantic_index_status"
+    )
     (
         path,
         expected_tree_id,
@@ -1862,7 +1933,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
         "embedding_model": config.embedding_model,
         "embedding_api_url": config.embedding_api_url,
         "embedding_config_warning": config.embedding_config_warning,
-        "include_private": config.semantic_include_private,
+        "include_private": include_private,
         "tree_id": expected_tree_id,
         "tree_identity_source": identity_source,
         "max_objects": config.semantic_max_objects,
@@ -1890,9 +1961,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
             # Read the version before validation so status can explain a
             # mismatch instead of leaking a raw SQLite error.
             try:
-                result["schema_version"] = SemanticStore.schema_version(
-                    connection
-                )
+                result["schema_version"] = SemanticStore.schema_version(connection)
             except SemanticIndexError:
                 result["schema_version"] = None
             SemanticStore.validate(connection)
@@ -1906,9 +1975,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
             result["valid"] = True
             result["identity_matches"] = True
             result["tree_id"] = identity.get("tree_id")
-            result["tree_identity_verified"] = identity.get(
-                "tree_identity_verified"
-            )
+            result["tree_identity_verified"] = identity.get("tree_identity_verified")
             result["tree_identity_source"] = SemanticStore.get_meta(
                 connection, "tree_identity_source"
             )
@@ -1921,45 +1988,39 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
             result["fts_enabled"] = SemanticStore.fts_enabled(connection)
             result["counts_by_type"] = SemanticStore.counts_by_type(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
             result["total_documents"] = SemanticStore.document_count(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
             result["total_chars"] = SemanticStore.total_chars(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
             result["total_embeddings"] = SemanticStore.embedding_count(
                 connection,
-                include_private=config.semantic_include_private,
+                include_private=include_private,
             )
-            result["embedding_coverage"] = _coverage(connection, config)
-            result["embedding_coverage_ratio"] = result[
-                "embedding_coverage"
-            ]["ratio"]
+            result["embedding_coverage"] = _coverage(
+                connection, config, include_private
+            )
+            result["embedding_coverage_ratio"] = result["embedding_coverage"]["ratio"]
             result["embedding_model"] = SemanticStore.get_meta(
                 connection, "embedding_model"
             )
             result["index_complete"] = (
                 SemanticStore.get_meta(connection, "index_complete") == "1"
             )
-            result["run_state"] = SemanticStore.get_meta(
-                connection, "index_run_state"
-            )
-            result["last_error"] = SemanticStore.get_meta(
-                connection, "last_error"
-            )
+            result["run_state"] = SemanticStore.get_meta(connection, "index_run_state")
+            result["last_error"] = SemanticStore.get_meta(connection, "last_error")
             for key in (
                 "last_indexed_at",
                 "last_full_at",
                 "last_incremental_at",
                 "last_run_started_at",
             ):
-                result[key] = _iso_or_none(
-                    SemanticStore.get_meta(connection, key)
-                )
+                result[key] = _iso_or_none(SemanticStore.get_meta(connection, key))
             last_result = SemanticStore.get_meta(connection, "last_result")
             if last_result:
                 try:
@@ -1968,9 +2029,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
                     pass
             result["embeddings_match_config"] = bool(
                 config.embeddings_configured
-                and SemanticStore.get_meta(
-                    connection, "embedding_fingerprint"
-                )
+                and SemanticStore.get_meta(connection, "embedding_fingerprint")
                 == _embedding_fingerprint(config)
             )
             warnings: list[str] = []
@@ -1980,9 +2039,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
                     "gramps_semantic_index with full=true to confirm it."
                 )
             if result["run_state"] in {"running", "error"}:
-                detail = (
-                    f": {result['last_error']}" if result["last_error"] else ""
-                )
+                detail = f": {result['last_error']}" if result["last_error"] else ""
                 warnings.append(
                     f"The last indexing run did not finish successfully{detail}."
                 )
@@ -2028,8 +2085,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
                 "valid": False,
                 "requires_full_rebuild": True,
                 "error": (
-                    f"{exc} Run gramps_semantic_index with full=true "
-                    "to rebuild it."
+                    f"{exc} Run gramps_semantic_index with full=true to rebuild it."
                 ),
             }
         )

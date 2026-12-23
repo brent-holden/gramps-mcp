@@ -1,0 +1,209 @@
+{
+  "citations": [
+    {
+      "confidence": 1,
+      "date": null,
+      "media": [],
+      "notes": [],
+      "page": "4",
+      "private": false,
+      "sources": [
+        "Inline source"
+      ]
+    },
+    {
+      "confidence": 2,
+      "date": null,
+      "media": [],
+      "notes": [],
+      "page": "1",
+      "private": false,
+      "sources": [
+        "Shared source"
+      ]
+    },
+    {
+      "confidence": 3,
+      "date": null,
+      "media": [],
+      "notes": [],
+      "page": "12",
+      "private": false,
+      "sources": [
+        "Shared source"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "attributes": [],
+      "citations": [
+        {
+          "confidence": 2,
+          "date": null,
+          "media": [],
+          "notes": [],
+          "page": "1",
+          "private": false,
+          "sources": [
+            "Shared source"
+          ]
+        }
+      ],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          1,
+          1,
+          1900,
+          false
+        ],
+        "modifier": 0,
+        "quality": 0
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Birth"
+    }
+  ],
+  "families": [],
+  "media": [],
+  "notes": [],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [
+        {
+          "confidence": 1,
+          "date": null,
+          "media": [],
+          "notes": [],
+          "page": "4",
+          "private": false,
+          "sources": [
+            "Inline source"
+          ]
+        },
+        {
+          "confidence": 3,
+          "date": null,
+          "media": [],
+          "notes": [],
+          "page": "12",
+          "private": false,
+          "sources": [
+            "Shared source"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "attributes": [],
+          "citations": [
+            {
+              "confidence": 2,
+              "date": null,
+              "media": [],
+              "notes": [],
+              "page": "1",
+              "private": false,
+              "sources": [
+                "Shared source"
+              ]
+            }
+          ],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              1,
+              1,
+              1900,
+              false
+            ],
+            "modifier": 0,
+            "quality": 0
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Birth"
+        }
+      ],
+      "families": [],
+      "gender": 2,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "Cited",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Person"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [],
+  "repositories": [
+    {
+      "addresses": [],
+      "name": "Archive",
+      "notes": [],
+      "private": false,
+      "type": "Unknown",
+      "urls": []
+    }
+  ],
+  "sources": [
+    {
+      "abbrev": "",
+      "attributes": [],
+      "author": "Author",
+      "media": [],
+      "notes": [],
+      "private": false,
+      "pubinfo": "Pub",
+      "repositories": [
+        {
+          "name": "Archive",
+          "type": "Unknown"
+        }
+      ],
+      "title": "Shared source"
+    },
+    {
+      "abbrev": "",
+      "attributes": [],
+      "author": "Inline Author",
+      "media": [],
+      "notes": [],
+      "private": false,
+      "pubinfo": "",
+      "repositories": [],
+      "title": "Inline source"
+    }
+  ]
+}

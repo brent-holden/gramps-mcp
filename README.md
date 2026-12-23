@@ -4,18 +4,16 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 [Gramps Web](https://www.grampsweb.org/). It gives an MCP client structured
 access to a family tree: search, query, relationships, timelines, ancestors,
 descendants, reports, DNA matches, change history, exports, backups, media
-processing, and more. The server covers the Gramps Web API broadly, including
-95 read/analysis tools and 57 write tools, plus the local review
-workflow's 9 tree-safe tools and 1 write tool, the GEDCOM/tree diff
-workflow's 9 tree-safe tools and 2 write tools, and the 11 change-monitoring
-tools (124 read + 60 write = 184 total). Write tools are **disabled by
-default**.
+processing, and more. The full catalog contains 186 tools, including two
+always-on discovery meta-tools. The default `generic` profile exposes a
+24-tool read-only essential surface; write and admin tools remain **disabled
+by default**.
 
 ## Why this server?
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **95 read + 57 opt-in write = 152**, plus 9 review read + 1 review write, 9 diff read + 2 diff write, and 11 monitor tools = 184 total | 16 documented tools |
+| Tools | **186 total**, including discovery; **24 read-only essential tools by default**, with opt-in write/admin surfaces | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
 | Search and retrieval | Full-text search, local lexical/semantic/hybrid index, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
 | Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
@@ -26,6 +24,16 @@ default**.
 
 The other project is a good implementation; this comparison is about feature
 coverage, not a criticism of its quality.
+
+> **Upgrade note:** when neither `GRAMPS_MCP_TOOLSETS` nor
+> `GRAMPS_MCP_CLIENT_PROFILE` is set, the `generic` profile exposes the
+> 24-tool essential read-only surface instead of the full 126-tool read-only
+> surface. Claude Code auto-selects the 73-tool `claude-code` profile via
+> `CLAUDECODE=1`. Restore the previous surface with `GRAMPS_MCP_TOOLSETS=all`
+> or `GRAMPS_MCP_CLIENT_PROFILE=legacy`. Existing explicit
+> `GRAMPS_MCP_TOOLSETS` values are unchanged except for the two always-on
+> discovery tools. When writes/admin are enabled without explicit toolsets,
+> the active profile adds those categories automatically.
 
 ## Quick start
 
@@ -94,11 +102,15 @@ search reindexing) have a second gate:
 GRAMPS_MCP_ENABLE_ADMIN=true
 ```
 
-Both gates must be enabled for those tools. To reduce tool overload, select
-only the categories a client needs:
+Both gates must be enabled for those tools. To reduce tool overload, select a
+client profile or explicit categories:
 
 ```dotenv
-# all (default), core, research, media, writes, review, monitor, admin
+# Optional profile: generic, claude-desktop, claude-code, hermes, legacy
+GRAMPS_MCP_CLIENT_PROFILE=claude-code
+
+# Optional explicit categories (overrides the profile):
+# all, essential, core, research, media, writes, review, monitor, admin
 GRAMPS_MCP_TOOLSETS=core,research
 ```
 
@@ -172,12 +184,14 @@ mcp_servers:
     command: "/path/to/gramps-mcp/.venv/bin/gramps-mcp"
     env:
       GRAMPS_MCP_CONFIG: "/path/to/gramps.env"
+      GRAMPS_MCP_CLIENT_PROFILE: "hermes"
     enabled: true
     timeout: 30
 ```
 
-Verify with `hermes mcp test gramps`; Hermes should report **124 tools** with
-the read-only default.
+Verify with `hermes mcp test gramps`. With
+`GRAMPS_MCP_CLIENT_PROFILE=hermes`, Hermes should report **84 tools** in the
+read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
 
@@ -219,212 +233,94 @@ For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 
 ## Tools
 
-### Read and analysis tools (always available)
+The default `generic` client profile exposes the **essential** surface: 22
+read-only tools plus the two always-on discovery tools. The complete catalog,
+including disabled tools and enablement guidance, is available through
+`gramps_find_tools`, `gramps_describe_tool`, and the generated references:
+
+- [docs/tool-reference.md](docs/tool-reference.md) — every tool by category,
+  with safety, profiles, parameters, examples, and related tools.
+- [docs/tool-catalog.json](docs/tool-catalog.json) — machine-readable catalog.
+- [docs/client-profiles.md](docs/client-profiles.md) — profile matrix and
+  Claude Code/Desktop/Hermes configuration snippets.
+
+At runtime, read `gramps://tool-guide` for the active surface and safety rules,
+`gramps://tool-catalog` for compact JSON, and
+`gramps://tool-reference/{category}` for one category.
+
+### Essential tools (default)
 
 | Tool | Purpose |
 |------|---------|
 | `gramps_search` | Full-text search across people, families, events, places, sources, and more |
 | `gramps_list` | Paginated listing of one object type, with optional Gramps ID filtering |
-| `gramps_get` | Fetch one object by its opaque handle, with optional backlinks |
+| `gramps_get` | Fetch one object by its opaque handle |
 | `gramps_get_many` | Fetch up to 100 handles of one type in a bounded read-only batch |
+| `gramps_query` | Run Gramps' structured query language against any object type |
+| `gramps_get_types` | List default and custom Gramps type vocabularies |
+| `gramps_get_tree_stats` | Get object counts and version information |
+| `gramps_get_capabilities` | Report the active profile, toolsets, gates, and tool counts |
 | `gramps_get_relationship` | Find direct or all relationships between two people |
-| `gramps_get_relationship_paths` | Find chains of family links between two people |
 | `gramps_get_person_timeline` | Get a person's timeline plus 1–5 generations of relatives |
-| `gramps_get_family_timeline` | Get a combined timeline for a family |
-| `gramps_get_event_span` | Get elapsed time between two events, optionally as an age |
 | `gramps_get_ancestors` | List ancestors as structured JSON |
 | `gramps_get_descendants` | List descendants as structured JSON |
 | `gramps_get_common_ancestors` | Find people sharing an ancestor with a person |
-| `gramps_query` | Run Gramps' structured query language against any object type |
-| `gramps_query_people` | Person-specific structured query, kept for convenience |
-| `gramps_filter` | Filter any object type with Gramps' native filter-rule JSON |
 | `gramps_get_recent_changes` | List recent transactions |
-| `gramps_get_object_history` | List the transaction history of one object |
-| `gramps_get_tree_stats` | Get object counts and version information |
-| `gramps_get_types` | List default and custom Gramps type vocabularies |
-| `gramps_list_reports` | List available reports and their options |
-| `gramps_generate_report` | Generate a report as text or base64-encoded binary |
-| `gramps_get_dna_matches` | Get DNA matches and segments for a person |
-| `gramps_get_living` | Estimate living status, optionally with date ranges |
-| `gramps_get_privacy_summary` | Explain how a privacy policy applies to one record |
-| `gramps_preview_redaction` | Preview private/living redaction across sample records |
-| `gramps_get_redacted_records` | Fetch records with private/living data redacted locally |
-| `gramps_export_tree_redacted` | Export with private and living-person filters enforced |
-| `gramps_generate_report_redacted` | Generate a report with enforced privacy options |
-| `gramps_get_person_ydna` | Get Y-DNA clade information for a person |
-| `gramps_get_people_timeline` | Get a consolidated timeline for many people |
-| `gramps_get_families_timeline` | Get a consolidated timeline for many families |
-| `gramps_get_place_coordinates` | Get names and coordinates for all places |
-| `gramps_get_facts` | Get record facts and statistics |
 | `gramps_get_person_evidence` | Collect a person's facts with citations and sources |
-| `gramps_get_fact_evidence` | Get evidence for one fact or an exact fact key |
-| `gramps_find_evidence_conflicts` | Find conflicting dates or places for vital events |
-| `gramps_get_research_log` | Read structured research-log notes on an object |
-| `gramps_list_research_logs` | Scan notes for research-log entries |
 | `gramps_get_proof_summary` | Assemble facts, conflicts, gaps, and research logs |
-| `gramps_get_person_briefing` | Build a privacy-filtered, citation-backed briefing for one person |
-| `gramps_get_family_group_sheet` | Build a family group sheet with cited vital facts for parents and children |
+| `gramps_get_person_briefing` | Build a privacy-filtered, citation-backed briefing |
+| `gramps_get_family_group_sheet` | Build a cited family group sheet |
 | `gramps_get_source_backed_biography` | Render a chronological biography from cited events |
-| `gramps_suggest_research_questions` | Derive research questions from gaps, conflicts, and research logs |
-| `gramps_recommend_next_records` | Suggest record types to search from known evidence gaps |
-| `gramps_research_query` | Route a natural-language research question to enabled read-only tools |
-| `gramps_get_name_formats` | List configured name formats |
-| `gramps_get_name_groups` | List surname-to-group mappings |
-| `gramps_get_bookmarks` | List bookmarks |
-| `gramps_get_custom_filters` | List custom filters and their rules |
-| `gramps_get_translations` | List available translations |
-| `gramps_translate` | Translate strings into a Gramps locale |
-| `gramps_get_holidays` | List holiday calendars |
-| `gramps_get_holiday` | Get holiday names for a country and date |
-| `gramps_get_date_formats` | List locale date formats |
-| `gramps_get_metadata` | Get full database, search, researcher, and server metadata |
-| `gramps_get_researcher` | Get researcher information |
-| `gramps_get_server_metadata` | Get tree-independent server metadata |
-| `gramps_list_tasks` | List background tasks |
-| `gramps_get_task` | Get a background task's status and result |
-| `gramps_list_trees` | List trees visible to the user |
-| `gramps_get_tree` | Get details for one tree |
-| `gramps_get_tree_config` | Get a tree's configuration blob |
-| `gramps_get_transaction` | Get one transaction with its changes |
-| `gramps_get_transaction_users` | List users in the transaction history |
-| `gramps_get_report` | Get one report's metadata and options |
-| `gramps_list_exporters` | List export formats |
-| `gramps_get_exporter` | Get one export format's options |
-| `gramps_export_tree` | Export the tree as text or base64 |
-| `gramps_download_export` | Download a generated export |
-| `gramps_list_importers` | List import formats |
-| `gramps_get_importer` | Get one import format's options |
-| `gramps_list_backups` | List stored backups |
-| `gramps_download_backup` | Download a stored backup |
-| `gramps_get_media_file` | Download a media file as text or base64 |
-| `gramps_get_media_faces` | Get detected face regions |
-| `gramps_get_media_thumbnail` | Get a media thumbnail |
-| `gramps_get_media_cropped` | Get a cropped media image |
-| `gramps_get_media_tile` | Get a map tile for georeferenced media |
-| `gramps_download_media_archive` | Download a generated media ZIP |
-| `gramps_parse_dna_match` | Parse a raw DNA match string |
-| `gramps_verify_tree` | Run Gramps' data verification checks |
-| `gramps_find_duplicate_people` | Find possible duplicate people with evidence scores |
-| `gramps_find_duplicate_candidates` | Find review candidates for people, places, sources, media, and families |
-| `gramps_preview_merge` | Preview a field-level merge without writing |
-| `gramps_plan_merge` | Build a complete merge plan with choices and custom values |
-| `gramps_get_merge_undo_plan` | Reconstruct an ordered undo plan from transaction history |
-| `gramps_find_uncited_records` | List records that have no citations |
-| `gramps_find_broken_media` | List media records whose files are missing |
-| `gramps_wait_for_task` | Wait for a background task to finish |
-| `gramps_get_data_quality_report` | Run verification and return parsed findings |
-| `gramps_check_undo_transaction` | Check whether a transaction can be undone cleanly |
-| `gramps_get_capabilities` | Report server version, toolsets, and write/admin gates |
-| `gramps_list_proposals` | List local change proposals and review-queue counts |
-| `gramps_get_proposal` | Inspect a proposal, its preview, comments, and history |
-| `gramps_get_change_feed` | Poll Gramps transaction history with a cursor |
-| `gramps_propose_create` | Propose a new record without modifying the tree |
-| `gramps_propose_update` | Propose an update with an ETag-backed diff preview |
-| `gramps_propose_merge` | Propose a merge with both ETags; `workbench=true` adds a field-level plan |
-| `gramps_comment_proposal` | Add a local comment to a proposal |
-| `gramps_approve_proposal` | Mark a proposal approved for application |
-| `gramps_reject_proposal` | Reject a proposal |
-| `gramps_semantic_index` | Build or refresh the local lexical/semantic index |
-| `gramps_semantic_search` | Search the local index with lexical, semantic, or hybrid ranking |
-| `gramps_semantic_index_status` | Report index location, size, counts, freshness, and embeddings |
-| `gramps_compare_gedcom` | Compare a GEDCOM file under `GRAMPS_MCP_IMPORT_ROOT` to the active tree (local diff session) |
-| `gramps_compare_trees` | Compare another tree, read through a named profile, to the active tree |
-| `gramps_list_diff_sessions` | List diff sessions with status, source, and counts |
-| `gramps_get_diff_session` | Page through privacy-redacted changes, conflicts, and match statistics |
-| `gramps_get_diff_change` | Show one change's field diff, match candidates, impact, and resolution |
-| `gramps_resolve_diff` | Resolve field, identity, and duplicate conflicts in a session |
-| `gramps_select_diff_changes` | Select or deselect changes, with dependency closure |
-| `gramps_discard_diff_session` | Delete a session and its stored source, snapshots, and journal |
-| `gramps_diff_to_proposals` | Convert selected changes into review proposals |
+| `gramps_suggest_research_questions` | Derive research questions from gaps and conflicts |
+| `gramps_recommend_next_records` | Suggest record types to search from known gaps |
+| `gramps_research_query` | Route a natural-language research question to enabled tools |
 
-The `gramps_propose_*`, comment, approve, and reject tools, and the diff
-compare/resolve/select/discard/to-proposals tools, are local workflow
-actions: they work with the read-only server but are annotated as writes
-because they change local review or diff-session state, not the Gramps tree.
-`gramps_semantic_index` is also a local write: it updates an index file on
-the MCP server and never modifies the Gramps tree. Read tools that do not
-change local state are annotated read-only and idempotent.
-
-### Change monitoring tools (`monitor` toolset)
-
-These tools are available on the read-only server. Subscription management
-changes only local SQLite state; it never modifies the Gramps tree.
-
-| Tool | Annotation | Purpose |
-|------|------------|---------|
-| `gramps_poll_changes` | read-only | Stateless transaction poll with a client-held `after_id` cursor |
-| `gramps_create_change_subscription` | local write | Create a named subscription with a server-held cursor and optional webhook |
-| `gramps_list_change_subscriptions` | read-only | List subscriptions, pending counts, cursors, and last errors |
-| `gramps_get_change_subscription` | read-only | Inspect one subscription and delivery counts; never returns the webhook secret |
-| `gramps_update_change_subscription` | local write | Enable/disable, change filters/webhooks, reset cursors, rotate secrets |
-| `gramps_delete_change_subscription` | local write | Delete a subscription and its stored events/deliveries |
-| `gramps_poll_change_subscription` | local write | Force one poll, persist matching events, and publish notifications |
-| `gramps_read_change_events` | read-only | Read stored events without advancing the read cursor |
-| `gramps_ack_change_events` | local write | Monotonically advance the read cursor |
-| `gramps_list_change_deliveries` | read-only | Inspect webhook delivery status and errors |
-| `gramps_retry_change_delivery` | local write | Requeue a failed or dead webhook delivery |
-
-Resources: `gramps://changes` lists subscriptions, and
-`gramps://changes/{subscription_id}` returns a subscription summary plus up
-to 50 events after its read cursor. Reading a resource does not advance the
-cursor.
-
-### Write tools (opt-in)
-
-Write tools are registered only when `GRAMPS_MCP_ENABLE_WRITES=true` is set
-before the server starts. For each object type there are two tools:
-
-- `gramps_create_<type>` — create a record
-- `gramps_update_<type>` — update a record by handle; omitted fields are
-  preserved unless `merge=false`
-
-where `<type>` is one of `person`, `family`, `event`, `place`, `source`,
-`citation`, `note`, `media`, `repository`, or `tag`.
-
-Additional write tools:
+Two discovery tools are registered in every profile and explicit toolset:
 
 | Tool | Purpose |
 |------|---------|
-| `gramps_delete_object` | Delete an object; requires `confirm=true` |
-| `gramps_upload_media` | Upload a file from `GRAMPS_MCP_MEDIA_ROOT` and create its media record |
-| `gramps_undo_transaction` | Undo a transaction; requires `confirm=true` |
-| `gramps_merge_records` | Execute a workbench plan with dry-run, confirmation, ETag/fingerprint checks, and undo planning |
-| `gramps_apply_diff` | Dry-run or apply a selected diff plan with plan-hash confirmation, ETag preflight, and a journal |
-| `gramps_undo_diff` | Undo an applied diff session through transaction history |
-| `gramps_merge_objects` | Raw merge endpoint; the survivor is `phoenix`, the deleted duplicate is `titanic` |
-| `gramps_set_bookmark` | Add or remove a bookmark |
-| `gramps_set_name_group` | Map a surname to a canonical name group |
-| `gramps_save_custom_filter` | Create or update a custom filter |
-| `gramps_delete_custom_filter` | Delete a custom filter; requires `confirm=true` |
-| `gramps_update_researcher` | Update the tree's researcher information |
-| `gramps_reindex_search` | Trigger a full or incremental search reindex |
-| `gramps_upload_media_file` | Replace or restore a media record's file |
-| `gramps_ocr_media` | Run OCR on a media file |
-| `gramps_create_media_archive` | Create a ZIP archive of media files |
-| `gramps_upload_media_archive_zip` | Import a ZIP of media files |
-| `gramps_import_file` | Import a file, with `dry_run=true` by default |
-| `gramps_restore_file` | Replace tree contents from a file, with `dry_run=true` by default |
-| `gramps_create_backup` | Create a stored backup |
-| `gramps_delete_backup` | Delete a stored backup; requires `confirm=true` |
-| `gramps_restore_backup` | Restore a stored backup, with `dry_run=true` by default |
-| `gramps_restore_uploaded_backup` | Restore an uploaded backup, with `dry_run=true` by default |
-| `gramps_create_objects` | Create up to 100 objects in one transaction |
-| `gramps_delete_objects_by_handle` | Delete specific objects in bulk |
-| `gramps_edit_objects_by_handle` | Add/remove tags or set privacy on many objects |
-| `gramps_create_tree` | Create a tree in multi-tree setups |
-| `gramps_update_tree` | Update a tree's name or quotas |
-| `gramps_set_tree_enabled` | Enable or disable a tree |
-| `gramps_repair_tree` | Run Gramps' database check and repair |
-| `gramps_migrate_tree` | Upgrade a tree's database schema |
-| `gramps_set_tree_config` | Replace a tree's configuration blob |
-| `gramps_create_person_with_birth_death` | Create a person and optional birth/death events |
-| `gramps_add_event_to_person` | Create an event and attach it to a person |
-| `gramps_link_family` | Create a family from parent and child handles |
-| `gramps_create_source_and_citation` | Create a source and citation, optionally attached |
-| `gramps_attach_note` | Create a note and attach it to any object |
-| `gramps_attach_media` | Attach existing media to any object |
-| `gramps_add_research_log_entry` | Create a structured research-log note and attach it |
-| `gramps_apply_proposal` | Apply an approved proposal; requires write access, confirmation, and conflict acknowledgement for workbench merges |
+| `gramps_find_tools` | Deterministic intent search over the full catalog, including disabled tools, enable hints, and recipes |
+| `gramps_describe_tool` | Full parameter table, example, safety, related tools, and enablement for one tool |
+
+### Toolsets and client profiles
+
+`essential` is additive: selecting it alongside `research`, `review`, or any
+other category only adds tools. The existing `all`, `core`, `research`,
+`media`, `writes`, `review`, `monitor`, and `admin` categories keep their
+previous semantics. Explicit `GRAMPS_MCP_TOOLSETS` values do not auto-expand
+when write/admin gates are enabled.
+
+Client profiles choose a starting surface:
+
+| Profile | Base toolsets | Read-only | With writes | With writes + admin |
+|---|---|---:|---:|---:|
+| `generic` | `essential` | 24 | 75 | 93 |
+| `claude-desktop` | `essential` | 24 | 75 | 93 |
+| `claude-code` | `essential,research` | 73 | 124 | 142 |
+| `hermes` | `essential,research,monitor` | 84 | 135 | 153 |
+| `legacy` | `all` | 129 | 177 | 192 |
+
+Profile-derived selections automatically add `writes` when
+`GRAMPS_MCP_ENABLE_WRITES=true`, and `admin` when both gates are true.
+Claude Code is auto-detected via `CLAUDECODE=1`. See
+[docs/client-profiles.md](docs/client-profiles.md) for configuration snippets.
+
+### Local-write and write tools
+
+Review proposals, diff sessions, monitor subscriptions, and the semantic index
+are local-write tools: they change local state only, not the Gramps tree. They
+are excluded from the essential default and enabled by their `review`,
+`monitor`, `core`, or `research` categories.
+
+Write tools are registered only when `GRAMPS_MCP_ENABLE_WRITES=true` is set
+before the server starts. For each object type there are
+`gramps_create_<type>` and `gramps_update_<type>` tools, where `<type>` is one
+of `person`, `family`, `event`, `place`, `source`, `citation`, `note`, `media`,
+`repository`, or `tag`. Additional write tools cover deletes, media uploads,
+merges, imports, backups, tree administration, guided workflows, and review
+application. Browse them in the
+[generated reference](docs/tool-reference.md) or find one with
+`gramps_find_tools`.
 
 The write tools accept native Gramps object dictionaries, with a few friendly
 aliases such as `given_name`/`surname`, `text` for notes, `name` for places,
@@ -451,6 +347,22 @@ GRAMPS_MCP_IMPORT_ROOT=/srv/genealogy/imports
 Imports, restores, and media ZIP uploads default to `dry_run=true` where the
 API supports it. Non-dry-run imports/restores require `confirm=true`.
 
+### Change monitoring tools (`monitor` toolset)
+
+`gramps_poll_changes` is read-only. Subscription management
+(`gramps_create_change_subscription`, `gramps_update_change_subscription`,
+`gramps_delete_change_subscription`, `gramps_poll_change_subscription`,
+`gramps_ack_change_events`, `gramps_retry_change_delivery`) changes only local
+SQLite state; it never modifies the Gramps tree. Read tools include
+`gramps_list_change_subscriptions`, `gramps_get_change_subscription`,
+`gramps_read_change_events`, and `gramps_list_change_deliveries`.
+
+Resources: `gramps://changes` lists subscriptions, and
+`gramps://changes/{subscription_id}` returns a subscription summary plus up
+to 50 events after its read cursor. Reading a resource does not advance the
+cursor. The `hermes` profile includes this surface; other profiles can add the
+`monitor` toolset explicitly.
+
 ### Write safety and previews
 
 - Every write is validated before it reaches Gramps. Common field types,
@@ -463,7 +375,92 @@ API supports it. Non-dry-run imports/restores require `confirm=true`.
   elicitation can instead set `interactive_confirm=true` to approve the action
   interactively.
 - Write audit events can be appended to `GRAMPS_MCP_AUDIT_LOG` with payloads
-  redacted.
+  redacted. Events include the `write_batch_id` and a hashed idempotency key
+  when available; raw keys and payloads are never logged.
+- Every journaled mutation returns a `write_batch_id`. Direct writes,
+  workflows, extras, merge, review apply, and diff apply/undo all share one
+  write-ahead journal, while merge undo plans and diff session journals keep
+  their existing formats.
+
+### Unified write journal, idempotency, and undo
+
+The write journal lives in `GRAMPS_MCP_JOURNAL_DIR` (default
+`~/.local/state/gramps-mcp/journal`, directories `0700`, files `0600`). Each
+batch records intent before the mutation, then before/after snapshots, ETags,
+fingerprints, transaction IDs, and outcomes. A hash-chained event log makes
+interrupted writes recoverable. Snapshots contain full historical records, so
+treat the directory as sensitive genealogical data.
+
+```text
+gramps_list_write_batches(status="needs_reconciliation")
+gramps_get_write_batch(batch_id="wb_...")
+gramps_check_write_batch(batch_id="wb_...")
+gramps_undo_write_batch(batch_id="wb_...", dry_run=true)
+gramps_undo_write_batch(batch_id="wb_...", dry_run=false, confirm=true)
+gramps_recover_write_batch(batch_id="wb_...", action="reconcile")
+gramps_discard_write_batch(batch_id="wb_...", confirm=true)
+```
+
+- `gramps_list_write_batches`, `gramps_get_write_batch`, and
+  `gramps_check_write_batch` are read-only. Snapshot and event contents require
+  write access because they contain full records.
+- `gramps_undo_write_batch` dispatches by origin: direct/workflow writes use
+  transaction undo when IDs resolve and snapshot compensation otherwise;
+  extras use per-operation recovery; merge batches execute the stored
+  `undo_plan`; review batches use native compensation or the merge plan; diff
+  batches delegate to `gramps_undo_diff`. System/undo batches are audit
+  records and cannot be undone.
+- Undo defaults to `dry_run=true` and requires `confirm=true` to execute.
+  `mode="auto"` prefers transaction undo, `mode="transaction"` requires it,
+  `mode="compensate"` restores snapshots, and `mode="restore_backup"` is
+  admin-only and requires `force=true`. Drift, deletes, and transactions that
+  touch records outside the batch require `force=true`.
+- `gramps_recover_write_batch` reconciles unknown outcomes by reading the
+  tree, retries only operations that are safe to replay, or abandons a batch.
+  Interrupted background imports/bulk tasks are reconciled through task state.
+- Cross-tree undo/recovery is refused when the API URL, account, or tree
+  identity differs. Unverified tree identity requires `force=true`.
+
+**Idempotency keys.** Every Gramps-mutating tool accepts an optional
+`idempotency_key` (1–128 characters). Scope is `(tool, key)`. A same-key,
+same-request replay returns the stored result with `idempotent_replay: true`
+and performs no Gramps call; a different request raises a conflict. Failed
+batches that never started a mutation can retry under the same key. Keys are
+hashed before storage, expire after `GRAMPS_MCP_JOURNAL_IDEMPOTENCY_DAYS`
+(default 7), and are rejected when journaling is disabled. Dry-runs neither
+claim keys nor create batches.
+
+Transaction IDs are captured from write responses when available
+(`GRAMPS_MCP_JOURNAL_CAPTURE_TRANSACTIONS=true`) and otherwise resolved
+lazily from history at undo/check time, so ordinary writes do not pay for a
+baseline history request.
+
+**Automatic pre-write backups.** `GRAMPS_MCP_WRITE_AUTO_BACKUP` is `off`
+(default), `destructive` (deletes, merges, imports/restores, bulk edit/delete,
+media replacement, tree repair/migration, diff apply, proposal apply), or
+`all`. A per-call `auto_backup` boolean overrides the mode. Backups run lazily
+after validation and immediately before the first mutation, require the admin
+gate, and abort the write on failure unless
+`GRAMPS_MCP_WRITE_AUTO_BACKUP_BEST_EFFORT=true`.
+`GRAMPS_MCP_WRITE_AUTO_BACKUP_TIMEOUT` bounds task waiting (default 300s).
+
+**Retention and limits.** Terminal batches are cleaned after
+`GRAMPS_MCP_JOURNAL_RETENTION_DAYS` (default 30); `partial`,
+`needs_reconciliation`, `applying`, `undoing`, and `undo_partial` batches are
+protected. Bounds include `GRAMPS_MCP_JOURNAL_MAX_BATCHES`,
+`GRAMPS_MCP_JOURNAL_MAX_BATCH_BYTES`,
+`GRAMPS_MCP_JOURNAL_MAX_SNAPSHOT_BYTES`, and
+`GRAMPS_MCP_JOURNAL_MAX_OPERATIONS`.
+`GRAMPS_MCP_JOURNAL_SNAPSHOT_MODE=metadata` stores only hashes/ETags and
+disables snapshot compensation while retaining transaction undo.
+
+**Honest limitations.** Multi-record writes are not atomic; the journal makes
+outcomes recoverable and auditable rather than rolling them back as one unit.
+Compensation is best-effort and refuses concurrent drift unless forced.
+Delete recreation requires `force=true` and may not restore references from
+other records. Exactly-once delivery is impossible across a network, so an
+ambiguous outcome must be reconciled, never blindly retried. The journal is
+local and single-host, like the review and diff stores.
 
 ### Object type names
 
@@ -543,6 +540,90 @@ records:
 `gramps_generate_report_redacted` preflights the report's `options_dict` and
 refuses to run if the report cannot enforce the requested privacy controls.
 
+## Server-wide privacy mode
+
+The tools above accept a per-call `PrivacyPolicy`. A server-wide privacy mode
+adds a common enforcement floor across read tools, resources, semantic search,
+monitoring, diff, review, merge, evidence, and research outputs:
+
+| Mode | Data behavior | Unknown living status | Per-call policy |
+|---|---|---|---|
+| `off` | Existing behavior; no extra lookups | Existing behavior | Existing behavior |
+| `warn` | Return data unchanged with `privacy` counts/warnings | Return unchanged; warn that analysis was incomplete | Not clamped |
+| `redact` | Omit private records, remove private entries/references, apply living policy | Treat as living; return safe partial results with `complete: false` | Clamped to the server floor |
+| `strict` | Same as `redact`, plus fail-closed handling of generated/opaque output | Omit unverified people; single-record/opaque tools raise `ToolError` | Clamped to the server floor |
+
+`warn` is an observation mode, not a security boundary. `strict` is
+recommended for HTTP or multi-client deployments. Fully permissive means
+`include_private=true` and `living=include_all`; only then may opaque outputs
+such as backups pass without additional checks.
+
+Configure the mode and policy floor:
+
+```dotenv
+GRAMPS_MCP_PRIVACY_MODE=redact
+GRAMPS_MCP_PRIVACY_INCLUDE_PRIVATE=false
+GRAMPS_MCP_PRIVACY_LIVING=exclude_all
+GRAMPS_MCP_PRIVACY_YEARS_AFTER_DEATH=0
+GRAMPS_MCP_PRIVACY_TOOL_MODES=gramps_get=warn,gramps_download_backup=off
+GRAMPS_MCP_PRIVACY_MAX_LOOKUPS=100
+GRAMPS_MCP_PRIVACY_TIMEOUT=10
+GRAMPS_MCP_PRIVACY_AUDIT_LOG=~/.local/state/gramps-mcp/privacy-audit.log
+```
+
+Per-tool overrides take precedence over the global mode. Unknown tool names,
+unknown modes, and write/admin tools are rejected at startup. A per-tool `off`
+is an explicit administrator escape hatch and is reported by
+`gramps_get_capabilities`. In `redact` and `strict`, the effective policy is
+the more restrictive combination of server and per-call policy:
+`include_private` is ANDed, `living` uses the most restrictive mode, and
+`years_after_death` uses the maximum.
+
+Enforcement is applied at tool registration. Strategies cover record trees,
+concise/projection output, relationships/timelines, source-enforced
+exports/reports/facts, opaque tasks, media/DNA, evidence/research, semantic
+search, monitoring, diff, review/transaction feeds, merges, and metadata.
+Guarded responses include a `privacy` block with mode, policy, counts,
+`complete`, lookup usage, and warnings. Existing `privacy` blocks gain a
+`server` sub-object rather than being replaced.
+
+Strict mode additionally:
+
+- Omits people whose living status cannot be verified, even in name modes.
+- Removes unresolved private-reference targets and omits records that cannot
+  be made safe.
+- Drops unverifiable derived fields such as `profile` and `backlinks` unless
+  the effective policy is fully permissive.
+- Uses conservative server-side living filtering for exports, reports, and
+  facts because generated contents cannot be inspected record by record.
+- Runs a final verification scan and fails closed if record-shaped output
+  still violates policy.
+
+Exports, reports, and facts use Gramps' source-side controls. Note that on
+those endpoints `private=true` means *exclude* private records; living modes
+map to `IncludeAll`, `FullNameOnly`, `LastNameOnly`, `ReplaceCompleteName`,
+and `ExcludeAll`. `initials` falls back to `ReplaceCompleteName` with a
+warning. Reports are preflighted and refused if they do not expose the
+required privacy options.
+
+The optional audit log is JSONL with mode `0600`. It records timestamp, tool,
+mode, outcome, reason codes, counts, lookup usage, and duration. Handles,
+names, record contents, and query text are never written. Privacy lookups are
+deduplicated per call, reference lookups use bulk chunks, and
+`GRAMPS_MCP_PRIVACY_MAX_LOOKUPS` / `GRAMPS_MCP_PRIVACY_TIMEOUT` bound the work.
+`off` performs no privacy lookups and does not copy responses.
+
+Free text is not semantically scrubbed, matching the existing privacy-tool
+limitation. Semantic indexing in an enforced mode forces private-row
+exclusion and purges previously indexed private rows; reindex after returning
+to `off` to restore them. Monitoring subscription policies and diff session
+policies are stored unchanged and clamped at use/read time. Rollback is
+`GRAMPS_MCP_PRIVACY_MODE=off`; no stored data is rewritten except semantic
+private-row purging during an enforced index run.
+
+Recommended rollout: `off` → `warn` with audit logging → `redact` with
+targeted per-tool overrides → `strict`.
+
 ## Review proposals
 
 The `review` toolset adds a local, file-backed review workflow. It lets an AI
@@ -569,6 +650,11 @@ gramps_apply_proposal(proposal_id="prop_...", confirm=true)
   `gramps_plan_merge`. Applying a workbench proposal uses the safe merge
   engine and requires `acknowledge_conflicts=true` when unresolved conflicts
   remain.
+- Applying a proposal creates a unified write batch linked by
+  `references.proposal_id`. Create/update applies record before/after
+  snapshots; workbench merges reuse the merge undo plan; legacy merges record
+  their own operation. `gramps_undo_write_batch` can undo the apply while the
+  proposal store remains authoritative for proposal status.
 - Proposal files live in `GRAMPS_MCP_REVIEW_DIR` (default
   `~/.local/state/gramps-mcp/reviews`), mode `0700`, with files mode `0600`.
   Each file has a SHA-256 integrity hash.
@@ -668,7 +754,9 @@ those. Apply refuses changes that still have an active proposal.
 with `privacy`. Private records are returned with `payload: null` and
 `redacted: true`; living or unknown-status people show only name, gender,
 and family links. Incoming-only people are treated as living unless a death
-or a birth more than 110 years ago is known.
+or a birth more than 110 years ago is known. The server-wide privacy floor is
+applied when the session is read, and strict mode omits changes whose payload
+cannot be verified.
 
 **Apply, transactions, and undo.** Apply requires the exact `plan_hash`
 (calling without one returns the plan without writing), then `confirm=true`
@@ -693,14 +781,38 @@ undo return `semantic_index_stale: true`: refresh `gramps_semantic_index`
 and re-check evidence (`gramps_get_person_evidence`,
 `gramps_find_evidence_conflicts`) after large changes.
 
+Diff apply and undo also create **envelope** batches in the unified write
+journal. The envelope stores only the `diff_session_id`, plan hash, and a
+read-safe result summary; `DiffStore`, `journal.json`, `apply.json`,
+`undo.json`, and `gramps_undo_diff` keep their existing behavior.
+`gramps_undo_write_batch` delegates to the native diff undo for these
+batches.
+
 **Supported GEDCOM.** The bounded internal parser handles GEDCOM 5.5.1
-(5.5 with a warning; 7.x is rejected): `HEAD`, `INDI`, `FAM`, `SOUR`,
-`NOTE`, `OBJE`, `REPO`, `SUBM`, CONC/CONT, UTF-8/UTF-16/ANSEL encodings,
-dates with modifiers, ranges, B.C., dual years, and calendar escapes, name
-pieces, place hierarchies and coordinates, citations with `QUAY`, and
-`RESN`/`_PRIV`. Unknown or custom tags are preserved as `GEDCOM:<tag>`
-attributes with a warning, so nothing is dropped silently. Media files are
-not uploaded; only media metadata is compared.
+(5.5 with a warning) and a documented bounded subset of GEDCOM 7.0: `HEAD`,
+`INDI`, `FAM`, `SOUR`, `NOTE`/`SNOTE`, `OBJE`, `REPO`, `SUBM`, CONC/CONT,
+UTF-8/UTF-16/ANSEL encodings for 5.5.1, UTF-8-only 7.0, dates with modifiers,
+ranges, B.C., dual years, and calendar escapes, name pieces, place
+hierarchies and coordinates, citations with `QUAY`, `UID`/`EXID`,
+`SCHMA`, `@VOID@`, `ASSO.ROLE`, and `RESN`/`_PRIV`. Other 7.x versions are
+parsed as 7.0 with an `untested version` warning; 8.0 and later are
+rejected. Unknown or custom tags are preserved as `GEDCOM:<tag>` attributes
+with a warning, so nothing is dropped silently. Media files are not
+uploaded; only media metadata is compared. See
+[docs/gedcom-7-support.md](docs/gedcom-7-support.md) for the structure
+matrix.
+
+**Round-trip guarantees.** Offline tests use a deterministic test-only
+emitter; live integration tests use Gramps Web's real GEDCOM and Gramps XML
+importer/exporter in throwaway trees. Equality is semantic, not byte
+equality: a handle-independent projection compares people, families,
+events, places, sources, citations, notes, media metadata, and repositories,
+with an explicit allowlist of known losses (XREF/handle/Gramps ID changes,
+`CHAN` removal, place merging, inline-source sharing, default note types,
+media checksum/file exclusion, Roman-calendar text fallback, Gramps
+name-type normalization, and live-only Gramps behaviors documented in
+[docs/gedcom-interoperability.md](docs/gedcom-interoperability.md)). There
+is deliberately no production GEDCOM writer.
 
 Sessions live in `GRAMPS_MCP_DIFF_DIR` (default
 `~/.local/state/gramps-mcp/diffs`, mode `0700`, files `0600`) with integrity
@@ -792,8 +904,10 @@ before anything is stored:
   time. The objective is truncated unless the note is private; findings,
   conclusions, and next steps require `include_payload=true`.
 
-Changing a subscription policy affects new events only. Webhook deliveries
-use the already-redacted stored event.
+Changing a subscription policy affects new events only. Stored subscription
+policies are clamped to the server privacy floor at use time; webhook
+deliveries are re-filtered against the current server policy immediately
+before sending, and strict mode drops protected events.
 
 ### Webhooks
 
@@ -959,8 +1073,16 @@ reconstruct a plan later. A preceding phoenix update is only a candidate
 unless its transaction ID is supplied explicitly, so an unrelated edit is not
 undone by accident.
 
+`gramps_merge_records` also writes a unified batch with `origin="merge"`.
+The batch records both records' initial snapshots, pre-update and merge-post
+phases, and the resulting `undo_plan` in its references.
+`gramps_undo_write_batch` executes that stored plan rather than reimplementing
+merge reversal; `gramps_get_merge_undo_plan` and the plan format are
+unchanged.
+
 Legacy `gramps_merge_objects` and merge proposals without a workbench plan
-remain available and keep their original behavior.
+remain available and keep their original behavior. Legacy merges are recorded
+in the journal with a manual undo note because they have no stored undo plan.
 
 ## Local semantic search
 
@@ -989,6 +1111,12 @@ marks old embeddings stale and re-embeds the corpus on the next refresh.
 
 The index is available in the `core`, `research`, and `all` toolsets. Limits
 for objects, characters, and embeddings are configurable; see `.env.example`.
+
+Private records are excluded by default. `GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true`
+opts in, but an enforced server-wide privacy mode overrides that setting,
+purges private rows during indexing, and filters person results plus
+citation/source handles at query time. `gramps_semantic_index_status` reports
+the effective `include_private` value.
 
 ## Natural-language research assistant
 
@@ -1301,8 +1429,9 @@ ${EDITOR:-nano} .env
 docker compose up -d --build
 ```
 
-The compose file binds the HTTP endpoint to `127.0.0.1:8000` and mounts
-`./media` read-only for optional media uploads. With Podman, use
+The compose file binds the HTTP endpoint to `127.0.0.1:8000`, mounts
+`./media` read-only for optional media uploads, and persists the write
+journal at `/data/journal` on the `gramps-mcp-data` volume. With Podman, use
 `podman compose` or build with `podman build --format docker`.
 
 For a stdio container instead:
@@ -1430,6 +1559,46 @@ Podman), use:
 COMPOSE=podman-compose ./scripts/integration-test.sh
 ```
 
+Hermetic interoperability checks (no credentials or network) are:
+
+```bash
+python scripts/check_gedcom_corpus.py --strict   # hashes, licenses, privacy
+HYPOTHESIS_PROFILE=ci pytest tests/fuzz -q -m "not fuzz_long"
+pytest tests/protocol -q                         # stdio/HTTP/SSE/in-memory
+```
+
+The disposable integration stack runs the live regression suite and the
+throwaway-tree interoperability tests (GEDCOM and native Gramps XML round
+trips). It uses multi-tree mode, creates a site admin plus an isolated tree
+and tree-scoped users, and disables the throwaway trees afterwards. To run
+the interoperability tests against an existing multi-tree Gramps Web:
+
+```bash
+GRAMPS_API_URL=http://127.0.0.1:5001 \
+GRAMPS_MCP_LIVE_TESTS=1 GRAMPS_MCP_LIVE_WRITE_TESTS=1 \
+GRAMPS_MCP_INTEROP_ADMIN_USERNAME=admin \
+GRAMPS_MCP_INTEROP_ADMIN_PASSWORD=secret \
+  .venv/bin/python -m pytest tests/test_interoperability_live.py -q \
+  -m "not fuzz_long"
+```
+
+**MCP compatibility.** CI exercises the in-memory client, a real stdio
+subprocess, streamable HTTP, and SSE on Python 3.11-3.13 against both the
+minimum supported MCP SDK (`2.4.0`) and the latest allowed (`<3`). Packaged
+artifacts are also checked with real MCP sessions: the extracted `.mcpb`
+over stdio and the Docker image over streamable HTTP, both via
+`scripts/mcp_smoke.py`. For manual checks, use MCP Inspector or a desktop
+client with the same stdio command or HTTP endpoint; automated coverage stays
+on the SDK clients.
+
+Regenerate the tool manifest and reference docs after changing tool metadata:
+
+```bash
+.venv/bin/python -m gramps_mcp.tool_docs
+# CI/verification: fail if generated files drift
+.venv/bin/python -m gramps_mcp.tool_docs --check
+```
+
 To run the opt-in live regression suite against an existing instance:
 
 ```bash
@@ -1439,9 +1608,11 @@ GRAMPS_MCP_LIVE_TESTS=1 GRAMPS_MCP_LIVE_WRITE_TESTS=1 \
   .venv/bin/python -m pytest tests/test_live_regression.py -q
 ```
 
-Current status: **336 tests passing, 17 live tests skipped by default**, plus
-live read and write sweeps against Gramps Web 3.27.2 and a seeded disposable
-integration stack.
+The suite covers the essential default, every client profile, discovery
+search and enablement hints, generated documentation, and the full legacy
+surface, plus live read and write sweeps against Gramps Web 3.27.2, a
+seeded disposable integration stack, and throwaway-tree GEDCOM/native XML
+interoperability.
 
 ## Example prompts
 

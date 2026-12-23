@@ -91,7 +91,13 @@ def connect(monkeypatch, handler, *, writes: bool = False, admin: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes, enable_admin=admin))
+    return Client(
+        build_server(
+            enable_writes=writes,
+            enable_admin=admin,
+            toolsets=frozenset({"all"}),
+        )
+    )
 
 
 def write_profiles(path: Path, payload: dict[str, Any]) -> Path:
@@ -982,6 +988,9 @@ def test_cli_profile_listing_and_selection(gramps_env, monkeypatch, capsys):
 
     run_calls: list[dict[str, Any]] = []
     monkeypatch.setattr(
+        server_module, "build_server", lambda **kwargs: server_module.mcp
+    )
+    monkeypatch.setattr(
         server_module.mcp,
         "run",
         lambda **kwargs: run_calls.append(kwargs),
@@ -1580,7 +1589,11 @@ def test_version_policy_statuses():
 def test_get_many_is_registered_as_read_only_core_tool():
     tools = {
         tool.name: tool
-        for tool in anyio.run(build_server(enable_writes=False).list_tools)
+        for tool in anyio.run(
+            build_server(
+                enable_writes=False, toolsets=frozenset({"all"})
+            ).list_tools
+        )
     }
     assert "gramps_get_many" in tools
     assert "gramps_get_many" in CORE_TOOL_NAMES
@@ -1977,3 +1990,516 @@ async def test_introspection_cache_does_not_store_raw_token():
         assert second.token == "raw-bearer-token"
     finally:
         await verifier.aclose()
+
+# ---------------------------------------------------------------------------
+# Scale phase 1: identity keys, single-flight, dedupe, operation memo,
+# pagination, and cache diagnostics
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_cache_key_uses_cached_identity_hash(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True})
+
+    client = GrampsClient(
+        make_settings(access_token="token-a"),
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        assert (
+            client._cache_key("/api/people/p1", None)[1]
+            == client._cache_identity_hash
+        )
+
+        def fail() -> str:
+            raise AssertionError("identity hash recomputed")
+
+        monkeypatch.setattr(client, "_compute_cache_identity", fail)
+        assert await client.get_json("/api/people/p1") == {"ok": True}
+        assert await client.get_json("/api/people/p1") == {"ok": True}
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_access_token_change_refreshes_identity_hash():
+    client = GrampsClient(
+        make_settings(access_token="token-a"),
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={})
+        ),
+    )
+    try:
+        original = client._cache_identity_hash
+        await client._set_access_token("token-b")
+        assert client._cache_identity_hash != original
+        assert (
+            client._cache_key("/api/people/p1", None)[1]
+            == client._cache_identity_hash
+        )
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_single_flight_shares_concurrent_identical_gets():
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.01)
+        return httpx.Response(200, json={"handle": "p1"})
+
+    client = GrampsClient(
+        make_settings(access_token="token"),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        results = await asyncio.gather(
+            *(client.get_json("/api/people/p1") for _ in range(20))
+        )
+        await client.get_json("/api/people/p1")
+        stats = await client.cache_stats()
+    finally:
+        await client.aclose()
+
+    assert calls == 1
+    assert results == [{"handle": "p1"}] * 20
+    assert stats["inflight_shares"] == 19
+    assert stats["misses"] == 1
+    assert stats["hits"] == 1
+    assert stats["hit_ratio"] == 0.5
+
+
+@pytest.mark.anyio
+async def test_use_cache_false_bypasses_single_flight():
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0.01)
+        return httpx.Response(200, json={"n": calls})
+
+    client = GrampsClient(
+        make_settings(access_token="token"),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        await asyncio.gather(
+            *(
+                client.get_json("/api/people/p1", use_cache=False)
+                for _ in range(5)
+            )
+        )
+    finally:
+        await client.aclose()
+    assert calls == 5
+
+
+@pytest.mark.anyio
+async def test_get_many_dedupes_requests_and_preserves_order():
+    calls = {"p1": 0, "p2": 0, "p3": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        handle = request.url.path.rsplit("/", 1)[-1]
+        calls[handle] += 1
+        return httpx.Response(200, json={"handle": handle})
+
+    client = GrampsClient(
+        make_settings(access_token="token", cache_ttl=0),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        requests = [
+            ("/api/people/p1", None),
+            ("/api/people/p2", None),
+            ("/api/people/p1", None),
+            ("/api/people/p1", {}),
+            ("/api/people/p3", None),
+            ("/api/people/p2", None),
+        ]
+        results = await client.get_many_json(requests)
+        stats = await client.cache_stats()
+    finally:
+        await client.aclose()
+
+    assert [item.data["handle"] for item in results] == [
+        "p1",
+        "p2",
+        "p1",
+        "p1",
+        "p3",
+        "p2",
+    ]
+    assert calls == {"p1": 1, "p2": 1, "p3": 1}
+    assert stats["deduped_requests"] == 3
+
+
+@pytest.mark.anyio
+async def test_get_many_use_cache_passthrough():
+    calls = {"p1": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["p1"] += 1
+        return httpx.Response(200, json={"n": calls["p1"]})
+
+    client = GrampsClient(
+        make_settings(access_token="token"),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    requests = [("/api/people/p1", None)]
+    try:
+        await client.get_many_json(requests)
+        await client.get_many_json(requests)
+        assert calls["p1"] == 1
+        await client.get_many_json(requests, use_cache=False)
+    finally:
+        await client.aclose()
+    assert calls["p1"] == 2
+
+
+@pytest.mark.anyio
+async def test_tool_errors_activates_operation_memo_and_writes_clear_it():
+    calls: list[tuple[str, str]] = []
+    clock = [0.0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        return httpx.Response(200, json={"path": request.url.path})
+
+    settings = make_settings(access_token="token", cache_ttl=10)
+    client = GrampsClient(
+        settings, transport=httpx.MockTransport(handler)
+    )
+    client._cache = ResponseCache(
+        ttl=10,
+        max_entries=10,
+        max_entry_bytes=10000,
+        max_bytes=100000,
+        clock=lambda: clock[0],
+    )
+    client._min_interval = 0
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(
+            lifespan_context={
+                "client": client,
+                "settings": settings,
+                "telemetry": NullTelemetry(),
+            }
+        )
+    )
+
+    @tool_errors
+    async def tool(ctx):
+        await client.get_json("/api/people/a")
+        clock[0] = 11.0  # stale response-cache entry; the memo still serves it
+        await client.get_json("/api/people/a")
+        await client.get_json("/api/people/a", use_cache=False)
+        await client.post_json("/api/people/", json={"handle": "b"})
+        await client.get_json("/api/people/a")
+        return "ok"
+
+    try:
+        assert await tool(ctx) == "ok"
+        clock[0] = 22.0  # stale again; tool completion dropped the memo
+        await client.get_json("/api/people/a")
+    finally:
+        await client.aclose()
+
+    assert calls == [
+        ("GET", "/api/people/a"),
+        ("GET", "/api/people/a"),
+        ("POST", "/api/people/"),
+        ("GET", "/api/people/a"),
+        ("GET", "/api/people/a"),
+    ]
+
+
+@pytest.mark.anyio
+async def test_nested_tool_errors_share_operation_memo():
+    calls: list[str] = []
+    clock = [0.0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"path": request.url.path})
+
+    settings = make_settings(access_token="token", cache_ttl=10)
+    client = GrampsClient(
+        settings, transport=httpx.MockTransport(handler)
+    )
+    client._cache = ResponseCache(
+        ttl=10,
+        max_entries=10,
+        max_entry_bytes=10000,
+        max_bytes=100000,
+        clock=lambda: clock[0],
+    )
+    client._min_interval = 0
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(
+            lifespan_context={
+                "client": client,
+                "settings": settings,
+                "telemetry": NullTelemetry(),
+            }
+        )
+    )
+
+    @tool_errors
+    async def inner(ctx):
+        await client.get_json("/api/people/a")
+
+    @tool_errors
+    async def outer(ctx):
+        await client.get_json("/api/people/a")
+        clock[0] = 11.0  # stale response-cache entry; the shared memo serves it
+        await inner(ctx)
+        await client.get_json("/api/people/a")
+
+    try:
+        await outer(ctx)
+    finally:
+        await client.aclose()
+    assert calls == ["/api/people/a"]
+
+
+@pytest.mark.anyio
+async def test_operation_memo_is_disabled_with_the_response_cache():
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"path": request.url.path})
+
+    settings = make_settings(access_token="token", cache_ttl=0)
+    client = GrampsClient(
+        settings, transport=httpx.MockTransport(handler)
+    )
+    client._min_interval = 0
+    ctx = SimpleNamespace(
+        request_context=SimpleNamespace(
+            lifespan_context={
+                "client": client,
+                "settings": settings,
+                "telemetry": NullTelemetry(),
+            }
+        )
+    )
+
+    @tool_errors
+    async def tool(ctx):
+        await client.get_json("/api/people/a")
+        await client.get_json("/api/people/a")
+
+    try:
+        await tool(ctx)
+    finally:
+        await client.aclose()
+    assert calls == ["/api/people/a", "/api/people/a"]
+
+
+@pytest.mark.anyio
+async def test_iter_list_pages_uses_total_without_empty_trailing_page():
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        pagesize = int(request.url.params["pagesize"])
+        calls.append(page)
+        total = 250
+        start = (page - 1) * pagesize
+        items = [
+            {"handle": f"p{index}"}
+            for index in range(start, min(start + pagesize, total))
+        ]
+        return httpx.Response(
+            200, json=items, headers={"X-Total-Count": str(total)}
+        )
+
+    client = GrampsClient(
+        make_settings(access_token="token", cache_ttl=0),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        pages = [
+            payload
+            async for payload in client.iter_list_pages(
+                "/api/people/", page_size=100, use_cache=False
+            )
+        ]
+    finally:
+        await client.aclose()
+
+    assert calls == [1, 2, 3]
+    assert [len(payload["items"]) for payload in pages] == [100, 100, 50]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("total", "expected_pages"),
+    [(200, [1, 2]), (100, [1]), (0, [1])],
+)
+async def test_iter_list_pages_stops_at_exact_total(total, expected_pages):
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        pagesize = int(request.url.params["pagesize"])
+        calls.append(page)
+        start = (page - 1) * pagesize
+        items = [
+            {"handle": f"p{index}"}
+            for index in range(start, min(start + pagesize, total))
+        ]
+        return httpx.Response(
+            200, json=items, headers={"X-Total-Count": str(total)}
+        )
+
+    client = GrampsClient(
+        make_settings(access_token="token", cache_ttl=0),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        pages = [
+            payload
+            async for payload in client.iter_list_pages(
+                "/api/people/", page_size=100, use_cache=False
+            )
+        ]
+    finally:
+        await client.aclose()
+
+    assert calls == expected_pages
+    assert sum(len(payload["items"]) for payload in pages) == total
+
+
+@pytest.mark.anyio
+async def test_iter_list_pages_falls_back_to_short_pages_without_total():
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        calls.append(page)
+        start = (page - 1) * 100
+        items = [
+            {"handle": f"p{index}"}
+            for index in range(start, min(start + 100, 250))
+        ]
+        return httpx.Response(200, json=items)
+
+    client = GrampsClient(
+        make_settings(access_token="token", cache_ttl=0),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        pages = [
+            payload
+            async for payload in client.iter_list_pages(
+                "/api/people/", page_size=100, use_cache=False
+            )
+        ]
+    finally:
+        await client.aclose()
+
+    assert calls == [1, 2, 3]
+    assert [len(payload["items"]) for payload in pages] == [100, 100, 50]
+
+
+@pytest.mark.anyio
+async def test_capabilities_expose_scale_cache_stats(gramps_env, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        return httpx.Response(404, json={})
+
+    async with connect(monkeypatch, handler) as client:
+        result = await client.call_tool("gramps_get_capabilities", {})
+    cache = result.structured_content["cache"]
+    assert "hit_ratio" in cache
+    assert "inflight_shares" in cache
+    assert "deduped_requests" in cache
+
+
+@pytest.mark.anyio
+async def test_iter_list_pages_respects_server_page_size_cap():
+    calls: list[int] = []
+    cap = 50
+    total = 120
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page"])
+        calls.append(page)
+        start = (page - 1) * cap
+        items = [
+            {"handle": f"p{index}"}
+            for index in range(start, min(start + cap, total))
+        ]
+        return httpx.Response(
+            200, json=items, headers={"X-Total-Count": str(total)}
+        )
+
+    client = GrampsClient(
+        make_settings(access_token="token", cache_ttl=0),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        pages = [
+            payload
+            async for payload in client.iter_list_pages(
+                "/api/people/", page_size=100, use_cache=False
+            )
+        ]
+    finally:
+        await client.aclose()
+
+    assert calls == [1, 2, 3]
+    assert [len(payload["items"]) for payload in pages] == [50, 50, 20]
+
+
+@pytest.mark.anyio
+async def test_single_flight_and_operation_memo_handle_compressed_bodies():
+    import gzip
+
+    body = gzip.compress(b'{"handle": "p1"}')
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.01)
+        return httpx.Response(
+            200,
+            content=body,
+            headers={
+                "Content-Encoding": "gzip",
+                "Content-Type": "application/json",
+            },
+        )
+
+    client = GrampsClient(
+        make_settings(access_token="token"),
+        transport=httpx.MockTransport(handler),
+    )
+    client._min_interval = 0
+    try:
+        shared = await asyncio.gather(
+            *(client.get_json("/api/people/p1") for _ in range(5))
+        )
+        with client.operation_scope():
+            first = await client.get_json("/api/people/p1")
+            second = await client.get_json("/api/people/p1")
+    finally:
+        await client.aclose()
+
+    assert shared == [{"handle": "p1"}] * 5
+    assert first == second == {"handle": "p1"}

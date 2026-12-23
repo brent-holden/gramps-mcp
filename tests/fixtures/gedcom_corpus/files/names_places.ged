@@ -1,0 +1,29 @@
+0 HEAD
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @I1@ INDI
+1 NAME John /von Smith/ Jr.
+2 NPFX Dr.
+2 GIVN John
+2 NICK Johnny
+2 SPFX von
+2 SURN Smith
+2 NSFX Jr.
+2 TYPE birth
+1 NAME Johnny /Smith/
+2 TYPE aka
+1 SEX M
+1 ASSO @I2@
+2 RELA Godfather
+1 ALIA @I2@
+1 BIRT
+2 PLAC Boston, Suffolk, Massachusetts, USA
+3 FORM City, County, State, Country
+3 MAP
+4 LATI N42.3601
+4 LONG W71.0589
+0 @I2@ INDI
+1 NAME Jane /Doe/
+0 TRLR

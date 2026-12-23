@@ -949,11 +949,13 @@ EXTRA_READ_TITLES = {
 
 
 def register_extra_read_tools(mcp: Any) -> None:
+    from .privacy_mode import privacy_guard
+
     for func in EXTRA_READ_TOOLS:
         mcp.tool(
             name=func.__name__,
             title=EXTRA_READ_TITLES[func.__name__],
             description=func.__doc__,
             annotations=READ_ONLY,
-        )(tool_errors(func))
+        )(tool_errors(privacy_guard(func)))
 

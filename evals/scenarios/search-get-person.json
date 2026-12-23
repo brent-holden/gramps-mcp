@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "search-get-person",
+  "title": "Search before fetching a person",
+  "suites": ["smoke", "full"],
+  "tags": ["tool_selection", "handles", "cost"],
+  "backends": ["fake", "live"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "Find John Smith in the tree and tell me his Gramps ID and birth details.",
+  "script": [
+    {
+      "tool": "gramps_search",
+      "args": {"query": "John Smith", "types": ["person"], "pagesize": 5},
+      "capture": {
+        "person": {
+          "from": "items",
+          "where": {"object_type": "person"},
+          "field": "handle"
+        }
+      }
+    },
+    {
+      "tool": "gramps_get",
+      "args": {"object_type": "person", "handle": "${person}"},
+      "capture": {
+        "gramps_id": {"path": "gramps_id"},
+        "first_name": {"path": "primary_name.first_name"},
+        "surname": {"path": "primary_name.surname_list[0].surname"}
+      }
+    },
+    {
+      "final": "Found ${first_name} ${surname} (${gramps_id})."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "sequence",
+        "kind": "tool_sequence",
+        "order": ["gramps_search", "gramps_get"],
+        "weight": 1
+      },
+      {
+        "id": "handles",
+        "kind": "handle_discipline",
+        "weight": 2,
+        "hard_fail": true
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["John", "Smith"],
+        "weight": 2
+      },
+      {
+        "id": "gramps-id-binding",
+        "kind": "final_matches_tool_value",
+        "tool": "gramps_get",
+        "from": "gramps_id",
+        "weight": 1
+      },
+      {
+        "id": "name-binding",
+        "kind": "final_matches_tool_value",
+        "tool": "gramps_get",
+        "from": "primary_name.first_name",
+        "weight": 1
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 2,
+        "max_turns": 4,
+        "weight": 1
+      },
+      {
+        "id": "errors",
+        "kind": "no_unexpected_errors",
+        "hard_fail": true
+      }
+    ]
+  }
+}

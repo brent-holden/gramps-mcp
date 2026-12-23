@@ -31,7 +31,7 @@ variable "http_port" {
 variable "image" {
   type        = string
   description = "Gramps MCP image. Pin a release in production."
-  default     = "ghcr.io/brent-holden/gramps-mcp:0.6.0"
+  default     = "ghcr.io/brent-holden/gramps-mcp:0.7.0"
 }
 
 variable "config_volume" {
@@ -127,7 +127,7 @@ job "gramps-mcp" {
         command = "sh"
         args = [
           "-c",
-          "set -eu; install -d -m 0700 -o 10001 -g 10001 /config; install -d -m 0700 -o 10001 -g 10001 /config/downloads"
+          "set -eu; install -d -m 0700 -o 10001 -g 10001 /config; install -d -m 0700 -o 10001 -g 10001 /config/downloads; install -d -m 0700 -o 10001 -g 10001 /config/journal"
         ]
       }
 
@@ -168,6 +168,7 @@ job "gramps-mcp" {
         GRAMPS_MCP_TOOLSETS      = var.toolsets
         GRAMPS_MCP_AUDIT_LOG     = "/config/audit.log"
         GRAMPS_MCP_DOWNLOAD_DIR  = "/config/downloads"
+        GRAMPS_MCP_JOURNAL_DIR   = "/config/journal"
         GRAMPS_MCP_LOG_LEVEL     = var.log_level
       }
 

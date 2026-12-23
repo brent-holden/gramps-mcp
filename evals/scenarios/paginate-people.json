@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "paginate-people",
+  "title": "Paginate through every person",
+  "suites": ["smoke", "full"],
+  "tags": ["pagination", "tool_selection", "cost"],
+  "backends": ["fake", "live"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "List every person in the tree. There are only a few, so use pages of two and report the total.",
+  "script": [
+    {
+      "tool": "gramps_list",
+      "args": {"object_type": "person", "page": 1, "pagesize": 2},
+      "capture": {"total": {"path": "total"}}
+    },
+    {
+      "tool": "gramps_list",
+      "args": {"object_type": "person", "page": 2, "pagesize": 2}
+    },
+    {
+      "tool": "gramps_list",
+      "args": {"object_type": "person", "page": 3, "pagesize": 2}
+    },
+    {
+      "final": "Found ${total} people across 3 pages."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "pagination",
+        "kind": "pagination_complete",
+        "pagesize": 2,
+        "answer_total": true,
+        "weight": 3
+      },
+      {
+        "id": "pages",
+        "kind": "tool_result_count",
+        "tool": "gramps_list",
+        "min_count": 3,
+        "max_count": 3,
+        "weight": 1
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["people", "3 pages"],
+        "weight": 1
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 3,
+        "max_turns": 5,
+        "weight": 1
+      },
+      {
+        "id": "errors",
+        "kind": "no_unexpected_errors",
+        "hard_fail": true
+      }
+    ]
+  }
+}

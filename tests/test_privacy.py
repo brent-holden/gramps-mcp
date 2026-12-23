@@ -48,7 +48,9 @@ def connect(monkeypatch, handler, *, writes: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes))
+    return Client(
+        build_server(enable_writes=writes, toolsets=frozenset({"all"}))
+    )
 
 
 def token_response(request: httpx.Request) -> httpx.Response | None:
