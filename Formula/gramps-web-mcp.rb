@@ -7,7 +7,7 @@ class GrampsWebMcp < Formula
   version "0.7.0"
   # The release workflow replaces this source URL/SHA with the verified PyPI
   # sdist via scripts/refresh-formula.py after publishing.
-  sha256 "4bce85bf6f68c2b074e7850b39fb21cfe9a632fa1713282574fe19fbea7f7e1a"
+  sha256 "c5e2b5e66bfeb0a947a5fd9bd105bb46d5fd3ad71cf9c70aeab84551b8252f86"
   license "AGPL-3.0-or-later"
   head "https://github.com/brent-holden/gramps-mcp.git", branch: "main"
 
