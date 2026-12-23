@@ -3,20 +3,19 @@ class GrampsWebMcp < Formula
 
   desc "Model Context Protocol server for Gramps Web"
   homepage "https://github.com/brent-holden/gramps-mcp"
-  url "https://files.pythonhosted.org/packages/source/g/gramps-web-mcp/gramps_web_mcp-0.6.0.tar.gz"
-  # This is the SHA-256 of the local dist/ sdist. The release workflow
-  # replaces it with the SHA-256 of the sdist actually uploaded to PyPI via
-  # scripts/refresh-formula.py. Do not copy a local build SHA here.
-  sha256 "30f6affc8efa63bc9139cc0fb85d12067bcea47af2ca40548963b51e8f2cbaf4"
-  license "AGPL-3.0-or-later"
+  url "https://github.com/brent-holden/gramps-mcp/archive/refs/tags/v0.6.0.tar.gz"
   version "0.6.0"
+  # The release workflow replaces this source URL/SHA with the verified PyPI
+  # sdist via scripts/refresh-formula.py after publishing.
+  sha256 "4bce85bf6f68c2b074e7850b39fb21cfe9a632fa1713282574fe19fbea7f7e1a"
+  license "AGPL-3.0-or-later"
   head "https://github.com/brent-holden/gramps-mcp.git", branch: "main"
 
   depends_on "certifi" => :no_linkage
   depends_on "cryptography" => :no_linkage
   depends_on "pydantic" => :no_linkage
-  depends_on "rpds-py" => :no_linkage
   depends_on "python@3.15"
+  depends_on "rpds-py" => :no_linkage
 
   pypi_packages exclude_packages: %w[certifi cryptography pydantic rpds-py]
 
