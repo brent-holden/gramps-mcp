@@ -9,6 +9,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from .audit import audit_tool
 from .extras_read import BookmarkNamespace, FilterNamespace, _params
 from .shared import (
     CLASS_NAMES,
@@ -22,6 +23,7 @@ from .shared import (
     settings,
     tool_errors,
 )
+from .toolsets import ADMIN_TOOL_NAMES, tool_enabled
 from .writes import _normalize
 
 MergeType = Literal[
@@ -96,6 +98,7 @@ async def gramps_merge_objects(
         str, Field(description="Handle of the duplicate record to merge and delete.")
     ],
     confirm: bool = False,
+    interactive_confirm: bool = False,
     family_merger: Annotated[
         bool,
         Field(description="For people, merge duplicate spouse/parent families."),
@@ -198,6 +201,7 @@ async def gramps_delete_custom_filter(
     name: Annotated[str, Field(min_length=1, max_length=200)],
     force: bool = False,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Delete a custom filter."""
 
@@ -283,10 +287,12 @@ async def gramps_ocr_media(
 ) -> dict[str, Any]:
     """Run OCR on a media file."""
 
+    await ctx.report_progress(0, 1, "Starting OCR")
     payload = await client(ctx).post_json(
         f"/api/media/{quote(handle, safe='')}/ocr",
         params=_params(lang=lang, format=format),
     )
+    await ctx.report_progress(1, 1, "OCR task started")
     return {"handle": handle, "result": payload}
 
 
@@ -303,6 +309,7 @@ async def gramps_upload_media_archive_zip(
         str, Field(description="ZIP path relative to GRAMPS_MCP_MEDIA_ROOT.")
     ],
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Upload a ZIP of media files for import."""
 
@@ -326,18 +333,21 @@ async def gramps_import_file(
     ],
     dry_run: bool = True,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Import a file into the tree, or preview it with dry_run."""
 
     if not dry_run:
         _require_confirm(confirm, "Importing a file")
     content, _filename = _read_upload(ctx, file_path, root_kind="import")
+    await ctx.report_progress(0, 1, "Uploading import file")
     payload = await client(ctx).post_content(
         f"/api/importers/{quote(extension, safe='')}/file",
         content=content,
         content_type="application/octet-stream",
         params=_params(dry_run=dry_run),
     )
+    await ctx.report_progress(1, 1, "Import task started")
     return {"extension": extension, "dry_run": dry_run, "result": payload}
 
 
@@ -351,6 +361,7 @@ async def gramps_restore_file(
     ],
     dry_run: bool = True,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Replace the tree contents with an uploaded backup file."""
 
@@ -369,7 +380,10 @@ async def gramps_restore_file(
 async def gramps_create_backup(ctx: Context) -> dict[str, Any]:
     """Create a stored backup of the current tree."""
 
-    return {"result": await client(ctx).post_json("/api/backups/")}
+    await ctx.report_progress(0, 1, "Starting backup")
+    payload = await client(ctx).post_json("/api/backups/")
+    await ctx.report_progress(1, 1, "Backup task started")
+    return {"result": payload}
 
 
 async def gramps_delete_backup(
@@ -378,6 +392,7 @@ async def gramps_delete_backup(
         str, Field(min_length=1, max_length=120, pattern=r"^[A-Za-z0-9._-]+$")
     ],
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Delete a stored backup."""
 
@@ -396,6 +411,7 @@ async def gramps_restore_backup(
     tree_settings: bool = True,
     users: bool = True,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Restore a stored backup, or preview the changes with dry_run."""
 
@@ -420,6 +436,7 @@ async def gramps_restore_uploaded_backup(
     tree_settings: bool = True,
     users: bool = True,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Restore an uploaded backup archive, or preview the changes."""
 
@@ -448,6 +465,7 @@ async def gramps_create_objects(
         ),
     ],
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Create multiple Gramps objects in one transaction."""
 
@@ -455,6 +473,8 @@ async def gramps_create_objects(
     normalized = []
     for item in objects:
         class_name = item.get("_class")
+        if not isinstance(class_name, str):
+            raise ToolError(f"Unsupported or missing _class: {class_name!r}")
         object_type = _CLASS_TO_TYPE.get(class_name)
         if not object_type:
             raise ToolError(f"Unsupported or missing _class: {class_name!r}")
@@ -469,6 +489,7 @@ async def gramps_delete_objects_by_handle(
     handles: Annotated[list[Handle], Field(min_length=1, max_length=100)],
     background: bool = False,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Delete specific objects of one type by handle."""
 
@@ -503,6 +524,7 @@ async def gramps_edit_objects_by_handle(
     ],
     background: bool = False,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Apply add_tag, remove_tag, or set_private to many objects."""
 
@@ -579,6 +601,7 @@ async def gramps_set_tree_enabled(
     ],
     enabled: bool,
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Enable or disable a tree."""
 
@@ -594,6 +617,7 @@ async def gramps_repair_tree(
         str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     ],
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Run Gramps' database check and repair on a tree."""
 
@@ -608,6 +632,7 @@ async def gramps_migrate_tree(
         str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     ],
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Upgrade a tree's database schema."""
 
@@ -623,6 +648,7 @@ async def gramps_set_tree_config(
     ],
     config: dict[str, Any],
     confirm: bool = False,
+    interactive_confirm: bool = False,
 ) -> dict[str, Any]:
     """Replace a tree's configuration blob."""
 
@@ -662,6 +688,8 @@ EXTRA_WRITE_TOOLS = [
     gramps_set_tree_config,
 ]
 
+EXTRA_WRITE_TOOL_NAMES = {func.__name__ for func in EXTRA_WRITE_TOOLS}
+
 EXTRA_WRITE_TITLES = {
     "gramps_merge_objects": "Merge duplicate records",
     "gramps_set_bookmark": "Set a bookmark",
@@ -692,9 +720,25 @@ EXTRA_WRITE_TITLES = {
 }
 
 
-def register_extra_write_tools(mcp: MCPServer) -> None:
+def register_extra_write_tools(
+    mcp: MCPServer,
+    *,
+    include_admin: bool = True,
+    toolsets: frozenset[str] = frozenset({"all"}),
+    extra_write_names: frozenset[str] = frozenset(),
+) -> None:
     for func in EXTRA_WRITE_TOOLS:
         name = func.__name__
+        if not include_admin and name in ADMIN_TOOL_NAMES:
+            continue
+        if not tool_enabled(
+            name,
+            toolsets=toolsets,
+            writes_enabled=True,
+            admin_enabled=include_admin,
+            extra_write_names=set(extra_write_names),
+        ):
+            continue
         if name in {
             "gramps_delete_custom_filter",
             "gramps_delete_backup",
@@ -724,4 +768,4 @@ def register_extra_write_tools(mcp: MCPServer) -> None:
             title=EXTRA_WRITE_TITLES[name],
             description=func.__doc__,
             annotations=annotations,
-        )(tool_errors(func))
+        )(audit_tool(tool_errors(func)))

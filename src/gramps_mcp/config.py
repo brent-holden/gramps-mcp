@@ -26,14 +26,39 @@ def _load_env_file() -> Path:
 
 
 def writes_enabled() -> bool:
-    """Return the write gate without requiring Gramps credentials.
-
-    Tool registration happens before a client connects, so this must not
-    raise when credentials are absent.
-    """
+    """Return the write gate without requiring Gramps credentials."""
 
     _load_env_file()
     return _env_bool("GRAMPS_MCP_ENABLE_WRITES", False)
+
+
+def admin_enabled() -> bool:
+    """Return whether administrative write tools are enabled."""
+
+    _load_env_file()
+    return _env_bool("GRAMPS_MCP_ENABLE_ADMIN", False)
+
+
+def enabled_toolsets() -> frozenset[str]:
+    """Return the requested tool categories, defaulting to all."""
+
+    _load_env_file()
+    raw = os.environ.get("GRAMPS_MCP_TOOLSETS", "all")
+    return frozenset(
+        item.strip().lower() for item in raw.split(",") if item.strip()
+    ) or frozenset({"all"})
+
+
+def http_auth_config() -> tuple[str | None, str, str]:
+    """Return (bearer token, issuer URL, resource URL) for HTTP transport."""
+
+    _load_env_file()
+    token = os.environ.get("GRAMPS_MCP_HTTP_TOKEN") or None
+    issuer = os.environ.get(
+        "GRAMPS_MCP_HTTP_ISSUER_URL", "http://127.0.0.1:8000"
+    )
+    resource = os.environ.get("GRAMPS_MCP_HTTP_RESOURCE_URL", issuer)
+    return token, issuer, resource
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +79,13 @@ class Settings:
     import_root: Path | None = None
     max_upload_bytes: int = 25 * 1024 * 1024
     max_download_bytes: int = 25 * 1024 * 1024
+    toolsets: frozenset[str] = frozenset({"all"})
+    enable_admin: bool = False
+    audit_log: Path | None = None
+    download_dir: Path | None = None
+    http_token: str | None = field(default=None, repr=False)
+    http_issuer_url: str = "http://127.0.0.1:8000"
+    http_resource_url: str = "http://127.0.0.1:8000"
 
     @property
     def has_credentials(self) -> bool:
@@ -79,18 +111,20 @@ def load_settings() -> Settings:
     if not api_url.startswith(("http://", "https://")):
         raise ValueError("GRAMPS_API_URL must start with http:// or https://")
 
-    media_root_value = os.environ.get("GRAMPS_MCP_MEDIA_ROOT")
-    media_root = (
-        Path(media_root_value).expanduser().resolve()
-        if media_root_value
+    def optional_dir(name: str) -> Path | None:
+        value = os.environ.get(name)
+        return Path(value).expanduser().resolve() if value else None
+
+    media_root = optional_dir("GRAMPS_MCP_MEDIA_ROOT")
+    import_root = optional_dir("GRAMPS_MCP_IMPORT_ROOT")
+    download_dir = optional_dir("GRAMPS_MCP_DOWNLOAD_DIR")
+    audit_log_value = os.environ.get("GRAMPS_MCP_AUDIT_LOG")
+    audit_log = (
+        Path(audit_log_value).expanduser()
+        if audit_log_value
         else None
     )
-    import_root_value = os.environ.get("GRAMPS_MCP_IMPORT_ROOT")
-    import_root = (
-        Path(import_root_value).expanduser().resolve()
-        if import_root_value
-        else None
-    )
+    http_token, http_issuer, http_resource = http_auth_config()
 
     settings = Settings(
         api_url=api_url,
@@ -111,6 +145,13 @@ def load_settings() -> Settings:
                 "GRAMPS_MCP_MAX_DOWNLOAD_BYTES", str(25 * 1024 * 1024)
             )
         ),
+        toolsets=enabled_toolsets(),
+        enable_admin=_env_bool("GRAMPS_MCP_ENABLE_ADMIN", False),
+        audit_log=audit_log,
+        download_dir=download_dir,
+        http_token=http_token,
+        http_issuer_url=http_issuer,
+        http_resource_url=http_resource,
     )
     if not settings.has_credentials:
         raise ValueError(

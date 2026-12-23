@@ -10,6 +10,7 @@ from mcp import Client
 from gramps_mcp.client import GrampsClient
 from gramps_mcp.server import READ_TOOLS, build_server
 from gramps_mcp.extras_write import EXTRA_WRITE_TOOLS
+from gramps_mcp.workflows import WORKFLOW_TOOL_NAMES
 from gramps_mcp.shared import CLASS_NAMES
 import gramps_mcp.server as server_module
 
@@ -30,14 +31,14 @@ def gramps_env(monkeypatch, tmp_path):
     return tmp_path
 
 
-def connect(monkeypatch, handler, *, writes: bool = False):
+def connect(monkeypatch, handler, *, writes: bool = False, admin: bool = False):
     real_client = GrampsClient
 
     def factory(settings):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes))
+    return Client(build_server(enable_writes=writes, enable_admin=admin))
 
 
 def token_response(request: httpx.Request) -> httpx.Response | None:
@@ -54,7 +55,10 @@ def test_write_tools_are_opt_in(gramps_env):
         for tool in anyio.run(build_server(enable_writes=False).list_tools)
     }
     with_writes = {
-        tool.name for tool in anyio.run(build_server(enable_writes=True).list_tools)
+        tool.name
+        for tool in anyio.run(
+            build_server(enable_writes=True, enable_admin=True).list_tools
+        )
     }
     expected_writes = {
         f"gramps_{operation}_{object_type}"
@@ -65,6 +69,7 @@ def test_write_tools_are_opt_in(gramps_env):
         "gramps_upload_media",
         "gramps_undo_transaction",
         *(func.__name__ for func in EXTRA_WRITE_TOOLS),
+        *WORKFLOW_TOOL_NAMES,
     }
     assert read_only == {func.__name__ for func in READ_TOOLS}
     assert with_writes - read_only == expected_writes
@@ -73,6 +78,7 @@ def test_write_tools_are_opt_in(gramps_env):
     assert "gramps_create_person" in with_writes
     assert "gramps_merge_objects" in with_writes
     assert "gramps_import_file" in with_writes
+    assert "gramps_create_person_with_birth_death" in with_writes
 
 
 @pytest.mark.anyio
@@ -139,10 +145,13 @@ async def test_create_and_update_person_payload(gramps_env, monkeypatch):
                     "primary_name": {"first_name": "Ada", "surname_list": []},
                     "note_list": ["note1"],
                 },
+                headers={"ETag": '"person-v1"'},
             )
         if request.method == "PUT" and request.url.path == "/api/people/person1":
+            assert request.headers["If-Match"] == '"person-v1"'
             assert body["note_list"] == ["note1"]
             assert body["gender"] == 0
+            assert body["primary_name"]["first_name"] == "Ada"
             assert body["primary_name"]["surname_list"] == [{"surname": "Byron"}]
             return httpx.Response(
                 200,
@@ -171,7 +180,7 @@ async def test_create_and_update_person_payload(gramps_env, monkeypatch):
             "gramps_update_person",
             {
                 "handle": "person1",
-                "data": {"gender": "female", "primary_name": {"surname_list": [{"surname": "Byron"}]}},
+                "data": {"gender": "female", "surname": "Byron"},
             },
         )
         assert updated.is_error is False
@@ -510,7 +519,7 @@ async def test_import_requires_confirmation_and_import_root(
             return httpx.Response(201, json={"ok": True})
         return httpx.Response(404, json={"message": "unexpected"})
 
-    async with connect(monkeypatch, handler, writes=True) as client:
+    async with connect(monkeypatch, handler, writes=True, admin=True) as client:
         preview = await client.call_tool(
             "gramps_import_file",
             {"extension": "ged", "file_path": "tree.ged", "dry_run": True},
@@ -537,3 +546,91 @@ async def test_import_requires_confirmation_and_import_root(
         )
         assert imported.is_error is False
         assert uploads == [b"0 HEAD\n", b"0 HEAD\n"]
+
+
+def test_admin_gate_and_toolsets(gramps_env, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_ENABLE_WRITES", "true")
+    monkeypatch.setenv("GRAMPS_MCP_ENABLE_ADMIN", "false")
+    writes_only = {
+        tool.name
+        for tool in anyio.run(
+            build_server(enable_writes=True, enable_admin=False).list_tools
+        )
+    }
+    assert "gramps_create_person" in writes_only
+    assert "gramps_import_file" not in writes_only
+
+    everything = {
+        tool.name
+        for tool in anyio.run(
+            build_server(enable_writes=True, enable_admin=True).list_tools
+        )
+    }
+    assert "gramps_import_file" in everything
+
+    core = {
+        tool.name
+        for tool in anyio.run(
+            build_server(
+                enable_writes=True,
+                enable_admin=True,
+                toolsets=frozenset({"core"}),
+            ).list_tools
+        )
+    }
+    assert "gramps_search" in core
+    assert "gramps_get_ancestors" not in core
+    assert "gramps_create_person" not in core
+
+    writes = {
+        tool.name
+        for tool in anyio.run(
+            build_server(
+                enable_writes=True,
+                enable_admin=True,
+                toolsets=frozenset({"writes"}),
+            ).list_tools
+        )
+    }
+    assert "gramps_create_person" in writes
+    assert "gramps_search" not in writes
+
+
+@pytest.mark.anyio
+async def test_audit_log_redacts_payloads(gramps_env, monkeypatch, tmp_path):
+    audit_path = tmp_path / "audit.log"
+    monkeypatch.setenv("GRAMPS_MCP_AUDIT_LOG", str(audit_path))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.method == "POST" and request.url.path == "/api/notes/":
+            return httpx.Response(
+                201,
+                json=[
+                    {
+                        "new": {
+                            "_class": "Note",
+                            "handle": "note1",
+                            "gramps_id": "N1",
+                        }
+                    }
+                ],
+            )
+        return httpx.Response(404, json={"message": "unexpected"})
+
+    async with connect(monkeypatch, handler, writes=True) as client:
+        result = await client.call_tool(
+            "gramps_create_note",
+            {"data": {"text": "sensitive note text", "type": "Research"}},
+        )
+        assert result.is_error is False
+
+    lines = audit_path.read_text().splitlines()
+    assert len(lines) == 1
+    event = json.loads(lines[0])
+    assert event["tool"] == "gramps_create_note"
+    assert event["outcome"] == "ok"
+    assert event["arguments"]["data"] == "<redacted>"
+    assert "sensitive note text" not in lines[0]

@@ -19,6 +19,10 @@ from starlette.responses import JSONResponse
 from . import __version__
 from .client import GrampsClient
 from .extras_read import EXTRA_READ_TITLES, EXTRA_READ_TOOLS
+from .extras_write import EXTRA_WRITE_TOOL_NAMES
+from .quality import QUALITY_TITLES, QUALITY_TOOLS
+from .resources import register_resources
+from .formatting import summarize_items, summarize_object
 from .extras_write import register_extra_write_tools
 from .config import load_settings, writes_enabled
 from .shared import (
@@ -42,9 +46,32 @@ from .shared import (
     pagination,
     tool_errors,
 )
+from .toolsets import tool_enabled
+from .workflows import WORKFLOW_TOOL_NAMES, register_workflow_tools
 from .writes import register_write_tools
 
 MAX_REPORT_BYTES = 5 * 1024 * 1024
+
+
+def _make_lifespan(writes: bool, admin: bool, toolsets: frozenset[str]):
+    @asynccontextmanager
+    async def lifespan(_server: MCPServer):
+        settings = load_settings()
+        gramps = GrampsClient(settings)
+        try:
+            yield {
+                "client": gramps,
+                "settings": settings,
+                "server_config": {
+                    "writes_enabled": writes,
+                    "admin_enabled": admin,
+                    "toolsets": sorted(toolsets),
+                },
+            }
+        finally:
+            await gramps.aclose()
+
+    return lifespan
 
 
 @asynccontextmanager
@@ -65,6 +92,7 @@ async def gramps_search(
     pagesize: PageSize = 20,
     profile: Profile = "self",
     sort: Sort | None = None,
+    concise: bool = False,
 ) -> dict[str, Any]:
     """Full-text search across people, families, events, places, sources, and more."""
 
@@ -80,7 +108,13 @@ async def gramps_search(
     if sort:
         params["sort"] = sort
     payload = await client(ctx).get_list("/api/search/", params=params)
-    return {"query": query, **pagination(page, pagesize, payload)}
+    result = {"query": query, **pagination(page, pagesize, payload)}
+    if concise:
+        result["items"] = summarize_items(
+            types[0] if types and len(types) == 1 else "object",
+            result["items"],
+        )
+    return result
 
 
 async def gramps_list(
@@ -91,6 +125,7 @@ async def gramps_list(
     sort: Sort | None = None,
     profile: Profile | None = "self",
     gramps_id: GrampsId | None = None,
+    concise: bool = False,
 ) -> dict[str, Any]:
     """List one type of Gramps object with pagination and optional filtering."""
 
@@ -108,10 +143,13 @@ async def gramps_list(
     payload = await client(ctx).get_list(
         f"/api/{OBJECT_PATHS[object_type]}/", params=params
     )
-    return {
+    result = {
         "object_type": object_type,
         **pagination(page, pagesize, payload),
     }
+    if concise:
+        result["items"] = summarize_items(object_type, result["items"])
+    return result
 
 
 async def gramps_get(
@@ -121,6 +159,7 @@ async def gramps_get(
     profile: Profile | None = "self",
     extend: Extend | None = None,
     backlinks: bool = False,
+    concise: bool = False,
 ) -> dict[str, Any]:
     """Fetch one Gramps object by the handle returned from search or list."""
 
@@ -133,7 +172,10 @@ async def gramps_get(
     if backlinks:
         params["backlinks"] = "true"
     path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
-    return await client(ctx).get_json(path, params=params)
+    payload = await client(ctx).get_json(path, params=params)
+    if concise and isinstance(payload, dict):
+        return summarize_object(object_type, payload)
+    return payload
 
 
 async def gramps_get_relationship(
@@ -318,6 +360,7 @@ async def _people_by_rule(
     page: int,
     pagesize: int,
     profile: str,
+    concise: bool = False,
 ) -> dict[str, Any]:
     rules = {
         "function": "and",
@@ -335,11 +378,14 @@ async def _people_by_rule(
             "strip": "true",
         },
     )
-    return {
+    result = {
         "gramps_id": gramps_id,
         "generations": generations,
         **pagination(page, pagesize, payload),
     }
+    if concise:
+        result["items"] = summarize_items("person", result["items"])
+    return result
 
 
 async def gramps_get_ancestors(
@@ -349,6 +395,7 @@ async def gramps_get_ancestors(
     page: Page = 1,
     pagesize: PageSize = 50,
     profile: Profile = "self",
+    concise: bool = False,
 ) -> dict[str, Any]:
     """List a person's ancestors, including the anchor person.
 
@@ -365,6 +412,7 @@ async def gramps_get_ancestors(
         page,
         pagesize,
         profile,
+        concise,
     )
 
 
@@ -375,6 +423,7 @@ async def gramps_get_descendants(
     page: Page = 1,
     pagesize: PageSize = 50,
     profile: Profile = "self",
+    concise: bool = False,
 ) -> dict[str, Any]:
     """List a person's descendants, including the anchor person.
 
@@ -390,6 +439,7 @@ async def gramps_get_descendants(
         page,
         pagesize,
         profile,
+        concise,
     )
 
 
@@ -399,6 +449,7 @@ async def gramps_get_common_ancestors(
     page: Page = 1,
     pagesize: PageSize = 50,
     profile: Profile = "self",
+    concise: bool = False,
 ) -> dict[str, Any]:
     """List people who share at least one ancestor with the given person."""
 
@@ -416,10 +467,13 @@ async def gramps_get_common_ancestors(
             "strip": "true",
         },
     )
-    return {
+    result = {
         "gramps_id": gramps_id,
         **pagination(page, pagesize, payload),
     }
+    if concise:
+        result["items"] = summarize_items("person", result["items"])
+    return result
 
 
 def _query_body(
@@ -635,9 +689,15 @@ async def gramps_get_types(
             description="A type collection such as event_types or place_types.",
         ),
     ] = None,
+    include_map: bool = False,
 ) -> dict[str, Any]:
     """List Gramps' default and custom type vocabularies."""
 
+    if datatype and include_map and scope in {"all", "default"}:
+        payload = await client(ctx).get_json(
+            f"/api/types/default/{datatype}/map"
+        )
+        return {"scope": "default", "datatype": datatype, "map": payload}
     if datatype:
         if scope == "all":
             payload = await client(ctx).get_json("/api/types/")
@@ -693,6 +753,10 @@ async def gramps_generate_report(
             )
         ),
     ] = None,
+    background: Annotated[
+        bool,
+        Field(description="Start a background report task instead of waiting."),
+    ] = False,
 ) -> dict[str, Any]:
     """Generate a Gramps report and return its content.
 
@@ -726,6 +790,12 @@ async def gramps_generate_report(
             report_options[key] = json.dumps(value, separators=(",", ":"))
         elif not isinstance(value, str):
             report_options[key] = str(value)
+    if background:
+        payload = await client(ctx).post_json(
+            f"/api/reports/{quote(report_id, safe='')}/file",
+            params={"options": json.dumps(report_options, separators=(",", ":"))},
+        )
+        return {"report_id": report_id, "task": payload}
     response = await client(ctx).get_response(
         f"/api/reports/{quote(report_id, safe='')}/file",
         params={"options": json.dumps(report_options, separators=(",", ":"))},
@@ -780,6 +850,18 @@ async def gramps_get_living(
     return {"handle": handle, "result": payload}
 
 
+async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
+    """Report server version, enabled toolsets, and write/admin gates."""
+
+    config = ctx.request_context.lifespan_context.get("server_config", {})
+    return {
+        "server_version": __version__,
+        "writes_enabled": bool(config.get("writes_enabled")),
+        "admin_enabled": bool(config.get("admin_enabled")),
+        "toolsets": config.get("toolsets", []),
+    }
+
+
 READ_TOOL_TITLES = {
     "gramps_search": "Search the family tree",
     "gramps_list": "List Gramps objects",
@@ -805,6 +887,8 @@ READ_TOOL_TITLES = {
     "gramps_get_living": "Estimate living status",
 }
 READ_TOOL_TITLES.update(EXTRA_READ_TITLES)
+READ_TOOL_TITLES.update(QUALITY_TITLES)
+READ_TOOL_TITLES["gramps_get_capabilities"] = "Get server capabilities"
 
 READ_TOOLS = [
     gramps_search,
@@ -829,8 +913,10 @@ READ_TOOLS = [
     gramps_generate_report,
     gramps_get_dna_matches,
     gramps_get_living,
+    gramps_get_capabilities,
 ]
 READ_TOOLS.extend(EXTRA_READ_TOOLS)
+READ_TOOLS.extend(QUALITY_TOOLS)
 
 
 def register_read_tools(mcp: MCPServer) -> None:
@@ -843,12 +929,37 @@ def register_read_tools(mcp: MCPServer) -> None:
         )(tool_errors(func))
 
 
-def build_server(enable_writes: bool | None = None) -> MCPServer:
-    """Build a server, optionally with write tools enabled.
+def build_server(
+    enable_writes: bool | None = None,
+    *,
+    enable_admin: bool | None = None,
+    toolsets: frozenset[str] | None = None,
+    http_token: str | None = None,
+    http_issuer_url: str | None = None,
+    http_resource_url: str | None = None,
+) -> MCPServer:
+    """Build a server with configurable toolsets and write/admin gates."""
 
-    Passing `enable_writes` explicitly is useful for tests and embedders. When
-    omitted, GRAMPS_MCP_ENABLE_WRITES decides and defaults to false.
-    """
+    from .config import admin_enabled as configured_admin
+    from .config import enabled_toolsets, http_auth_config
+
+    writes = enable_writes if enable_writes is not None else writes_enabled()
+    admin = enable_admin if enable_admin is not None else configured_admin()
+    selected_toolsets = toolsets if toolsets is not None else enabled_toolsets()
+    token, issuer, resource = http_auth_config()
+    token = http_token if http_token is not None else token
+    issuer = http_issuer_url or issuer
+    resource = http_resource_url or resource
+    extra_write_names = frozenset(
+        EXTRA_WRITE_TOOL_NAMES | WORKFLOW_TOOL_NAMES
+    )
+
+    auth_settings = None
+    token_verifier = None
+    if token:
+        from .http_auth import build_http_auth
+
+        auth_settings, token_verifier = build_http_auth(token, issuer, resource)
 
     server = MCPServer(
         name="gramps",
@@ -861,16 +972,52 @@ def build_server(enable_writes: bool | None = None) -> MCPServer:
             "timeline tools. Never invent handles. Results are paginated; use "
             "page and pagesize to continue. Read tools are always available. "
             "Write tools, when enabled, require GRAMPS_MCP_ENABLE_WRITES=true "
-            "and a Gramps user with write permissions."
+            "and a Gramps user with write permissions. Administrative tools "
+            "also require GRAMPS_MCP_ENABLE_ADMIN=true."
         ),
         version=__version__,
-        lifespan=lifespan,
+        lifespan=_make_lifespan(writes, admin, selected_toolsets),
+        auth=auth_settings,
+        token_verifier=token_verifier,
     )
-    register_read_tools(server)
-    writes = enable_writes if enable_writes is not None else writes_enabled()
+
+    def enabled(name: str) -> bool:
+        return tool_enabled(
+            name,
+            toolsets=selected_toolsets,
+            writes_enabled=writes,
+            admin_enabled=admin,
+            extra_write_names=extra_write_names,
+        )
+
+    for func in READ_TOOLS:
+        if enabled(func.__name__):
+            server.tool(
+                name=func.__name__,
+                title=READ_TOOL_TITLES[func.__name__],
+                description=func.__doc__,
+                annotations=READ_ONLY,
+            )(tool_errors(func))
+    register_resources(server)
     if writes:
-        register_write_tools(server)
-        register_extra_write_tools(server)
+        register_write_tools(
+            server,
+            toolsets=selected_toolsets,
+            admin_enabled=admin,
+            extra_write_names=extra_write_names,
+        )
+        register_extra_write_tools(
+            server,
+            include_admin=admin,
+            toolsets=selected_toolsets,
+            extra_write_names=extra_write_names,
+        )
+        register_workflow_tools(
+            server,
+            toolsets=selected_toolsets,
+            admin_enabled=admin,
+            extra_write_names=extra_write_names,
+        )
 
     @server.custom_route("/", ["GET"], include_in_schema=False)
     async def root(_request: Any) -> JSONResponse:
@@ -882,12 +1029,42 @@ def build_server(enable_writes: bool | None = None) -> MCPServer:
                 "mcp_endpoint": "/mcp",
                 "tools": len(tools),
                 "writes_enabled": writes,
+                "admin_enabled": admin,
+                "toolsets": sorted(selected_toolsets),
             }
         )
 
     @server.custom_route("/health", ["GET"], include_in_schema=False)
     async def health(_request: Any) -> JSONResponse:
         return JSONResponse({"status": "healthy", "version": __version__})
+
+    @server.custom_route("/ready", ["GET"], include_in_schema=False)
+    async def ready(_request: Any) -> JSONResponse:
+        try:
+            runtime = load_settings()
+            probe = GrampsClient(runtime)
+            try:
+                metadata = await probe.get_json(
+                    "/api/metadata/", params={"surnames": "false"}
+                )
+            finally:
+                await probe.aclose()
+        except Exception as exc:
+            return JSONResponse(
+                {
+                    "status": "not_ready",
+                    "error": f"{type(exc).__name__}: {exc}",
+                },
+                status_code=503,
+            )
+        return JSONResponse(
+            {
+                "status": "ready",
+                "api_version": (metadata.get("gramps_webapi") or {}).get(
+                    "version"
+                ),
+            }
+        )
 
     return server
 

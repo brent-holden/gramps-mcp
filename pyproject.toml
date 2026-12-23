@@ -1,6 +1,6 @@
 [project]
-name = "gramps-mcp"
-version = "0.3.0"
+name = "gramps-web-mcp"
+version = "0.4.0"
 description = "Model Context Protocol server for Gramps Web"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,10 +23,14 @@ Issues = "https://github.com/brent-holden/gramps-mcp/issues"
 dev = [
   "pytest>=8,<9",
   "anyio>=4,<5",
+  "build>=1,<2",
+  "ruff>=0.6,<1",
+  "mypy>=1,<2",
 ]
 
 [project.scripts]
 gramps-mcp = "gramps_mcp.server:main"
+gramps-mcp-doctor = "gramps_mcp.doctor:run_doctor"
 
 [build-system]
 requires = ["setuptools>=77"]
@@ -37,3 +41,6 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+[tool.ruff.lint]
+select = ["E", "F"]
+ignore = ["E501"]

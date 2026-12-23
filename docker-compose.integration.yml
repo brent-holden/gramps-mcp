@@ -1,0 +1,83 @@
+x-gramps-env: &gramps-env
+  GRAMPSWEB_TREE: "Gramps Web"
+  GRAMPSWEB_BASE_URL: "http://localhost:5001"
+  GRAMPSWEB_SECRET_KEY: "integration-test-secret"
+  GRAMPSWEB_USER_DB_URI: "sqlite:////app/persist/users/users.sqlite"
+  GRAMPSWEB_SEARCH_INDEX_DB_URI: "sqlite:////app/persist/indexdir/search_index.db"
+  GRAMPSWEB_MEDIA_BASE_DIR: "/app/media/grampsweb"
+  GRAMPSWEB_THUMBNAIL_CACHE_CONFIG__CACHE_DIR: "/app/persist/thumbnail_cache"
+  GRAMPSWEB_REQUEST_CACHE_CONFIG__CACHE_DIR: "/app/persist/cache/request_cache"
+  GRAMPSWEB_PERSISTENT_CACHE_CONFIG__CACHE_DIR: "/app/persist/cache/persistent_cache"
+  GRAMPSWEB_REPORT_DIR: "/app/persist/cache/reports"
+  GRAMPSWEB_EXPORT_DIR: "/app/persist/cache/export"
+  GRAMPSWEB_BACKUP_DIR: "/app/persist/backups"
+  GRAMPSWEB_CELERY_CONFIG__broker_url: "redis://redis:6379/0"
+  GRAMPSWEB_CELERY_CONFIG__result_backend: "redis://redis:6379/0"
+  GRAMPSWEB_RATELIMIT_STORAGE_URI: "redis://redis:6379/1"
+  GRAMPSWEB_REGISTRATION_DISABLED: "true"
+  GRAMPSWEB_DISABLE_TELEMETRY: "true"
+  GRAMPSWEB_LLM_VISION: "false"
+  GRAMPSHOME: "/app/persist/grampshome"
+  GRAMPS_DATABASE_PATH: "/app/persist/grampsdb"
+
+services:
+  redis:
+    image: docker.io/library/redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  web:
+    image: ghcr.io/gramps-project/grampsweb:26.12.1
+    depends_on:
+      - redis
+    environment:
+      <<: *gramps-env
+    volumes:
+      - gramps-data:/app/persist
+      - gramps-media:/app/media
+    ports:
+      - "127.0.0.1:5001:5001"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mkdir -p /app/persist/users /app/persist/indexdir
+        /app/persist/thumbnail_cache /app/persist/cache/request_cache
+        /app/persist/cache/persistent_cache /app/persist/cache/reports
+        /app/persist/cache/export /app/persist/backups
+        /app/persist/grampsdb /app/persist/grampshome
+        /app/media/grampsweb &&
+        exec gunicorn -w 2 -b 0.0.0.0:5001 gramps_webapi.wsgi:app
+        --timeout 120 --limit-request-line 8190 --preload
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/')"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  celery:
+    image: ghcr.io/gramps-project/grampsweb:26.12.1
+    depends_on:
+      - redis
+      - web
+    environment:
+      <<: *gramps-env
+    volumes:
+      - gramps-data:/app/persist
+      - gramps-media:/app/media
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mkdir -p /app/persist/users /app/persist/indexdir
+        /app/persist/thumbnail_cache /app/persist/cache/request_cache
+        /app/persist/cache/persistent_cache /app/persist/cache/reports
+        /app/persist/cache/export /app/persist/backups
+        /app/persist/grampsdb /app/persist/grampshome
+        /app/media/grampsweb &&
+        exec celery -A gramps_webapi.celery worker --loglevel=WARNING --concurrency=1
+
+volumes:
+  gramps-data:
+  gramps-media:
