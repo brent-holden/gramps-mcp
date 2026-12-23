@@ -1,13 +1,30 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from . import __version__
-from .config import Settings
+from .cache import ResponseCache, cacheable_path, freeze_params
+from .config import Settings, account_identity
+from .telemetry import NullTelemetry, Telemetry
+
+
+@dataclass(frozen=True, slots=True)
+class BatchResult:
+    """One item from a batch read, preserving its request path."""
+
+    path: str
+    ok: bool
+    data: Any = None
+    error: str | None = None
+    status_code: int | None = None
 
 
 class GrampsApiError(RuntimeError):
@@ -42,13 +59,67 @@ class GrampsClient:
         )
         self._access_token = settings.access_token
         self._refresh_token = settings.refresh_token
+        self._cache_identity_hash = self._compute_cache_identity()
         self._token_lock = asyncio.Lock()
         self._rate_lock = asyncio.Lock()
         self._last_request = 0.0
         self._min_interval = 0.05
+        self._cache = ResponseCache(
+            ttl=settings.cache_ttl,
+            max_entries=settings.cache_max_entries,
+            max_entry_bytes=settings.cache_max_entry_bytes,
+            max_bytes=settings.cache_max_bytes,
+        )
+        self.telemetry: Telemetry = NullTelemetry()
+        self._server_address = urlsplit(settings.api_url).hostname or ""
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    def set_telemetry(self, telemetry: Telemetry) -> None:
+        self.telemetry = telemetry
+        self._cache.set_telemetry(telemetry)
+
+    async def cache_stats(self) -> dict[str, Any]:
+        return await self._cache.stats()
+
+    async def cache_clear(self) -> None:
+        await self._cache.clear()
+
+    def _compute_cache_identity(self) -> str:
+        """Hash the effective API account/tree identity for cache isolation."""
+
+        material = "\n".join(
+            (
+                self.settings.api_url,
+                account_identity(
+                    self.settings.username,
+                    self.settings.access_token,
+                    self.settings.refresh_token,
+                ),
+                self.settings.semantic_tree_id or "",
+                self._access_token or "",
+            )
+        )
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+    def _cache_key(
+        self, path: str, params: dict[str, Any] | None
+    ) -> tuple[Any, ...]:
+        return (
+            self.settings.api_url,
+            self._compute_cache_identity(),
+            "GET",
+            path,
+            freeze_params(params or {}),
+        )
+
+    async def _set_access_token(self, token: str | None) -> None:
+        if token == self._access_token:
+            return
+        self._access_token = token
+        self._cache_identity_hash = self._compute_cache_identity()
+        await self._cache.clear()
 
     def _url(self, path: str) -> str:
         return f"{self.settings.api_url}/{path.lstrip('/')}"
@@ -67,7 +138,7 @@ class GrampsClient:
         """POST to an auth endpoint, backing off on its 1/second limit."""
         response = None
         for attempt in range(4):
-            response = await self._client.post(self._url(path), **kwargs)
+            response = await self._send("POST", path, **kwargs)
             if response.status_code != 429:
                 return response
             await asyncio.sleep(self._retry_delay(response, attempt))
@@ -126,9 +197,11 @@ class GrampsClient:
                     headers={"Authorization": f"Bearer {self._refresh_token}"},
                 )
                 if response.status_code == 200:
-                    self._access_token = response.json()["access_token"]
-                    return self._access_token
+                    token = response.json()["access_token"]
+                    await self._set_access_token(token)
+                    return token
                 self._refresh_token = None
+                await self._set_access_token(None)
 
             if self.settings.username and self.settings.password:
                 response = await self._post_auth(
@@ -141,14 +214,61 @@ class GrampsClient:
                 if response.status_code != 200:
                     raise self._error_from_response(response)
                 payload = response.json()
-                self._access_token = payload["access_token"]
                 self._refresh_token = payload.get("refresh_token")
-                return self._access_token
+                token = payload["access_token"]
+                await self._set_access_token(token)
+                return token
 
             raise GrampsApiError(
                 "No valid Gramps credentials. Set GRAMPS_USERNAME and "
                 "GRAMPS_PASSWORD, or GRAMPS_ACCESS_TOKEN."
             )
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+        content: bytes | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Send one HTTP request with telemetry; never attach payloads."""
+
+        started = time.monotonic()
+        status_code: int | None = None
+        error_type: str | None = None
+        with self.telemetry.http_span(
+            method,
+            path.split("?", 1)[0],
+            self._server_address,
+            self.settings.profile_name,
+        ) as span:
+            try:
+                response = await self._client.request(
+                    method,
+                    self._url(path),
+                    params=params,
+                    json=json,
+                    content=content,
+                    headers=headers,
+                )
+                status_code = response.status_code
+                self.telemetry.set_attribute(
+                    span, "http.response.status_code", status_code
+                )
+                return response
+            except Exception as exc:
+                error_type = type(exc).__name__
+                raise
+            finally:
+                self.telemetry.record_http_request(
+                    method,
+                    status_code,
+                    time.monotonic() - started,
+                    error_type,
+                )
 
     async def _request(
         self,
@@ -167,9 +287,9 @@ class GrampsClient:
         headers = {"Authorization": f"Bearer {token}"}
         if extra_headers:
             headers.update(extra_headers)
-        response = await self._client.request(
+        response = await self._send(
             method,
-            self._url(path),
+            path,
             params=params,
             json=json,
             content=content,
@@ -178,7 +298,7 @@ class GrampsClient:
         if response.status_code == 401 and retry_on_401:
             # A 401 means the request was not authenticated, so it is safe to
             # refresh the token and replay it, including for writes.
-            self._access_token = None
+            await self._set_access_token(None)
             return await self._request(
                 method,
                 path,
@@ -203,6 +323,57 @@ class GrampsClient:
             )
         if response.status_code >= 400:
             raise self._error_from_response(response)
+        if method.upper() != "GET":
+            await self._cache.invalidate_for_write(method, path)
+        return response
+
+    async def _get_cached(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        use_cache: bool = True,
+    ) -> httpx.Response:
+        if not use_cache or not self._cache.enabled or not cacheable_path(path):
+            return await self._request("GET", path, params=params)
+
+        # Establish the effective identity before reading or writing the cache
+        # so one account/tree can never observe another's entries.
+        await self._token()
+        key = self._cache_key(path, params)
+        lookup = await self._cache.get(key)
+        if lookup is not None and lookup.fresh:
+            return lookup.entry.to_response()
+
+        if lookup is not None:
+            entry = lookup.entry
+            if entry.etag or entry.last_modified:
+                validators: dict[str, str] = {}
+                if entry.etag:
+                    validators["If-None-Match"] = entry.etag
+                if entry.last_modified:
+                    validators["If-Modified-Since"] = entry.last_modified
+                await self._cache.note_revalidation()
+                response = await self._request(
+                    "GET",
+                    path,
+                    params=params,
+                    extra_headers=validators,
+                )
+                if response.status_code == 304:
+                    refreshed = await self._cache.refresh(key, response)
+                    if refreshed is not None:
+                        return refreshed
+                else:
+                    if response.status_code == 200:
+                        await self._cache.put(
+                            self._cache_key(path, params), response
+                        )
+                    return response
+
+        response = await self._request("GET", path, params=params)
+        if response.status_code == 200:
+            await self._cache.put(self._cache_key(path, params), response)
         return response
 
     @staticmethod
@@ -215,17 +386,25 @@ class GrampsClient:
             return {"content": response.text}
 
     async def get_json(
-        self, path: str, *, params: dict[str, Any] | None = None
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        use_cache: bool = True,
     ) -> Any:
-        response = await self._request("GET", path, params=params)
+        response = await self._get_cached(path, params=params, use_cache=use_cache)
         return self._decode(response)
 
     async def get_response(
-        self, path: str, *, params: dict[str, Any] | None = None
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        use_cache: bool = True,
     ) -> httpx.Response:
         """Return the raw response, for report and file downloads."""
 
-        return await self._request("GET", path, params=params)
+        return await self._get_cached(path, params=params, use_cache=use_cache)
 
     async def post_json(
         self,
@@ -294,9 +473,13 @@ class GrampsClient:
         return self._decode(response)
 
     async def get_list(
-        self, path: str, *, params: dict[str, Any] | None = None
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        use_cache: bool = True,
     ) -> dict[str, Any]:
-        response = await self._request("GET", path, params=params)
+        response = await self._get_cached(path, params=params, use_cache=use_cache)
         payload = self._decode(response)
         if isinstance(payload, list):
             items = payload
@@ -307,3 +490,54 @@ class GrampsClient:
         total_header = response.headers.get("X-Total-Count")
         total = int(total_header) if total_header and total_header.isdigit() else None
         return {"items": items, "total": total}
+
+    async def get_many_json(
+        self,
+        requests: Sequence[tuple[str, dict[str, Any] | None]],
+        *,
+        max_concurrency: int | None = None,
+    ) -> list[BatchResult]:
+        """Fetch many GETs concurrently, preserving input order.
+
+        Individual failures are captured in their BatchResult so one missing
+        handle does not fail the whole batch.
+        """
+
+        limit = (
+            self.settings.max_concurrency
+            if max_concurrency is None
+            else max_concurrency
+        )
+        limit = max(1, min(int(limit), 32))
+        semaphore = asyncio.Semaphore(limit)
+
+        async def fetch(path: str, params: dict[str, Any] | None) -> BatchResult:
+            async with semaphore:
+                try:
+                    data = await self.get_json(path, params=params)
+                    return BatchResult(path=path, ok=True, data=data)
+                except GrampsApiError as exc:
+                    return BatchResult(
+                        path=path,
+                        ok=False,
+                        error=str(exc),
+                        status_code=exc.status_code,
+                    )
+                except (httpx.HTTPError, OSError) as exc:
+                    return BatchResult(
+                        path=path,
+                        ok=False,
+                        error=f"Could not reach Gramps Web: {exc}",
+                    )
+                except Exception as exc:
+                    return BatchResult(
+                        path=path,
+                        ok=False,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+
+        return list(
+            await asyncio.gather(
+                *(fetch(path, params) for path, params in requests)
+            )
+        )

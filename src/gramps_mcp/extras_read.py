@@ -81,6 +81,38 @@ def _params(**kwargs: Any) -> dict[str, Any]:
     return result
 
 
+_TERMINAL_TASK_STATES = frozenset(
+    {"SUCCESS", "SUCCEEDED", "FAILURE", "FAILED", "LOST"}
+)
+
+
+def _task_state(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    return str(payload.get("state") or payload.get("status") or "").upper()
+
+
+def _has_terminal_task(payload: Any) -> bool:
+    if isinstance(payload, list):
+        return any(_task_state(item) in _TERMINAL_TASK_STATES for item in payload)
+    if not isinstance(payload, dict):
+        return False
+    if _task_state(payload) in _TERMINAL_TASK_STATES:
+        return True
+    for key in ("items", "tasks"):
+        nested = payload.get(key)
+        if isinstance(nested, list) and any(
+            _task_state(item) in _TERMINAL_TASK_STATES for item in nested
+        ):
+            return True
+    return False
+
+
+async def _clear_cache_for_terminal_tasks(ctx: Context, payload: Any) -> None:
+    if _has_terminal_task(payload):
+        await client(ctx).cache_clear()
+
+
 def _binary_payload(
     response: httpx.Response, max_bytes: int, *, force_text: bool = False
 ) -> dict[str, Any]:
@@ -425,7 +457,9 @@ async def gramps_list_tasks(
     payload = await client(ctx).get_json(
         "/api/tasks/",
         params=_params(include_state=include_state, limit=limit),
+        use_cache=False,
     )
+    await _clear_cache_for_terminal_tasks(ctx, payload)
     return {"tasks": payload}
 
 
@@ -438,7 +472,11 @@ async def gramps_get_task(
 ) -> dict[str, Any]:
     """Get the status and result of a background task."""
 
-    return {"task": await client(ctx).get_json(f"/api/tasks/{task_id}")}
+    payload = await client(ctx).get_json(
+        f"/api/tasks/{task_id}", use_cache=False
+    )
+    await _clear_cache_for_terminal_tasks(ctx, payload)
+    return {"task": payload}
 
 
 async def gramps_list_trees(ctx: Context) -> dict[str, Any]:

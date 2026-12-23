@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .semantic import SEMANTIC_TOOL_NAMES
 from .shared import CLASS_NAMES
 
 BASE_WRITE_TOOL_NAMES = {
@@ -33,10 +34,70 @@ ADMIN_TOOL_NAMES = {
     "gramps_set_tree_config",
 }
 
+REVIEW_READ_TOOL_NAMES = {
+    "gramps_list_proposals",
+    "gramps_get_proposal",
+    "gramps_get_change_feed",
+}
+REVIEW_LOCAL_WRITE_TOOL_NAMES = {
+    "gramps_propose_create",
+    "gramps_propose_update",
+    "gramps_propose_merge",
+    "gramps_comment_proposal",
+    "gramps_approve_proposal",
+    "gramps_reject_proposal",
+}
+REVIEW_WRITE_TOOL_NAMES = {"gramps_apply_proposal"}
+
+DIFF_READ_TOOL_NAMES = {
+    "gramps_list_diff_sessions",
+    "gramps_get_diff_session",
+    "gramps_get_diff_change",
+}
+DIFF_LOCAL_WRITE_TOOL_NAMES = {
+    "gramps_compare_gedcom",
+    "gramps_compare_trees",
+    "gramps_resolve_diff",
+    "gramps_select_diff_changes",
+    "gramps_discard_diff_session",
+    "gramps_diff_to_proposals",
+}
+DIFF_WRITE_TOOL_NAMES = {"gramps_apply_diff", "gramps_undo_diff"}
+DIFF_TOOL_NAMES = (
+    DIFF_READ_TOOL_NAMES
+    | DIFF_LOCAL_WRITE_TOOL_NAMES
+    | DIFF_WRITE_TOOL_NAMES
+)
+
+REVIEW_TOOL_NAMES = (
+    REVIEW_READ_TOOL_NAMES
+    | REVIEW_LOCAL_WRITE_TOOL_NAMES
+    | REVIEW_WRITE_TOOL_NAMES
+    | DIFF_TOOL_NAMES
+)
+
+MONITOR_READ_TOOL_NAMES = {
+    "gramps_poll_changes",
+    "gramps_list_change_subscriptions",
+    "gramps_get_change_subscription",
+    "gramps_read_change_events",
+    "gramps_list_change_deliveries",
+}
+MONITOR_LOCAL_WRITE_TOOL_NAMES = {
+    "gramps_create_change_subscription",
+    "gramps_update_change_subscription",
+    "gramps_delete_change_subscription",
+    "gramps_poll_change_subscription",
+    "gramps_ack_change_events",
+    "gramps_retry_change_delivery",
+}
+MONITOR_TOOL_NAMES = MONITOR_READ_TOOL_NAMES | MONITOR_LOCAL_WRITE_TOOL_NAMES
+
 CORE_TOOL_NAMES = {
     "gramps_search",
     "gramps_list",
     "gramps_get",
+    "gramps_get_many",
     "gramps_query",
     "gramps_query_people",
     "gramps_filter",
@@ -55,7 +116,7 @@ CORE_TOOL_NAMES = {
     "gramps_get_report",
     "gramps_list_reports",
     "gramps_get_capabilities",
-}
+} | SEMANTIC_TOOL_NAMES
 
 MEDIA_MARKERS = (
     "media",
@@ -72,6 +133,10 @@ def category_for(
 ) -> str:
     if tool_name in ADMIN_TOOL_NAMES:
         return "admin"
+    if tool_name in REVIEW_TOOL_NAMES:
+        return "review"
+    if tool_name in MONITOR_TOOL_NAMES:
+        return "monitor"
     if any(marker in tool_name for marker in MEDIA_MARKERS):
         return "media"
     if tool_name in BASE_WRITE_TOOL_NAMES or tool_name in extra_write_names:
@@ -92,7 +157,9 @@ def tool_enabled(
     """Return whether a tool should be registered for this configuration."""
 
     is_write = (
-        tool_name in BASE_WRITE_TOOL_NAMES or tool_name in extra_write_names
+        tool_name in BASE_WRITE_TOOL_NAMES
+        or tool_name in extra_write_names
+        or tool_name in REVIEW_WRITE_TOOL_NAMES
     )
     if is_write:
         if not writes_enabled:
@@ -102,6 +169,8 @@ def tool_enabled(
     if "all" in toolsets:
         return True
     categories = {category_for(tool_name, extra_write_names)}
+    if tool_name in SEMANTIC_TOOL_NAMES:
+        categories.add("research")
     if is_write:
         categories.add("writes")
         if tool_name in ADMIN_TOOL_NAMES:

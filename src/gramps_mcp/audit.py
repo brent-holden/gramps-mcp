@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 from datetime import datetime, timezone
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
@@ -36,6 +37,52 @@ _SAFE_ARGUMENTS = {
     "format",
     "lang",
     "file_path",
+    "proposal_id",
+    "status",
+    "actor",
+    "after_id",
+    "before_id",
+    "include_changes",
+    "check_current",
+    "phoenix_handle",
+    "titanic_handle",
+    "phoenix_father_handle",
+    "phoenix_mother_handle",
+    "family_merger",
+    "preserve_non_surviving_names",
+    "acknowledge_conflicts",
+    "choices",
+    "workbench",
+    "threshold",
+    "limit",
+    "scan_limit",
+    "merge_transaction_id",
+    "pre_merge_transaction_id",
+    "post_merge_transaction_id",
+    "reconcile",
+    "confirmed_via",
+    "subscription_id",
+    "after_event_id",
+    "through_event_id",
+    "delivery_id",
+    "session_id",
+    "change_id",
+    "change_ids",
+    "plan_hash",
+    "force_token",
+    "source_mode",
+    "source_profile",
+    "detect_deletions",
+    "auto_select",
+    "allow_deletions",
+    "allow_cascade",
+    "on_conflict",
+    "expected_revision",
+    "include_dependencies",
+    "selected",
+    "action",
+    "mode",
+    "transaction_ids",
 }
 
 
@@ -44,7 +91,21 @@ def _safe_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
     for key, value in arguments.items():
         if key in _SAFE_ARGUMENTS:
             safe[key] = value
-        elif key in {"data", "objects", "config", "metadata", "operations"}:
+        elif key in {
+            "data",
+            "objects",
+            "config",
+            "metadata",
+            "operations",
+            "plan",
+            "merge_plan",
+            "values",
+            "filter",
+            "policy",
+            "resolutions",
+            "webhook_url",
+            "webhook_secret",
+        }:
             safe[key] = "<redacted>"
     return safe
 
@@ -94,15 +155,33 @@ def audit_tool(func):
     @wraps(func)
     async def wrapper(*args, **kwargs):
         ctx = args[0] if args else kwargs.get("ctx")
-        arguments = dict(kwargs)
-        arguments.pop("ctx", None)
+        dry_run = kwargs.get("dry_run")
+        if dry_run is None:
+            parameter = inspect.signature(func).parameters.get("dry_run")
+            if parameter is not None and isinstance(parameter.default, bool):
+                dry_run = parameter.default
         if (
             ctx is not None
             and kwargs.get("interactive_confirm")
             and not kwargs.get("confirm")
+            and not dry_run
         ):
-            await confirm_or_elicit(ctx, func.__name__)
+            try:
+                await confirm_or_elicit(ctx, func.__name__)
+            except Exception as exc:
+                denied = dict(kwargs)
+                denied.pop("ctx", None)
+                record(ctx, func.__name__, denied, f"error:{type(exc).__name__}")
+                raise
             kwargs["confirm"] = True
+            kwargs_for_log = dict(kwargs)
+            kwargs_for_log["confirmed_via"] = "elicitation"
+        else:
+            kwargs_for_log = dict(kwargs)
+        # Log the effective arguments, including confirm=true set by
+        # elicitation, so the audit trail matches what actually ran.
+        arguments = kwargs_for_log
+        arguments.pop("ctx", None)
         try:
             result = await func(*args, **kwargs)
         except Exception as exc:
@@ -110,7 +189,20 @@ def audit_tool(func):
                 record(ctx, func.__name__, arguments, f"error:{type(exc).__name__}")
             raise
         if ctx is not None:
-            record(ctx, func.__name__, arguments, "ok")
+            outcome = "ok"
+            if isinstance(result, dict):
+                operation = result.get("operation")
+                if operation in {"merge_failed", "aborted"}:
+                    outcome = cast(str, operation)
+                elif result.get("conflict") is True:
+                    outcome = "conflict"
+                proposal = result.get("proposal")
+                if isinstance(proposal, dict) and proposal.get("status") in {
+                    "failed",
+                    "conflict",
+                }:
+                    outcome = cast(str, proposal["status"])
+            record(ctx, func.__name__, arguments, outcome)
         return result
 
     return wrapper

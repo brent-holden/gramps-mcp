@@ -2,8 +2,10 @@
 
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) supports local
 stdio MCP servers through `mcp_servers` in `config.yaml`. The Gramps MCP server
-works with Hermes v1.0.0 and exposes 70 read-only tools by default (125 when
-writes and administration are explicitly enabled).
+works with Hermes v1.0.0 and exposes 124 read-only tools by default,
+including the local review workflow, GEDCOM/tree comparison, change
+monitoring, and the natural-language research assistant, or 184 tools when
+writes and administration are explicitly enabled.
 
 ## Option A: local Hermes install
 
@@ -40,7 +42,7 @@ Then verify:
 hermes mcp test gramps
 ```
 
-You should see `Connected` and **70 tools** with the read-only default.
+You should see `Connected` and **124 tools** with the read-only default.
 
 ### CLI alternative
 
@@ -54,6 +56,38 @@ hermes mcp add gramps \
 
 This opens Hermes's tool-selection UI. For headless or declarative setups, use
 the YAML form instead.
+
+The read-only default includes the merge workbench discovery and planning
+tools (`gramps_find_duplicate_candidates`, `gramps_preview_merge`,
+`gramps_plan_merge`, `gramps_get_merge_undo_plan`), the local review
+workflow, and the `monitor` toolset for change polling and subscriptions.
+Subscription management is local-write only; it never modifies Gramps. Set
+`GRAMPS_MCP_MONITOR_POLL_INTERVAL=0` in the env file to disable background
+polling, or `GRAMPS_MCP_TOOLSETS` to limit exposed categories.
+`gramps_merge_records` and `gramps_apply_proposal` appear only when
+`GRAMPS_MCP_ENABLE_WRITES=true`; merges require explicit confirmation and
+support dry-run previews, ETag/fingerprint checks, and ordered undo plans.
+
+The `review` toolset also includes GEDCOM/tree diff-and-merge:
+`gramps_compare_gedcom` (files under `GRAMPS_MCP_IMPORT_ROOT`),
+`gramps_compare_trees` (another named profile), and the session tools for
+inspecting, resolving, selecting, discarding, and converting changes to
+proposals. These only write local session files (`GRAMPS_MCP_DIFF_DIR`).
+`gramps_apply_diff` and `gramps_undo_diff` appear only with
+`GRAMPS_MCP_ENABLE_WRITES=true`; applying deletions also needs
+`GRAMPS_MCP_DIFF_ALLOW_DELETIONS=true`. See the main README's **GEDCOM and
+tree diff/merge** section.
+
+The read-only default also includes the six natural-language
+research-assistant tools in the `research` toolset:
+`gramps_get_person_briefing`, `gramps_get_family_group_sheet`,
+`gramps_get_source_backed_biography`, `gramps_suggest_research_questions`,
+`gramps_recommend_next_records`, and `gramps_research_query`. They return
+privacy-filtered claims with citation/source handles and deterministic
+narratives; the router only invokes tools enabled in the active toolset and
+never invokes write, admin, review-apply, or semantic-index tools. See the
+main README's **Natural-language research assistant** section and the
+`gramps://research-assistant-guide` resource for usage and limitations.
 
 ## Option B: Hermes in Docker or Nomad
 
@@ -97,7 +131,7 @@ automatically. In an active chat session you can also run:
 
 ## Troubleshooting
 
-- **`hermes mcp test gramps` shows 70 tools:** the server is working.
+- **`hermes mcp test gramps` shows 124 tools:** the server is working.
 - **`Connection closed`:** check that `command` points to the virtualenv's
   `gramps-mcp` executable and that the env file is readable by the Hermes user.
 - **Authentication errors:** verify `GRAMPS_API_URL`, `GRAMPS_USERNAME`, and

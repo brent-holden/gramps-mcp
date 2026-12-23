@@ -260,16 +260,152 @@ async def test_resources_and_prompts(gramps_env):
         assert {str(item.uri) for item in resources.resources} == {
             "gramps://query-language",
             "gramps://object-schemas",
+            "gramps://evidence-model",
+            "gramps://research-log-schema",
+            "gramps://research-assistant-guide",
+            "gramps://research-schemas",
+            "gramps://changes",
         }
         guide = await client.read_resource("gramps://query-language")
         assert "where_expr" in guide.contents[0].text
 
+        assistant_guide = await client.read_resource(
+            "gramps://research-assistant-guide"
+        )
+        assert "gramps_research_query" in assistant_guide.contents[0].text
+        assert "include_private=false" in assistant_guide.contents[0].text
+
+        schemas = await client.read_resource("gramps://research-schemas")
+        schema_payload = json.loads(schemas.contents[0].text)
+        assert set(schema_payload) == {
+            "gramps_get_person_briefing",
+            "gramps_get_family_group_sheet",
+            "gramps_get_source_backed_biography",
+            "gramps_suggest_research_questions",
+            "gramps_recommend_next_records",
+            "gramps_research_query",
+        }
+
+        changes = await client.read_resource("gramps://changes")
+        changes_payload = json.loads(changes.contents[0].text)
+        assert changes_payload["subscriptions"] == []
+        assert changes_payload["count"] == 0
+        assert changes_payload["generated_at"]
+
         prompts = await client.list_prompts()
-        assert "gramps_research_person" in {prompt.name for prompt in prompts.prompts}
+        prompt_names = {prompt.name for prompt in prompts.prompts}
+        assert "gramps_research_person" in prompt_names
+        assert "gramps_proof_summary" in prompt_names
+        assert {
+            "gramps_person_briefing",
+            "gramps_family_group_sheet",
+            "gramps_source_backed_biography",
+            "gramps_unresolved_questions",
+            "gramps_next_records",
+            "gramps_natural_language_research",
+        } <= prompt_names
         prompt = await client.get_prompt(
             "gramps_research_person", {"handle": "p1"}
         )
         assert "p1" in prompt.messages[0].content.text
+        proof = await client.get_prompt(
+            "gramps_proof_summary", {"handle": "p1"}
+        )
+        assert "gramps_get_proof_summary" in proof.messages[0].content.text
+
+        briefing = await client.get_prompt(
+            "gramps_person_briefing", {"handle": "p1"}
+        )
+        briefing_text = briefing.messages[0].content.text
+        assert "gramps_get_person_briefing" in briefing_text
+        assert "p1" in briefing_text
+        assert "Do not modify the tree" in briefing_text
+        assert "needs_disambiguation" in briefing_text
+
+        family = await client.get_prompt(
+            "gramps_family_group_sheet",
+            {"family_handle": "f1", "person_handle": ""},
+        )
+        assert "f1" in family.messages[0].content.text
+
+        biography = await client.get_prompt(
+            "gramps_source_backed_biography", {"handle": "p1"}
+        )
+        assert "gramps_get_source_backed_biography" in (
+            biography.messages[0].content.text
+        )
+
+        questions = await client.get_prompt(
+            "gramps_unresolved_questions", {"handle": "p1"}
+        )
+        assert "gramps_suggest_research_questions" in (
+            questions.messages[0].content.text
+        )
+
+        records = await client.get_prompt(
+            "gramps_next_records", {"handle": "p1"}
+        )
+        assert "gramps_recommend_next_records" in (
+            records.messages[0].content.text
+        )
+
+        natural = await client.get_prompt(
+            "gramps_natural_language_research",
+            {"question": "Who were Ada's parents?"},
+        )
+        natural_text = natural.messages[0].content.text
+        assert "gramps_research_query" in natural_text
+        assert "Who were Ada's parents?" in natural_text
+        assert "do not compose" in natural_text
+
+
+@pytest.mark.anyio
+async def test_research_assistant_resources_and_prompts_are_toolset_gated(
+    gramps_env,
+):
+    async with Client(
+        build_server(
+            enable_writes=False,
+            toolsets=frozenset({"core"}),
+        )
+    ) as client:
+        resources = await client.list_resources()
+        assert "gramps://research-assistant-guide" not in {
+            str(item.uri) for item in resources.resources
+        }
+        assert "gramps://research-schemas" not in {
+            str(item.uri) for item in resources.resources
+        }
+        prompts = await client.list_prompts()
+        assert not {
+            "gramps_person_briefing",
+            "gramps_family_group_sheet",
+            "gramps_source_backed_biography",
+            "gramps_unresolved_questions",
+            "gramps_next_records",
+            "gramps_natural_language_research",
+        } & {prompt.name for prompt in prompts.prompts}
+
+    async with Client(
+        build_server(
+            enable_writes=False,
+            toolsets=frozenset({"research"}),
+        )
+    ) as client:
+        resources = await client.list_resources()
+        assert {
+            "gramps://research-assistant-guide",
+            "gramps://research-schemas",
+        } <= {str(item.uri) for item in resources.resources}
+        prompts = await client.list_prompts()
+        assert {
+            "gramps_person_briefing",
+            "gramps_family_group_sheet",
+            "gramps_source_backed_biography",
+            "gramps_unresolved_questions",
+            "gramps_next_records",
+            "gramps_natural_language_research",
+        } <= {prompt.name for prompt in prompts.prompts}
 
 
 @pytest.mark.anyio

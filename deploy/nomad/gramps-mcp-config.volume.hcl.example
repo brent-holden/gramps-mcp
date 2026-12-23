@@ -1,0 +1,9 @@
+name      = "gramps-mcp-config"
+type      = "host"
+plugin_id = "mkdir"
+node_id   = "REPLACE_WITH_NOMAD_NODE_ID"
+
+capability {
+  access_mode     = "single-node-multi-writer"
+  attachment_mode = "file-system"
+}

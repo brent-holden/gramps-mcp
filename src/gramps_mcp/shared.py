@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from functools import wraps
 from typing import Annotated, Any, Literal
 
@@ -10,6 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .client import GrampsApiError, GrampsClient
+from .telemetry import NullTelemetry
 
 ObjectType = Literal[
     "person",
@@ -25,6 +27,17 @@ ObjectType = Literal[
 ]
 WritableObjectType = ObjectType
 SearchType = ObjectType
+MergeObjectType = Literal[
+    "person",
+    "family",
+    "event",
+    "place",
+    "source",
+    "citation",
+    "media",
+    "note",
+    "repository",
+]
 
 OBJECT_PATHS: dict[str, str] = {
     "person": "people",
@@ -108,6 +121,33 @@ GrampsId = Annotated[
         description="User-managed Gramps ID, e.g. I0000000000.",
     ),
 ]
+ProposalId = Annotated[
+    str,
+    Field(
+        min_length=21,
+        max_length=21,
+        pattern=r"^prop_[0-9a-f]{16}$",
+        description="Proposal ID returned by a proposal tool.",
+    ),
+]
+DiffSessionId = Annotated[
+    str,
+    Field(
+        min_length=21,
+        max_length=21,
+        pattern=r"^diff_[0-9a-f]{16}$",
+        description="Diff session ID returned by a compare tool.",
+    ),
+]
+ChangeId = Annotated[
+    str,
+    Field(
+        min_length=20,
+        max_length=20,
+        pattern=r"^chg_[0-9a-f]{16}$",
+        description="Change ID returned by a diff session.",
+    ),
+]
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
@@ -133,6 +173,24 @@ DELETE = ToolAnnotations(
     idempotent_hint=True,
     open_world_hint=False,
 )
+LOCAL_WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+LOCAL_INDEX = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
+DESTRUCTIVE_WRITE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
 
 
 def client(ctx: Context) -> GrampsClient:
@@ -143,21 +201,54 @@ def settings(ctx: Context) -> Any:
     return ctx.request_context.lifespan_context["settings"]
 
 
+def _tool_telemetry(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    ctx = args[0] if args else kwargs.get("ctx")
+    if ctx is None:
+        return NullTelemetry()
+    try:
+        return (
+            ctx.request_context.lifespan_context.get("telemetry")
+            or NullTelemetry()
+        )
+    except Exception:
+        return NullTelemetry()
+
+
 def tool_errors(func):
     """Convert expected failures into actionable MCP tool errors."""
 
     @wraps(func)
     async def wrapper(*args, **kwargs):
+        telemetry = _tool_telemetry(args, kwargs)
+        started = time.monotonic()
+        outcome = "success"
+        error_type: str | None = None
         try:
-            return await func(*args, **kwargs)
-        except ToolError:
-            raise
-        except GrampsApiError as exc:
-            raise ToolError(str(exc)) from exc
-        except (httpx.HTTPError, OSError) as exc:
-            raise ToolError(f"Could not reach Gramps Web: {exc}") from exc
-        except Exception as exc:  # keep unexpected failures model-visible
-            raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+            with telemetry.tool_span(func.__name__):
+                try:
+                    return await func(*args, **kwargs)
+                except ToolError:
+                    outcome, error_type = "error", "ToolError"
+                    raise
+                except GrampsApiError as exc:
+                    outcome, error_type = "error", type(exc).__name__
+                    raise ToolError(str(exc)) from exc
+                except (httpx.HTTPError, OSError) as exc:
+                    outcome, error_type = "error", type(exc).__name__
+                    raise ToolError(f"Could not reach Gramps Web: {exc}") from exc
+                except Exception as exc:  # keep failures model-visible
+                    outcome, error_type = "error", type(exc).__name__
+                    raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+        finally:
+            try:
+                telemetry.record_tool_call(
+                    func.__name__,
+                    outcome,
+                    time.monotonic() - started,
+                    error_type,
+                )
+            except Exception:
+                pass
 
     return wrapper
 
