@@ -8,6 +8,7 @@ gramps_export_tree
 gramps_filter
 gramps_find_broken_media
 gramps_find_duplicate_people
+gramps_find_evidence_conflicts
 gramps_find_uncited_records
 gramps_generate_report
 gramps_get
@@ -23,6 +24,7 @@ gramps_get_descendants
 gramps_get_dna_matches
 gramps_get_event_span
 gramps_get_exporter
+gramps_get_fact_evidence
 gramps_get_facts
 gramps_get_families_timeline
 gramps_get_family_timeline
@@ -40,14 +42,17 @@ gramps_get_name_formats
 gramps_get_name_groups
 gramps_get_object_history
 gramps_get_people_timeline
+gramps_get_person_evidence
 gramps_get_person_timeline
 gramps_get_person_ydna
 gramps_get_place_coordinates
+gramps_get_proof_summary
 gramps_get_proposal
 gramps_get_recent_changes
 gramps_get_relationship
 gramps_get_relationship_paths
 gramps_get_report
+gramps_get_research_log
 gramps_get_researcher
 gramps_get_server_metadata
 gramps_get_task
@@ -64,6 +69,7 @@ gramps_list_exporters
 gramps_list_importers
 gramps_list_proposals
 gramps_list_reports
+gramps_list_research_logs
 gramps_list_tasks
 gramps_list_trees
 gramps_parse_dna_match

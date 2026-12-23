@@ -18,6 +18,7 @@ from starlette.responses import JSONResponse
 
 from . import __version__
 from .client import GrampsClient
+from .evidence import EVIDENCE_TITLES, EVIDENCE_TOOLS
 from .extras_read import EXTRA_READ_TITLES, EXTRA_READ_TOOLS
 from .extras_write import EXTRA_WRITE_TOOL_NAMES
 from .quality import QUALITY_TITLES, QUALITY_TOOLS
@@ -895,6 +896,7 @@ READ_TOOL_TITLES = {
 }
 READ_TOOL_TITLES.update(EXTRA_READ_TITLES)
 READ_TOOL_TITLES.update(QUALITY_TITLES)
+READ_TOOL_TITLES.update(EVIDENCE_TITLES)
 READ_TOOL_TITLES["gramps_get_capabilities"] = "Get server capabilities"
 
 READ_TOOLS = [
@@ -924,6 +926,7 @@ READ_TOOLS = [
 ]
 READ_TOOLS.extend(EXTRA_READ_TOOLS)
 READ_TOOLS.extend(QUALITY_TOOLS)
+READ_TOOLS.extend(EVIDENCE_TOOLS)
 
 
 def register_read_tools(mcp: MCPServer) -> None:

@@ -5,14 +5,15 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 access to a family tree: search, query, relationships, timelines, ancestors,
 descendants, reports, DNA matches, change history, exports, backups, media
 processing, and more. The server covers the Gramps Web API broadly, including
-79 read/analysis tools and 56 write tools. Write tools are **disabled by
-default**.
+76 read/analysis tools and 56 write tools, plus the local review
+workflow's 9 read-only tools and 1 write tool (85 read + 57 write = 142
+total). Write tools are **disabled by default**.
 
 ## Why this server?
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **79 read + 56 opt-in write = 135** | 16 documented tools |
+| Tools | **76 read + 56 opt-in write = 132**, plus 9 review read + 1 review write = 142 total | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
 | Search and retrieval | Full-text search, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
 | Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
@@ -173,7 +174,7 @@ mcp_servers:
     timeout: 30
 ```
 
-Verify with `hermes mcp test gramps`; Hermes should report **79 tools** with
+Verify with `hermes mcp test gramps`; Hermes should report **85 tools** with
 the read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
@@ -247,6 +248,12 @@ For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 | `gramps_get_families_timeline` | Get a consolidated timeline for many families |
 | `gramps_get_place_coordinates` | Get names and coordinates for all places |
 | `gramps_get_facts` | Get record facts and statistics |
+| `gramps_get_person_evidence` | Collect a person's facts with citations and sources |
+| `gramps_get_fact_evidence` | Get evidence for one fact or an exact fact key |
+| `gramps_find_evidence_conflicts` | Find conflicting dates or places for vital events |
+| `gramps_get_research_log` | Read structured research-log notes on an object |
+| `gramps_list_research_logs` | Scan notes for research-log entries |
+| `gramps_get_proof_summary` | Assemble facts, conflicts, gaps, and research logs |
 | `gramps_get_name_formats` | List configured name formats |
 | `gramps_get_name_groups` | List surname-to-group mappings |
 | `gramps_get_bookmarks` | List bookmarks |
@@ -357,6 +364,7 @@ Additional write tools:
 | `gramps_create_source_and_citation` | Create a source and citation, optionally attached |
 | `gramps_attach_note` | Create a note and attach it to any object |
 | `gramps_attach_media` | Attach existing media to any object |
+| `gramps_add_research_log_entry` | Create a structured research-log note and attach it |
 | `gramps_apply_proposal` | Apply an approved proposal; requires write access and confirmation |
 
 The write tools accept native Gramps object dictionaries, with a few friendly
@@ -462,6 +470,9 @@ gramps_apply_proposal(proposal_id="prop_...", confirm=true)
   returned `next_after_id` as a cursor.
 - Resources: `gramps://review-queue/{status}` and
   `gramps://recent-changes/{after_id}`.
+- Evidence resources: `gramps://evidence-model` and
+  `gramps://research-log-schema`; prompts: `gramps_research_person` and
+  `gramps_proof_summary`.
 
 **Honest limitation:** this is a local, single-host workflow, not a
 multi-user authorization system. Actor names are labels, not authenticated

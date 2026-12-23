@@ -79,6 +79,152 @@ async def test_read_surface_and_core_workflows():
         assert capabilities.structured_content["writes_enabled"] is False
 
 
+async def _find_handle(client, object_type: str, name: str) -> str:
+    listing = await client.call_tool(
+        "gramps_list", {"object_type": object_type, "pagesize": 100}
+    )
+    assert listing.is_error is False
+    for item in listing.structured_content["items"]:
+        if object_type == "person":
+            primary = item.get("primary_name") or {}
+            surnames = " ".join(
+                part.get("surname", "")
+                for part in primary.get("surname_list") or []
+            )
+            full_name = f"{primary.get('first_name', '')} {surnames}".strip()
+        else:
+            full_name = item.get("title")
+        if full_name == name:
+            return item["handle"]
+    raise AssertionError(f"Could not find {object_type} named {name!r}")
+
+
+@pytest.mark.anyio
+async def test_evidence_workflows():
+    async with Client(build_server(enable_writes=False)) as client:
+        handle = await _find_handle(client, "person", "Evidence Person")
+
+        evidence = await client.call_tool(
+            "gramps_get_person_evidence", {"handle": handle}
+        )
+        assert evidence.is_error is False
+        births = [
+            fact
+            for fact in evidence.structured_content["facts"]
+            if fact["fact_type"] == "Birth"
+        ]
+        assert len(births) == 2
+        assert all(fact["evidence_status"] == "cited" for fact in births)
+        titles = {
+            citation["source"]["title"]
+            for citation in evidence.structured_content["citations"]
+            if citation.get("source")
+        }
+        assert {"Parish Register", "Family Bible"} <= titles
+
+        fact = await client.call_tool(
+            "gramps_get_fact_evidence",
+            {
+                "object_type": "person",
+                "handle": handle,
+                "fact_key": "birth",
+            },
+        )
+        assert fact.is_error is False
+        assert fact.structured_content["count"] == 2
+
+        conflicts = await client.call_tool(
+            "gramps_find_evidence_conflicts", {"handle": handle}
+        )
+        assert conflicts.is_error is False
+        birth_conflicts = [
+            conflict
+            for conflict in conflicts.structured_content["conflicts"]
+            if conflict["event_type"] == "Birth"
+        ]
+        assert {conflict["dimension"] for conflict in birth_conflicts} == {
+            "date",
+            "place",
+        }
+
+        proof = await client.call_tool(
+            "gramps_get_proof_summary", {"handle": handle}
+        )
+        assert proof.is_error is False
+        assert proof.structured_content["facts"]
+        assert proof.structured_content["citations"]
+        assert proof.structured_content["conflicts"]
+        assert proof.structured_content["research_gaps"]
+        assert "summary" not in proof.structured_content
+
+
+@pytest.mark.anyio
+@pytest.mark.skipif(
+    not LIVE_WRITES,
+    reason="Set GRAMPS_MCP_LIVE_WRITE_TESTS=1 for write round-trip tests",
+)
+async def test_research_log_round_trip():
+    async with Client(build_server(enable_writes=True)) as client:
+        handle = await _find_handle(client, "person", "Evidence Person")
+        source_handle = await _find_handle(
+            client, "source", "Parish Register"
+        )
+        created = await client.call_tool(
+            "gramps_add_research_log_entry",
+            {
+                "object_type": "person",
+                "handle": handle,
+                "objective": "Integration research log",
+                "result": "found",
+                "findings": "Parish register checked",
+                "conclusion": "Order the original",
+                "next_steps": ["Verify original"],
+                "source_handle": source_handle,
+            },
+        )
+        assert created.is_error is False
+        note_handle = created.structured_content["note"]["handle"]
+        try:
+            log = await client.call_tool(
+                "gramps_get_research_log",
+                {"object_type": "person", "handle": handle},
+            )
+            assert log.is_error is False
+            assert any(
+                entry["objective"] == "Integration research log"
+                for entry in log.structured_content["entries"]
+            )
+
+            listed = await client.call_tool(
+                "gramps_list_research_logs", {}
+            )
+            assert listed.is_error is False
+            assert any(
+                entry["objective"] == "Integration research log"
+                for entry in listed.structured_content["entries"]
+            )
+
+            proof = await client.call_tool(
+                "gramps_get_proof_summary", {"handle": handle}
+            )
+            assert proof.is_error is False
+            assert proof.structured_content["research_log"]["count"] >= 1
+            assert (
+                "Verify original"
+                in proof.structured_content["research_log"]["next_steps"]
+            )
+        finally:
+            deleted = await client.call_tool(
+                "gramps_delete_object",
+                {
+                    "object_type": "note",
+                    "handle": note_handle,
+                    "confirm": True,
+                },
+            )
+            assert deleted.is_error is False
+
+
 @pytest.mark.anyio
 async def test_read_analysis_tools():
     async with Client(build_server(enable_writes=False)) as client:

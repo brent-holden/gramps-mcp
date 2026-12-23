@@ -1,4 +1,5 @@
 gramps_add_event_to_person
+gramps_add_research_log_entry
 gramps_apply_proposal
 gramps_attach_media
 gramps_attach_note

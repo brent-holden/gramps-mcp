@@ -260,16 +260,23 @@ async def test_resources_and_prompts(gramps_env):
         assert {str(item.uri) for item in resources.resources} == {
             "gramps://query-language",
             "gramps://object-schemas",
+            "gramps://evidence-model",
+            "gramps://research-log-schema",
         }
         guide = await client.read_resource("gramps://query-language")
         assert "where_expr" in guide.contents[0].text
 
         prompts = await client.list_prompts()
         assert "gramps_research_person" in {prompt.name for prompt in prompts.prompts}
+        assert "gramps_proof_summary" in {prompt.name for prompt in prompts.prompts}
         prompt = await client.get_prompt(
             "gramps_research_person", {"handle": "p1"}
         )
         assert "p1" in prompt.messages[0].content.text
+        proof = await client.get_prompt(
+            "gramps_proof_summary", {"handle": "p1"}
+        )
+        assert "gramps_get_proof_summary" in proof.messages[0].content.text
 
 
 @pytest.mark.anyio

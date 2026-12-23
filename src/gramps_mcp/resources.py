@@ -45,6 +45,176 @@ Handles are opaque and must come from `gramps_search` or `gramps_list`.
 Gramps IDs are user-managed identifiers such as `I0001`.
 """
 
+EVIDENCE_MODEL = {
+    "fact": {
+        "fields": [
+            "fact_key",
+            "fact_type",
+            "label",
+            "value",
+            "related",
+            "requires_citation",
+            "evidence_status",
+            "citation_count",
+            "citations_truncated",
+            "missing_citation_handles",
+            "citations",
+            "source_count",
+            "source_handles",
+            "confidence",
+            "confidence_label",
+        ],
+        "evidence_status": ["cited", "uncited", "not_applicable"],
+        "fact_keys": [
+            "person",
+            "name:primary",
+            "name:alternate:i",
+            "gender",
+            "attribute:i",
+            "address:i",
+            "event:<handle>",
+            "family:<handle>",
+            "parent_family:<handle>",
+            "child:<handle>",
+            "lds:i",
+            "association:i",
+            "media:i",
+            "place",
+        ],
+    },
+    "citation": {
+        "fields": [
+            "citation_handle",
+            "citation_gramps_id",
+            "page",
+            "confidence",
+            "confidence_label",
+            "citation_date",
+            "source_handle",
+            "source",
+            "note_count",
+            "media_count",
+            "attached_to",
+        ],
+        "confidence_labels": {
+            "0": "Very Low",
+            "1": "Low",
+            "2": "Normal",
+            "3": "High",
+            "4": "Very High",
+        },
+    },
+    "conflict": {
+        "scopes": ["person", "family"],
+        "dimensions": ["date", "place"],
+        "person_event_types": [
+            "Birth",
+            "Death",
+            "Baptism",
+            "Christening",
+            "Burial",
+            "Cremation",
+        ],
+        "family_event_types": ["Marriage", "Divorce", "Annulment"],
+        "fields": [
+            "conflict_key",
+            "scope",
+            "family_handle",
+            "event_type",
+            "dimension",
+            "reason",
+            "severity",
+            "fact_keys",
+            "distinct_values",
+            "assertions",
+        ],
+    },
+    "research_gaps": {
+        "missing_birth": "high",
+        "missing_death": "low",
+        "missing_parents": "medium",
+        "missing_birth_date": "medium",
+        "missing_death_date": "medium",
+        "missing_birth_place": "low",
+        "missing_death_place": "low",
+        "uncited_fact": "medium",
+        "single_source_fact": "info",
+        "low_confidence_fact": "info",
+        "citation_without_source": "medium",
+        "conflicting_fact": "high",
+        "no_research_log": "info",
+    },
+    "proof_summary": {
+        "fields": [
+            "person",
+            "living_estimate",
+            "facts",
+            "citations",
+            "sources",
+            "conflicts",
+            "research_gaps",
+            "research_log",
+            "totals",
+            "truncated",
+            "gaps_truncated",
+        ],
+        "note": "Structured data only; no generated prose.",
+    },
+}
+
+RESEARCH_LOG_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Gramps MCP research log entry",
+    "type": "object",
+    "required": ["schema", "entry_id", "created_at", "objective", "result"],
+    "properties": {
+        "schema": {"const": "gramps-mcp.research-log/v1"},
+        "entry_id": {"type": "string"},
+        "created_at": {"type": "string", "format": "date-time"},
+        "objective": {"type": "string"},
+        "result": {
+            "type": "string",
+            "enum": ["found", "not_found", "inconclusive", "partial"],
+        },
+        "findings": {"type": ["string", "null"]},
+        "conclusion": {"type": ["string", "null"]},
+        "next_steps": {"type": "array", "items": {"type": "string"}},
+        "researcher": {"type": ["string", "null"]},
+        "search": {
+            "type": "object",
+            "properties": {
+                "date": {"type": ["string", "null"]},
+                "location": {"type": ["string", "null"]},
+                "query": {"type": ["string", "null"]},
+            },
+        },
+        "repository": {
+            "type": "object",
+            "properties": {
+                "handle": {"type": ["string", "null"]},
+                "name": {"type": ["string", "null"]},
+            },
+        },
+        "source": {
+            "type": "object",
+            "properties": {
+                "handle": {"type": ["string", "null"]},
+                "title": {"type": ["string", "null"]},
+            },
+        },
+        "citation": {
+            "type": "object",
+            "properties": {
+                "handle": {"type": ["string", "null"]},
+                "page": {"type": ["string", "null"]},
+                "confidence": {"type": ["integer", "null"]},
+            },
+        },
+        "tags": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+
 OBJECT_GUIDE = {
     "person": {
         "friendly_fields": ["given_name", "surname", "gender"],
@@ -132,6 +302,27 @@ def register_resources(mcp: MCPServer) -> None:
         return json.dumps(OBJECT_GUIDE, indent=2)
 
     @mcp.resource(
+        "gramps://evidence-model",
+        name="Gramps evidence model",
+        description=(
+            "Fact, citation, conflict, and proof-summary structures returned "
+            "by the evidence tools."
+        ),
+        mime_type="application/json",
+    )
+    def evidence_model() -> str:
+        return json.dumps(EVIDENCE_MODEL, indent=2)
+
+    @mcp.resource(
+        "gramps://research-log-schema",
+        name="Gramps research log schema",
+        description="JSON schema for research-log note payloads.",
+        mime_type="application/json",
+    )
+    def research_log_schema() -> str:
+        return json.dumps(RESEARCH_LOG_SCHEMA, indent=2)
+
+    @mcp.resource(
         "gramps://tree-summary/{tree_id}",
         name="Tree summary",
         description="Current details for a tree, or '-' for the active tree.",
@@ -217,10 +408,25 @@ def register_resources(mcp: MCPServer) -> None:
     def research_person(handle: str) -> str:
         return (
             "Research this Gramps person thoroughly. "
-            f"Start with gramps_get for handle {handle}, then inspect their "
-            "timeline, relationships, notes, media, and citations. Summarize "
-            "what is well supported, what is missing, and suggest next research "
-            "steps. Do not modify the tree."
+            f"Start with gramps_get_person_evidence for handle {handle}, then "
+            "use gramps_find_evidence_conflicts and gramps_get_proof_summary "
+            "to inspect citations, sources, conflicts, and research gaps. "
+            "Use gramps_get_research_log to see prior searches. Summarize "
+            "what is well supported, what is missing, and suggest next "
+            "research steps. Do not modify the tree."
+        )
+
+    @mcp.prompt(
+        name="gramps_proof_summary",
+        title="Summarize proof for a person",
+        description="Collect evidence, conflicts, and research gaps for a person.",
+    )
+    def proof_summary(handle: str) -> str:
+        return (
+            f"Call gramps_get_proof_summary for handle {handle}. Review the "
+            "facts, citations, sources, conflicts, and research_gaps. Explain "
+            "which conclusions are well supported and which need more "
+            "research. Do not modify the tree."
         )
 
     @mcp.prompt(

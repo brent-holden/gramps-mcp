@@ -8,6 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from .audit import audit_tool
+from .research_log import ResearchResult, build_entry, render_entry
 from .toolsets import tool_enabled
 from .shared import (
     OBJECT_PATHS,
@@ -19,6 +20,17 @@ from .shared import (
     tool_errors,
 )
 from .writes import _create, _update
+
+ResearchLogObjectType = Literal[
+    "person",
+    "family",
+    "event",
+    "place",
+    "source",
+    "citation",
+    "media",
+    "repository",
+]
 
 
 async def _append_reference(
@@ -231,6 +243,136 @@ async def gramps_attach_media(
     }
 
 
+async def gramps_add_research_log_entry(
+    ctx: Context,
+    object_type: ResearchLogObjectType,
+    handle: Handle,
+    objective: Annotated[str, Field(min_length=1, max_length=1000)],
+    result: ResearchResult,
+    findings: Annotated[str | None, Field(max_length=10000)] = None,
+    conclusion: Annotated[str | None, Field(max_length=10000)] = None,
+    next_steps: (
+        list[Annotated[str, Field(min_length=1, max_length=500)]] | None
+    ) = None,
+    repository_handle: Handle | None = None,
+    source_handle: Handle | None = None,
+    citation_handle: Handle | None = None,
+    search_date: Annotated[str | None, Field(max_length=100)] = None,
+    search_location: Annotated[str | None, Field(max_length=200)] = None,
+    query: Annotated[str | None, Field(max_length=500)] = None,
+    researcher: Annotated[str | None, Field(max_length=200)] = None,
+    tags: (
+        list[Annotated[str, Field(min_length=1, max_length=100)]] | None
+    ) = None,
+    note_type: Annotated[str, Field(min_length=1, max_length=100)] = "Research",
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Create a structured research-log note and attach it to an object.
+
+    The note contains a human-readable header and a marked JSON payload
+    that ``gramps_get_research_log`` can read back. Source, citation, and
+    repository handles are validated before anything is written.
+    """
+
+    target_path = (
+        f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
+    )
+    target = await client(ctx).get_json(target_path, params={"strip": "true"})
+    if not isinstance(target, dict):
+        raise ToolError(f"Could not read {object_type} {handle}")
+
+    repository_name = None
+    if repository_handle:
+        repository = await client(ctx).get_json(
+            f"/api/repositories/{quote(repository_handle, safe='')}",
+            params={"strip": "true"},
+        )
+        if not isinstance(repository, dict):
+            raise ToolError(f"Could not read repository {repository_handle}")
+        repository_name = repository.get("name")
+
+    source_title = None
+    if source_handle:
+        source = await client(ctx).get_json(
+            f"/api/sources/{quote(source_handle, safe='')}",
+            params={"strip": "true"},
+        )
+        if not isinstance(source, dict):
+            raise ToolError(f"Could not read source {source_handle}")
+        source_title = source.get("title")
+
+    citation_page = None
+    citation_confidence = None
+    if citation_handle:
+        citation = await client(ctx).get_json(
+            f"/api/citations/{quote(citation_handle, safe='')}",
+            params={"strip": "true"},
+        )
+        if not isinstance(citation, dict):
+            raise ToolError(f"Could not read citation {citation_handle}")
+        citation_source = citation.get("source_handle")
+        if source_handle and citation_source != source_handle:
+            raise ToolError(
+                f"Citation {citation_handle} does not reference source "
+                f"{source_handle}"
+            )
+        if not source_handle and citation_source:
+            source = await client(ctx).get_json(
+                f"/api/sources/{quote(citation_source, safe='')}",
+                params={"strip": "true"},
+            )
+            if not isinstance(source, dict):
+                raise ToolError(f"Could not read source {citation_source}")
+            source_handle = citation_source
+            source_title = source.get("title")
+        citation_page = citation.get("page")
+        citation_confidence = citation.get("confidence")
+
+    entry = build_entry(
+        objective=objective,
+        result=result,
+        findings=findings,
+        conclusion=conclusion,
+        next_steps=next_steps,
+        researcher=researcher,
+        search_date=search_date,
+        search_location=search_location,
+        query=query,
+        repository_handle=repository_handle,
+        repository_name=repository_name,
+        source_handle=source_handle,
+        source_title=source_title,
+        citation_handle=citation_handle,
+        citation_page=citation_page,
+        citation_confidence=citation_confidence,
+        tags=tags,
+    )
+    text = render_entry(entry)
+    if dry_run:
+        return {
+            "dry_run": True,
+            "object_type": object_type,
+            "handle": handle,
+            "entry": entry,
+            "text": text,
+        }
+    note = await _create(ctx, "note", {"text": text, "type": note_type})
+    note_handle = note.get("handle")
+    if not note_handle:
+        raise ToolError("Note creation did not return a handle")
+    await _append_reference(
+        ctx, object_type, handle, "note_list", note_handle
+    )
+    return {
+        "dry_run": False,
+        "object_type": object_type,
+        "handle": handle,
+        "note": note,
+        "entry": entry,
+        "text": text,
+    }
+
+
 WORKFLOW_TOOLS = [
     gramps_create_person_with_birth_death,
     gramps_add_event_to_person,
@@ -238,6 +380,7 @@ WORKFLOW_TOOLS = [
     gramps_create_source_and_citation,
     gramps_attach_note,
     gramps_attach_media,
+    gramps_add_research_log_entry,
 ]
 WORKFLOW_TOOL_NAMES = {func.__name__ for func in WORKFLOW_TOOLS}
 
@@ -248,6 +391,7 @@ WORKFLOW_TITLES = {
     "gramps_create_source_and_citation": "Create a source and citation",
     "gramps_attach_note": "Create and attach a note",
     "gramps_attach_media": "Attach media to an object",
+    "gramps_add_research_log_entry": "Add a research log entry",
 }
 
 
