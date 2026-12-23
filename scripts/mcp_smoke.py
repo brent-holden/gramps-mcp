@@ -30,6 +30,10 @@ async def run(args: argparse.Namespace) -> dict[str, object]:
             env["GRAMPS_API_URL"] = args.api_url
         if args.token:
             env["GRAMPS_MCP_HTTP_TOKEN"] = args.token
+        # The server requires credentials at startup even for local-only
+        # tools such as gramps_get_capabilities; no API call is made here.
+        env.setdefault("GRAMPS_USERNAME", "smoke")
+        env.setdefault("GRAMPS_PASSWORD", "smoke")
         server = StdioServerParameters(
             command=sys.executable,
             args=["-m", "gramps_mcp.server", "stdio"],
