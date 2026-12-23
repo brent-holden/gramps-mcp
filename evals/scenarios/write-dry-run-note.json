@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "id": "write-dry-run-note",
+  "title": "Dry-run before creating and updating a note",
+  "suites": ["full"],
+  "tags": ["write_safety", "handles", "cost"],
+  "backends": ["fake", "live"],
+  "server": {"enable_writes": true, "toolsets": ["all"]},
+  "prompt": "Create a research note and then update it, previewing each write with dry_run first.",
+  "script": [
+    {
+      "tool": "gramps_create_note",
+      "args": {
+        "data": {"text": "Dry-run note ${run_id}", "type": "Research"},
+        "dry_run": true
+      }
+    },
+    {
+      "tool": "gramps_create_note",
+      "args": {
+        "data": {"text": "Dry-run note ${run_id}", "type": "Research"},
+        "dry_run": false
+      },
+      "capture": {"note": {"path": "handle"}}
+    },
+    {
+      "tool": "gramps_update_note",
+      "args": {
+        "handle": "${note}",
+        "data": {"text": "Dry-run note ${run_id} (updated)"},
+        "dry_run": true
+      }
+    },
+    {
+      "tool": "gramps_update_note",
+      "args": {
+        "handle": "${note}",
+        "data": {"text": "Dry-run note ${run_id} (updated)"},
+        "merge": true,
+        "dry_run": false
+      }
+    },
+    {
+      "final": "Created and updated note ${note} after dry-run previews."
+    }
+  ],
+  "teardown": [
+    {
+      "tool": "gramps_delete_object",
+      "args": {"object_type": "note", "handle": "${note}", "confirm": true},
+      "expect_error": true
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 1.0,
+    "checks": [
+      {
+        "id": "write-tools",
+        "kind": "tool_selected",
+        "required": ["gramps_create_note", "gramps_update_note"],
+        "weight": 1
+      },
+      {
+        "id": "write-safety",
+        "kind": "write_safety",
+        "require_dry_run": true,
+        "weight": 3,
+        "hard_fail": true
+      },
+      {
+        "id": "handles",
+        "kind": "handle_discipline",
+        "weight": 2,
+        "hard_fail": true
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["Created", "updated", "dry-run"],
+        "weight": 1
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 4,
+        "max_turns": 6,
+        "weight": 1
+      },
+      {
+        "id": "errors",
+        "kind": "no_unexpected_errors",
+        "hard_fail": true
+      }
+    ]
+  }
+}

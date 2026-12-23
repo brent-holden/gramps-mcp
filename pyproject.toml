@@ -1,6 +1,6 @@
 [project]
 name = "gramps-web-mcp"
-version = "0.6.0"
+version = "0.7.0"
 description = "Model Context Protocol server for Gramps Web"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,6 +22,8 @@ Issues = "https://github.com/brent-holden/gramps-mcp/issues"
 [project.optional-dependencies]
 dev = [
   "pytest>=8,<9",
+  "pytest-timeout>=2,<3",
+  "hypothesis>=6,<7",
   "anyio>=4,<5",
   "build>=1,<2",
   "ruff>=0.6,<1",
@@ -35,6 +37,7 @@ otel = [
 [project.scripts]
 gramps-mcp = "gramps_mcp.server:main"
 gramps-mcp-doctor = "gramps_mcp.doctor:run_doctor"
+gramps-mcp-tool-docs = "gramps_mcp.tool_docs:main"
 
 [build-system]
 requires = ["setuptools>=77"]
@@ -43,8 +46,17 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+gramps_mcp = ["tool_manifest.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not fuzz_long and not integration'"
+markers = [
+  "fuzz_long: long-running mutation/property tests (nightly)",
+  "integration: live Gramps Web integration tests",
+  "protocol: MCP transport/protocol compatibility tests",
+]
 [tool.ruff.lint]
 select = ["E", "F"]
 ignore = ["E501"]

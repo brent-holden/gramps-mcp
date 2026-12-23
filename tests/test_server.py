@@ -7,7 +7,7 @@ import pytest
 from mcp import Client
 
 from gramps_mcp.research_assistant import RESEARCH_ASSISTANT_TOOL_NAMES
-from gramps_mcp.server import READ_TOOLS, mcp
+from gramps_mcp.server import READ_TOOLS, build_server
 from gramps_mcp.review import (
     REVIEW_LOCAL_WRITE_TOOL_NAMES,
     REVIEW_READ_TOOL_NAMES,
@@ -15,6 +15,8 @@ from gramps_mcp.review import (
 from gramps_mcp.toolsets import (
     DIFF_LOCAL_WRITE_TOOL_NAMES,
     DIFF_READ_TOOL_NAMES,
+    DISCOVERY_TOOL_NAMES,
+    JOURNAL_READ_TOOL_NAMES,
     MONITOR_LOCAL_WRITE_TOOL_NAMES,
     MONITOR_TOOL_NAMES,
 )
@@ -36,7 +38,9 @@ def anyio_backend():
 
 @pytest.fixture
 async def client():
-    async with Client(mcp) as connected:
+    async with Client(
+        build_server(enable_writes=False, toolsets=frozenset({"all"}))
+    ) as connected:
         yield connected
 
 
@@ -47,11 +51,13 @@ async def test_tools_are_deterministic_and_read_only(client):
     assert [tool.name for tool in first.tools] == [tool.name for tool in second.tools]
     assert {tool.name for tool in first.tools} == (
         {func.__name__ for func in READ_TOOLS}
+        | DISCOVERY_TOOL_NAMES
         | REVIEW_READ_TOOL_NAMES
         | REVIEW_LOCAL_WRITE_TOOL_NAMES
         | DIFF_READ_TOOL_NAMES
         | DIFF_LOCAL_WRITE_TOOL_NAMES
         | MONITOR_TOOL_NAMES
+        | JOURNAL_READ_TOOL_NAMES
     )
     local_writes = (
         REVIEW_LOCAL_WRITE_TOOL_NAMES

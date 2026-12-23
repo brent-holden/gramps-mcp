@@ -47,7 +47,13 @@ def connect(monkeypatch, handler, *, writes: bool = False, admin: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes, enable_admin=admin))
+    return Client(
+        build_server(
+            enable_writes=writes,
+            enable_admin=admin,
+            toolsets=frozenset({"all"}),
+        )
+    )
 
 
 @pytest.mark.anyio
@@ -255,7 +261,9 @@ async def test_quality_tools(gramps_env, monkeypatch):
 
 @pytest.mark.anyio
 async def test_resources_and_prompts(gramps_env):
-    async with Client(build_server(enable_writes=False)) as client:
+    async with Client(
+        build_server(enable_writes=False, toolsets=frozenset({"all"}))
+    ) as client:
         resources = await client.list_resources()
         assert {str(item.uri) for item in resources.resources} == {
             "gramps://query-language",
@@ -265,6 +273,10 @@ async def test_resources_and_prompts(gramps_env):
             "gramps://research-assistant-guide",
             "gramps://research-schemas",
             "gramps://changes",
+            "gramps://tool-guide",
+            "gramps://tool-catalog",
+            "gramps://tool-reference",
+            "gramps://client-profiles",
         }
         guide = await client.read_resource("gramps://query-language")
         assert "where_expr" in guide.contents[0].text
@@ -296,6 +308,8 @@ async def test_resources_and_prompts(gramps_env):
         prompt_names = {prompt.name for prompt in prompts.prompts}
         assert "gramps_research_person" in prompt_names
         assert "gramps_proof_summary" in prompt_names
+        assert "gramps_getting_started" in prompt_names
+        assert "gramps_find_tool_for_task" in prompt_names
         assert {
             "gramps_person_briefing",
             "gramps_family_group_sheet",
@@ -454,7 +468,7 @@ async def test_interactive_elicitation_confirmation(gramps_env, monkeypatch):
         )
 
     async with Client(
-        build_server(enable_writes=True),
+        build_server(enable_writes=True, toolsets=frozenset({"all"})),
         elicitation_callback=accept,
         mode="legacy",
     ) as client:
@@ -467,7 +481,7 @@ async def test_interactive_elicitation_confirmation(gramps_env, monkeypatch):
             },
         )
         assert result.is_error is False
-        assert methods == ["DELETE"]
+        assert methods == ["GET", "DELETE"]
 
 
 @pytest.mark.anyio

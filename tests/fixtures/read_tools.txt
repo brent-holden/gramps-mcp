@@ -1,11 +1,13 @@
 gramps_ack_change_events
 gramps_approve_proposal
 gramps_check_undo_transaction
+gramps_check_write_batch
 gramps_comment_proposal
 gramps_compare_gedcom
 gramps_compare_trees
 gramps_create_change_subscription
 gramps_delete_change_subscription
+gramps_describe_tool
 gramps_diff_to_proposals
 gramps_discard_diff_session
 gramps_download_backup
@@ -18,6 +20,7 @@ gramps_find_broken_media
 gramps_find_duplicate_candidates
 gramps_find_duplicate_people
 gramps_find_evidence_conflicts
+gramps_find_tools
 gramps_find_uncited_records
 gramps_generate_report
 gramps_generate_report_redacted
@@ -71,8 +74,8 @@ gramps_get_redacted_records
 gramps_get_relationship
 gramps_get_relationship_paths
 gramps_get_report
-gramps_get_research_log
 gramps_get_researcher
+gramps_get_research_log
 gramps_get_server_metadata
 gramps_get_source_backed_biography
 gramps_get_task
@@ -83,6 +86,7 @@ gramps_get_tree
 gramps_get_tree_config
 gramps_get_tree_stats
 gramps_get_types
+gramps_get_write_batch
 gramps_list
 gramps_list_backups
 gramps_list_change_deliveries
@@ -95,10 +99,11 @@ gramps_list_reports
 gramps_list_research_logs
 gramps_list_tasks
 gramps_list_trees
+gramps_list_write_batches
 gramps_parse_dna_match
 gramps_plan_merge
-gramps_poll_change_subscription
 gramps_poll_changes
+gramps_poll_change_subscription
 gramps_preview_merge
 gramps_preview_redaction
 gramps_propose_create

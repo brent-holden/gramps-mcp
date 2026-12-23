@@ -7,7 +7,7 @@ import os
 import sys
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -17,7 +17,14 @@ from pydantic import Field
 from starlette.responses import JSONResponse
 
 from . import __version__
+from .audit import audit_tool
 from .client import GrampsClient
+from .client_profiles import (
+    ToolSelection,
+    available_client_profiles,
+    resolve_tool_selection,
+)
+from .discovery import register_discovery_tools
 from .diff_tools import (
     DIFF_READ_TOOLS,
     DIFF_TITLES,
@@ -40,6 +47,7 @@ from .monitoring import (
     register_monitor_tools,
 )
 from .privacy import PRIVACY_TITLES, PRIVACY_TOOLS
+from .privacy_mode import PrivacyRuntime, ServerPrivacy, privacy_guard
 from .quality import QUALITY_TITLES, QUALITY_TOOLS
 from .reporting import (
     MAX_REPORT_BYTES as MAX_REPORT_BYTES,
@@ -81,12 +89,41 @@ from .shared import (
     settings,
     tool_errors,
 )
-from .toolsets import tool_enabled
+from .tool_catalog import (
+    ToolCatalog,
+    build_catalog,
+    compose_description,
+)
+from .toolsets import (
+    ADMIN_TOOL_NAMES,
+    DISCOVERY_TOOL_NAMES,
+    ESSENTIAL_TOOL_NAMES,
+    JOURNAL_WRITE_TOOL_NAMES,
+    KNOWN_TOOLSETS,
+    is_write_tool,
+    tool_enabled,
+)
 from .workflows import WORKFLOW_TOOL_NAMES, register_workflow_tools
+from .write_journal import TreeIdentity, WriteJournalStore
+from .write_safety import register_write_safety_tools
 from .writes import register_write_tools
 
 
 logger = logging.getLogger(__name__)
+
+
+def _tool_counts(catalog: ToolCatalog | None) -> dict[str, Any]:
+    if catalog is None or not catalog.available:
+        return {"enabled": 0, "total": 0, "by_safety": {}}
+    enabled = [tool for tool in catalog.tools.values() if tool.enabled]
+    by_safety: dict[str, int] = {}
+    for tool in enabled:
+        by_safety[tool.safety] = by_safety.get(tool.safety, 0) + 1
+    return {
+        "enabled": len(enabled),
+        "total": len(catalog.tools),
+        "by_safety": dict(sorted(by_safety.items())),
+    }
 
 
 def _make_lifespan(
@@ -96,17 +133,88 @@ def _make_lifespan(
     token_verifier: Any = None,
     bus: InMemorySubscriptionBus | None = None,
     state: dict[str, Any] | None = None,
+    *,
+    selection: ToolSelection | None = None,
+    catalog: ToolCatalog | None = None,
 ):
     @asynccontextmanager
     async def lifespan(_server: MCPServer):
         runtime = load_settings()
+        if selection is not None:
+            runtime = replace(
+                runtime,
+                toolsets=toolsets,
+                client_profile=selection.profile_name,
+                toolset_source=selection.source,
+                base_toolsets=selection.base_toolsets,
+            )
         gramps = GrampsClient(runtime)
+        privacy = ServerPrivacy.from_settings(runtime)
+        privacy_runtime = PrivacyRuntime(privacy)
+        from .config import account_identity
+
+        journal_store = WriteJournalStore(
+            runtime.journal_dir,
+            max_batches=runtime.journal_max_batches,
+            max_batch_bytes=runtime.journal_max_batch_bytes,
+            max_snapshot_bytes=runtime.journal_max_snapshot_bytes,
+            max_operations=runtime.journal_max_operations,
+            retention_days=runtime.journal_retention_days,
+            idempotency_days=runtime.journal_idempotency_days,
+            snapshot_mode=runtime.journal_snapshot_mode,
+        )
+        tree_identity = TreeIdentity(
+            api_url=runtime.api_url,
+            account_id=account_identity(
+                runtime.username,
+                runtime.access_token,
+                runtime.refresh_token,
+            ),
+            tree_id=runtime.semantic_tree_id,
+            tree_identity_verified=bool(runtime.semantic_tree_id),
+        )
         subscription_bus = bus or InMemorySubscriptionBus()
         monitor = ChangeMonitor(
             gramps=gramps,
             settings=runtime,
             bus=subscription_bus,
         )
+        catalog_available = bool(catalog is not None and catalog.available)
+        server_config: dict[str, Any] = {
+            "writes_enabled": writes,
+            "admin_enabled": admin,
+            "toolsets": sorted(toolsets),
+            "client_profile": (
+                selection.profile_name if selection is not None else None
+            ),
+            "toolset_source": (
+                selection.source if selection is not None else "unknown"
+            ),
+            "base_toolsets": sorted(
+                selection.base_toolsets if selection is not None else toolsets
+            ),
+            "tool_counts": _tool_counts(catalog),
+            "local_write_tools": sorted(
+                tool.name
+                for tool in (
+                    catalog.tools.values()
+                    if catalog is not None and catalog.available
+                    else ()
+                )
+                if tool.enabled and tool.safety == "local_write"
+            ),
+            "available_toolsets": sorted(KNOWN_TOOLSETS),
+            "available_client_profiles": list(available_client_profiles()),
+            "discovery": {
+                "tools": sorted(DISCOVERY_TOOL_NAMES),
+                "always_enabled": True,
+                "catalog_available": catalog_available,
+            },
+            "catalog_available": catalog_available,
+            "catalog_error": catalog.error if catalog is not None else None,
+            "catalog_stale": None,
+            "catalog_staleness": None,
+        }
         lifespan_state = state if state is not None else {}
         lifespan_state.update(
             {
@@ -115,17 +223,55 @@ def _make_lifespan(
                 "telemetry": None,
                 "monitor": monitor,
                 "subscription_bus": subscription_bus,
-                "server_config": {
-                    "writes_enabled": writes,
-                    "admin_enabled": admin,
-                    "toolsets": sorted(toolsets),
-                },
+                "server_config": server_config,
+                "journal_store": journal_store,
+                "tree_identity": tree_identity,
+                "privacy": privacy,
+                "privacy_runtime": privacy_runtime,
             }
         )
         try:
             telemetry = configure_telemetry(runtime)
             gramps.set_telemetry(telemetry)
             lifespan_state["telemetry"] = telemetry
+            # Compare the registered surface with the manifest-derived
+            # expectation. A mismatch means the generated catalog is stale.
+            if catalog_available and catalog is not None:
+                try:
+                    registered = {
+                        tool.name for tool in await _server.list_tools()
+                    }
+                    expected = {
+                        name
+                        for name, tool in catalog.tools.items()
+                        if tool.enabled
+                    }
+                    missing = sorted(expected - registered)
+                    unexpected = sorted(registered - expected)
+                    version_mismatch = (
+                        catalog.server_version is not None
+                        and catalog.server_version != __version__
+                    )
+                    stale = bool(missing or unexpected or version_mismatch)
+                    server_config["catalog_stale"] = stale
+                    server_config["catalog_staleness"] = {
+                        "missing": missing,
+                        "unexpected": unexpected,
+                        "manifest_version": catalog.server_version,
+                        "server_version": __version__,
+                    }
+                    if stale:
+                        logger.warning(
+                            "Tool catalog may be stale: missing=%s "
+                            "unexpected=%s manifest_version=%s "
+                            "server_version=%s",
+                            missing,
+                            unexpected,
+                            catalog.server_version,
+                            __version__,
+                        )
+                except Exception as exc:
+                    logger.warning("Could not verify tool catalog: %s", exc)
             # Resume persisted subscriptions, but never create a monitor
             # database just by starting the server. The background loops
             # start lazily once an enabled subscription exists.
@@ -169,10 +315,17 @@ def _make_lifespan(
 async def lifespan(_server: MCPServer):
     settings = load_settings()
     gramps = GrampsClient(settings)
+    privacy = ServerPrivacy.from_settings(settings)
     try:
         telemetry = configure_telemetry(settings)
         gramps.set_telemetry(telemetry)
-        yield {"client": gramps, "settings": settings, "telemetry": telemetry}
+        yield {
+            "client": gramps,
+            "settings": settings,
+            "telemetry": telemetry,
+            "privacy": privacy,
+            "privacy_runtime": PrivacyRuntime(privacy),
+        }
     finally:
         await gramps.aclose()
         await shutdown_telemetry()
@@ -969,6 +1122,55 @@ async def gramps_get_living(
     return {"handle": handle, "result": payload}
 
 
+def _journal_capabilities(
+    lifespan_context: dict[str, Any], runtime: Any
+) -> dict[str, Any]:
+    """Return journal health/configuration for the capabilities tool."""
+
+    store = lifespan_context.get("journal_store")
+    if not isinstance(store, WriteJournalStore):
+        store = WriteJournalStore(
+            runtime.journal_dir,
+            snapshot_mode=runtime.journal_snapshot_mode,
+        )
+    status: dict[str, Any] = {
+        "enabled": runtime.write_journal,
+        "directory": str(runtime.journal_dir),
+        "exists": runtime.journal_dir.is_dir(),
+        "snapshot_mode": runtime.journal_snapshot_mode,
+        "capture_transactions": runtime.journal_capture_transactions,
+        "retention_days": runtime.journal_retention_days,
+        "idempotency_days": runtime.journal_idempotency_days,
+        "max_batches": runtime.journal_max_batches,
+        "max_operations": runtime.journal_max_operations,
+        "auto_backup": runtime.write_auto_backup,
+        "auto_backup_best_effort": runtime.write_auto_backup_best_effort,
+        "auto_backup_timeout": runtime.write_auto_backup_timeout,
+        "batches": 0,
+        "protected": 0,
+        "by_status": {},
+        "skipped": [],
+    }
+    try:
+        batches, skipped = store.list_batches(
+            limit=runtime.journal_max_batches
+        )
+    except Exception as exc:
+        status["error"] = f"{type(exc).__name__}: {exc}"
+        return status
+    counts: dict[str, int] = {}
+    protected = 0
+    for batch in batches:
+        counts[batch.status] = counts.get(batch.status, 0) + 1
+        if batch.is_protected:
+            protected += 1
+    status["batches"] = len(batches)
+    status["protected"] = protected
+    status["by_status"] = dict(sorted(counts.items()))
+    status["skipped"] = skipped
+    return status
+
+
 async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
     """Report server version, enabled toolsets, and write/admin gates."""
 
@@ -978,11 +1180,39 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
     telemetry = lifespan_context.get("telemetry")
     toolsets = set(config.get("toolsets", []))
     monitor_enabled = "all" in toolsets or "monitor" in toolsets
+    privacy = lifespan_context.get("privacy")
+    if not isinstance(privacy, ServerPrivacy):
+        privacy = ServerPrivacy.from_settings(runtime)
     return {
         "server_version": __version__,
         "writes_enabled": bool(config.get("writes_enabled")),
         "admin_enabled": bool(config.get("admin_enabled")),
         "toolsets": config.get("toolsets", []),
+        "client_profile": config.get("client_profile"),
+        "toolset_source": config.get("toolset_source"),
+        "base_toolsets": config.get("base_toolsets", []),
+        "tool_counts": config.get(
+            "tool_counts", {"enabled": 0, "total": 0, "by_safety": {}}
+        ),
+        "local_write_tools": config.get("local_write_tools", []),
+        "available_toolsets": config.get(
+            "available_toolsets", sorted(KNOWN_TOOLSETS)
+        ),
+        "available_client_profiles": config.get(
+            "available_client_profiles", list(available_client_profiles())
+        ),
+        "discovery": config.get(
+            "discovery",
+            {
+                "tools": sorted(DISCOVERY_TOOL_NAMES),
+                "always_enabled": True,
+                "catalog_available": False,
+            },
+        ),
+        "catalog_available": bool(config.get("catalog_available")),
+        "catalog_error": config.get("catalog_error"),
+        "catalog_stale": config.get("catalog_stale"),
+        "catalog_staleness": config.get("catalog_staleness"),
         "profile": runtime.profile_name,
         "available_profiles": list(runtime.available_profiles),
         "cache": await client(ctx).cache_stats(),
@@ -1007,6 +1237,9 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
             "allow_deletions": runtime.diff_allow_deletions,
             "allowed_profiles": list(runtime.diff_allowed_profiles),
         },
+        "write_journal": _journal_capabilities(
+            lifespan_context, runtime
+        ),
         "monitoring": {
             "enabled": monitor_enabled,
             "background_polling": bool(
@@ -1020,6 +1253,7 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
                 "legacy_resource_subscribe": False,
             },
         },
+        "privacy": privacy.describe(),
     }
 
 
@@ -1103,9 +1337,129 @@ def register_read_tools(mcp: MCPServer) -> None:
         mcp.tool(
             name=func.__name__,
             title=READ_TOOL_TITLES[func.__name__],
-            description=func.__doc__,
+            description=compose_description(
+                func.__name__, func.__doc__
+            ),
             annotations=_read_tool_annotations(func.__name__),
-        )(tool_errors(func))
+        )(tool_errors(privacy_guard(func)))
+
+
+def _build_instructions(
+    *,
+    selection: ToolSelection,
+    toolsets: frozenset[str],
+    writes: bool,
+    admin: bool,
+    catalog: ToolCatalog,
+    privacy: ServerPrivacy | None = None,
+) -> str:
+    """Build client instructions from the active profile and tool surface."""
+
+    if catalog.available:
+        enabled_names = {
+            name for name, tool in catalog.tools.items() if tool.enabled
+        }
+    else:
+        enabled_names = set(DISCOVERY_TOOL_NAMES) | set(ESSENTIAL_TOOL_NAMES)
+    profile_label = selection.profile_name or "explicit toolsets"
+    parts = [
+        "Use these tools to answer questions about the user's Gramps family "
+        f"tree. Active client profile: {profile_label}. Active toolsets: "
+        f"{', '.join(sorted(toolsets)) or '(none)'}. Only tools registered by "
+        "this server can be called; never invent tool names.",
+        "Start with gramps_search or gramps_list to find opaque object "
+        "handles, then pass those handles to gramps_get, relationship, or "
+        "timeline tools. Never invent handles. Results are paginated; use "
+        "page and pagesize to continue.",
+        "Always use gramps_find_tools to discover enabled and disabled tools, "
+        "gramps_describe_tool for parameters and enable hints, and "
+        "gramps://tool-guide for the active surface, safety rules, and "
+        "recipes.",
+    ]
+    if "gramps_get_person_briefing" in enabled_names:
+        parts.append(
+            "For cited research, use gramps_get_person_briefing, "
+            "gramps_get_person_evidence, and gramps_get_proof_summary; every "
+            "factual statement must cite returned citation/source handles or "
+            "narrative markers."
+        )
+    if "gramps_poll_changes" in enabled_names:
+        parts.append(
+            "For tree changes, use gramps_poll_changes for stateless polling "
+            "or create a local subscription and read "
+            "gramps://changes/{subscription_id} for stored events. "
+            "Subscription management changes local state only."
+        )
+    write_surface = writes and any(
+        is_write_tool(name) for name in enabled_names
+    )
+    if write_surface:
+        parts.append(
+            "Write tools are registered and require a Gramps user with write "
+            "permissions. Prefer dry_run previews and explicit confirmation."
+        )
+    else:
+        parts.append(
+            "This server is read-only: write tools are not registered. Use "
+            "gramps_find_tools to see how to enable them."
+        )
+    admin_surface = admin and any(
+        name in ADMIN_TOOL_NAMES for name in enabled_names
+    )
+    if admin_surface:
+        parts.append(
+            "Administrative tools are registered and require "
+            "GRAMPS_MCP_ENABLE_ADMIN=true plus a privileged Gramps user."
+        )
+    if privacy is not None:
+        if privacy.mode == "off":
+            parts.append(
+                "Server-wide privacy mode is off; per-call privacy policies "
+                "retain their existing behavior."
+            )
+        else:
+            parts.append(
+                f"Server-wide privacy mode is {privacy.mode} with policy "
+                f"{privacy.policy.model_dump()}. Guarded responses include a "
+                "privacy block; warn mode is observation-only and is not a "
+                "security boundary."
+            )
+    return " ".join(parts)
+
+
+class _PrivacyRegistrationProxy:
+    """Wrap read-tool registration without editing the registering module.
+
+    Some read tools are registered by modules that must remain untouched by
+    the privacy integration.  The registering module hands us an already
+    wrapped ``audit_tool(tool_errors(func))``; rebuild the chain as
+    ``tool_errors(privacy_guard(audit_tool(func)))`` so the guard is inside
+    telemetry/error handling and outside the audit wrapper.  Write/admin
+    tools are passed through exactly as registered.
+    """
+
+    def __init__(self, mcp: MCPServer):
+        self._mcp = mcp
+
+    def tool(self, *args: Any, **kwargs: Any) -> Any:
+        decorator = self._mcp.tool(*args, **kwargs)
+
+        def wrap(func: Any) -> Any:
+            from .privacy_mode import TOOL_STRATEGIES
+
+            if func.__name__ in TOOL_STRATEGIES:
+                raw = func
+                while hasattr(raw, "__wrapped__"):
+                    raw = raw.__wrapped__
+                return decorator(
+                    tool_errors(privacy_guard(audit_tool(raw)))
+                )
+            return decorator(func)
+
+        return wrap
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._mcp, name)
 
 
 def build_server(
@@ -1113,19 +1467,29 @@ def build_server(
     *,
     enable_admin: bool | None = None,
     toolsets: frozenset[str] | None = None,
+    client_profile: str | None = None,
     http_token: str | None = None,
     http_issuer_url: str | None = None,
     http_resource_url: str | None = None,
 ) -> MCPServer:
-    """Build a server with configurable toolsets and write/admin gates."""
+    """Build a server with a client profile, toolsets, and write/admin gates."""
 
     from .config import admin_enabled as configured_admin
-    from .config import enabled_toolsets, http_auth_config
+    from .config import configured_toolsets, http_auth_config
 
     writes = enable_writes if enable_writes is not None else writes_enabled()
     admin = enable_admin if enable_admin is not None else configured_admin()
-    selected_toolsets = toolsets if toolsets is not None else enabled_toolsets()
+    # Load the env file before resolving the profile/toolset precedence.
+    configured_toolsets()
+    selection = resolve_tool_selection(
+        toolsets=toolsets,
+        client_profile=client_profile,
+        writes_enabled=writes,
+        admin_enabled=admin,
+    )
+    selected_toolsets = selection.toolsets
     auth_config = http_auth_config()
+    privacy = ServerPrivacy.from_env()
     if http_token is not None:
         auth_config = replace(auth_config, token=http_token or None)
     if http_issuer_url:
@@ -1137,6 +1501,13 @@ def build_server(
         | WORKFLOW_TOOL_NAMES
         | MERGE_WRITE_TOOL_NAMES
         | DIFF_WRITE_TOOL_NAMES
+        | JOURNAL_WRITE_TOOL_NAMES
+    )
+    catalog = build_catalog(
+        toolsets=selected_toolsets,
+        writes_enabled=writes,
+        admin_enabled=admin,
+        extra_write_names=extra_write_names,
     )
 
     auth_settings = None
@@ -1152,25 +1523,13 @@ def build_server(
         name="gramps",
         title="Gramps Web",
         description="Read, query, analyze, and optionally edit a Gramps Web tree.",
-        instructions=(
-            "Use these tools to answer questions about the user's Gramps family "
-            "tree. Start with gramps_search or gramps_list to find opaque object "
-            "handles, then pass those handles to gramps_get, relationship, or "
-            "timeline tools. Never invent handles. Results are paginated; use "
-            "page and pagesize to continue. For natural-language research "
-            "questions, use gramps_research_query to route to enabled "
-            "read-only tools. Use gramps_get_person_briefing and "
-            "gramps_get_source_backed_biography for deterministic, "
-            "citation-backed narratives; every factual statement must cite "
-            "returned citation/source handles or narrative markers. Read "
-            "tools are always available. Write tools, when enabled, require "
-            "GRAMPS_MCP_ENABLE_WRITES=true "
-            "and a Gramps user with write permissions. Administrative tools "
-            "also require GRAMPS_MCP_ENABLE_ADMIN=true. For tree-change "
-            "monitoring, use gramps_poll_changes for stateless polling or "
-            "create a local subscription and read "
-            "gramps://changes/{subscription_id} for stored events. "
-            "Subscription management changes local state only."
+        instructions=_build_instructions(
+            selection=selection,
+            toolsets=selected_toolsets,
+            writes=writes,
+            admin=admin,
+            catalog=catalog,
+            privacy=privacy,
         ),
         version=__version__,
         lifespan=_make_lifespan(
@@ -1180,6 +1539,8 @@ def build_server(
             token_verifier,
             subscription_bus,
             runtime_state,
+            selection=selection,
+            catalog=catalog,
         ),
         auth=auth_settings,
         token_verifier=token_verifier,
@@ -1195,16 +1556,28 @@ def build_server(
             extra_write_names=extra_write_names,
         )
 
+    register_discovery_tools(server, catalog=catalog)
     for func in READ_TOOLS:
         if enabled(func.__name__):
             server.tool(
                 name=func.__name__,
                 title=READ_TOOL_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(
+                    func.__name__, func.__doc__
+                ),
                 annotations=_read_tool_annotations(func.__name__),
-            )(tool_errors(func))
+            )(tool_errors(privacy_guard(func)))
     register_resources(
-        server, toolsets=selected_toolsets, state=runtime_state
+        server,
+        toolsets=selected_toolsets,
+        state=runtime_state,
+        writes=writes,
+        admin=admin,
+        extra_write_names=extra_write_names,
+        catalog=catalog,
+        client_profile=selection.profile_name,
+        toolset_source=selection.source,
+        base_toolsets=selection.base_toolsets,
     )
     register_review_tools(
         server,
@@ -1250,6 +1623,19 @@ def build_server(
             admin_enabled=admin,
             extra_write_names=extra_write_names,
         )
+    journal_toolsets = (
+        selected_toolsets
+        if "all" in selected_toolsets
+        else frozenset({"writes"})
+        if "writes" in selected_toolsets
+        else frozenset()
+    )
+    register_write_safety_tools(
+        cast(Any, _PrivacyRegistrationProxy(server)),
+        toolsets=journal_toolsets,
+        writes_enabled=writes,
+        admin_enabled=admin,
+    )
 
     @server.custom_route("/", ["GET"], include_in_schema=False)
     async def root(_request: Any) -> JSONResponse:
@@ -1263,6 +1649,8 @@ def build_server(
                 "writes_enabled": writes,
                 "admin_enabled": admin,
                 "toolsets": sorted(selected_toolsets),
+                "client_profile": selection.profile_name,
+                "toolset_source": selection.source,
             }
         )
 
@@ -1338,7 +1726,41 @@ def main() -> None:
         action="store_true",
         help="List configured connection profiles and exit.",
     )
+    parser.add_argument(
+        "--client-profile",
+        metavar="NAME",
+        help=(
+            "Tool-surface profile: generic, claude-desktop, claude-code, "
+            "hermes, or legacy."
+        ),
+    )
+    parser.add_argument(
+        "--list-client-profiles",
+        action="store_true",
+        help="List tool-surface profiles and exit.",
+    )
     args = parser.parse_args()
+
+    if args.list_client_profiles:
+        from .client_profiles import profile_matrix
+
+        print("Client profiles (tool surface; not connection profiles):")
+        for item in profile_matrix():
+            counts = item["counts"]
+            print(
+                f"  {item['name']}: base={','.join(item['base_toolsets'])} "
+                f"read_only={counts['read_only']} writes={counts['writes']} "
+                f"admin={counts['admin']}"
+            )
+        return
+
+    if args.client_profile:
+        from .client_profiles import get_client_profile
+
+        try:
+            get_client_profile(args.client_profile)
+        except ValueError as exc:
+            parser.error(str(exc))
 
     if args.list_profiles:
         from .profiles import load_profile_registry
@@ -1383,10 +1805,14 @@ def main() -> None:
         or args.transport_arg
         or os.environ.get("GRAMPS_MCP_TRANSPORT", "stdio")
     )
+    # Build after parsing CLI args so --client-profile and --profile affect
+    # the served surface. The import-time ``mcp`` global remains available
+    # for compatibility with existing launchers.
+    server = build_server(client_profile=args.client_profile)
     if transport == "stdio":
-        mcp.run(transport="stdio")
+        server.run(transport="stdio")
     elif transport == "streamable-http":
-        mcp.run(
+        server.run(
             transport="streamable-http",
             host=args.host,
             port=args.port,
@@ -1394,7 +1820,7 @@ def main() -> None:
             json_response=True,
         )
     else:
-        mcp.run(transport="sse", host=args.host, port=args.port)
+        server.run(transport="sse", host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,7 @@ from .shared import (
     settings,
     tool_errors,
 )
+from .tool_catalog import compose_description
 from .toolsets import (
     DIFF_LOCAL_WRITE_TOOL_NAMES,
     DIFF_READ_TOOL_NAMES,
@@ -99,6 +100,8 @@ from .tree_model import (
     validate_payload,
 )
 from .tree_reader import read_gramps_tree, read_transaction_bounds
+from .write_journal import current_recorder
+from .write_safety import journal_tool
 from .writes import _create, _delete, _update
 
 DIFF_TITLES = {
@@ -178,9 +181,9 @@ class DiffRuntimeConfig:
             root = state_home / "gramps-mcp" / "diffs"
         allowed = tuple(
             item.strip()
-            for item in os.environ.get(
-                "GRAMPS_MCP_DIFF_ALLOWED_PROFILES", ""
-            ).split(",")
+            for item in os.environ.get("GRAMPS_MCP_DIFF_ALLOWED_PROFILES", "").split(
+                ","
+            )
             if item.strip()
         )
         return cls(
@@ -189,16 +192,12 @@ class DiffRuntimeConfig:
                 "GRAMPS_MCP_DIFF_MAX_BYTES", 64 * 1024 * 1024, 1, 1024**3
             ),
             max_records=env_int("GRAMPS_MCP_DIFF_MAX_RECORDS", 50_000, 1, 1_000_000),
-            max_changes=env_int(
-                "GRAMPS_MCP_DIFF_MAX_CHANGES", 100_000, 1, 1_000_000
-            ),
+            max_changes=env_int("GRAMPS_MCP_DIFF_MAX_CHANGES", 100_000, 1, 1_000_000),
             max_sessions=env_int("GRAMPS_MCP_DIFF_MAX_SESSIONS", 1_000, 1, 100_000),
             max_apply_changes=env_int(
                 "GRAMPS_MCP_DIFF_MAX_APPLY_CHANGES", 5_000, 1, 100_000
             ),
-            retention_days=env_int(
-                "GRAMPS_MCP_DIFF_RETENTION_DAYS", 30, 0, 3650
-            ),
+            retention_days=env_int("GRAMPS_MCP_DIFF_RETENTION_DAYS", 30, 0, 3650),
             fuzzy_threshold=env_float(
                 "GRAMPS_MCP_DIFF_FUZZY_THRESHOLD", 0.82, 0.0, 1.0
             ),
@@ -206,9 +205,7 @@ class DiffRuntimeConfig:
                 "GRAMPS_MCP_DIFF_AUTO_MATCH_THRESHOLD", 0.93, 0.0, 1.0
             ),
             match_margin=env_float("GRAMPS_MCP_DIFF_MATCH_MARGIN", 0.05, 0.0, 1.0),
-            max_candidates=env_int(
-                "GRAMPS_MCP_DIFF_MAX_CANDIDATES", 10, 1, 100
-            ),
+            max_candidates=env_int("GRAMPS_MCP_DIFF_MAX_CANDIDATES", 10, 1, 100),
             deletion_min_match_ratio=env_float(
                 "GRAMPS_MCP_DIFF_DELETION_MIN_MATCH_RATIO", 0.8, 0.0, 1.0
             ),
@@ -239,23 +236,15 @@ class DiffRuntimeConfig:
             max_apply_changes=int(
                 setting("diff_max_apply_changes", base.max_apply_changes)
             ),
-            retention_days=int(
-                setting("diff_retention_days", base.retention_days)
-            ),
+            retention_days=int(setting("diff_retention_days", base.retention_days)),
             fuzzy_threshold=float(
                 setting("diff_fuzzy_threshold", base.fuzzy_threshold)
             ),
             auto_match_threshold=float(
-                setting(
-                    "diff_auto_match_threshold", base.auto_match_threshold
-                )
+                setting("diff_auto_match_threshold", base.auto_match_threshold)
             ),
-            match_margin=float(
-                setting("diff_match_margin", base.match_margin)
-            ),
-            max_candidates=int(
-                setting("diff_max_candidates", base.max_candidates)
-            ),
+            match_margin=float(setting("diff_match_margin", base.match_margin)),
+            max_candidates=int(setting("diff_max_candidates", base.max_candidates)),
             deletion_min_match_ratio=float(
                 setting(
                     "diff_deletion_min_match_ratio",
@@ -265,9 +254,7 @@ class DiffRuntimeConfig:
             allowed_profiles=tuple(
                 setting("diff_allowed_profiles", base.allowed_profiles)
             ),
-            allow_deletions=bool(
-                setting("diff_allow_deletions", base.allow_deletions)
-            ),
+            allow_deletions=bool(setting("diff_allow_deletions", base.allow_deletions)),
         )
 
 
@@ -351,9 +338,7 @@ def _persist_working(
     return session
 
 
-def _policy_for(
-    session: DiffSession, override: dict[str, Any] | None
-) -> PrivacyPolicy:
+def _policy_for(session: DiffSession, override: dict[str, Any] | None) -> PrivacyPolicy:
     base = {
         "include_private": False,
         "living": "full_name_only",
@@ -367,6 +352,31 @@ def _policy_for(
     if override:
         base.update(override)
     return _coerce_policy(base)
+
+
+def _clamp_policy_for_context(
+    ctx: Context, tool_name: str, policy: PrivacyPolicy
+) -> PrivacyPolicy:
+    """Clamp a stored/per-call policy to the server floor at read time."""
+
+    from .privacy_mode import ENFORCED_MODES, ServerPrivacy, clamp_policy
+
+    try:
+        lifespan = ctx.request_context.lifespan_context
+    except Exception:
+        lifespan = {}
+    server = lifespan.get("privacy")
+    if not isinstance(server, ServerPrivacy):
+        settings_obj = lifespan.get("settings")
+        server = (
+            ServerPrivacy.from_settings(settings_obj)
+            if settings_obj is not None
+            else ServerPrivacy.from_env()
+        )
+    if server.mode_for(tool_name) not in ENFORCED_MODES:
+        return policy
+    clamped, _warnings = clamp_policy(server.policy, policy)
+    return clamped
 
 
 _LIVING_RELATED_TYPES = frozenset(
@@ -481,9 +491,7 @@ async def _living_for_change(
             if owner.handle in cache:
                 living = cache[owner.handle]
             else:
-                living, _ = await resolve_living_status(
-                    ctx, owner.handle, policy
-                )
+                living, _ = await resolve_living_status(ctx, owner.handle, policy)
                 cache[owner.handle] = living
         else:
             living = _estimate_living_record(owner)
@@ -538,7 +546,13 @@ class _ReadOnlyClient:
         await self._inner.aclose()
 
     def __getattr__(self, name: str) -> Any:
-        if name in {"post_json", "put_json", "delete_json", "post_content", "put_content"}:
+        if name in {
+            "post_json",
+            "put_json",
+            "delete_json",
+            "post_content",
+            "put_content",
+        }:
             raise ToolError("The source tree profile is read-only")
         return getattr(self._inner, name)
 
@@ -632,12 +646,17 @@ async def _capture_target_state(
             fingerprints[handle] = record_fingerprint(payload)
             raw_objects[handle] = payload
 
-    tasks = [
-        fetch(object_type, handle)
-        for object_type, handles in targets.items()
-        if object_type in OBJECT_PATHS
-        for handle in set(handles)
-    ]
+    seen: set[tuple[str, str]] = set()
+    tasks = []
+    for object_type, handles in targets.items():
+        if object_type not in OBJECT_PATHS:
+            continue
+        for handle in set(handles):
+            key = (object_type, handle)
+            if key in seen:
+                continue
+            seen.add(key)
+            tasks.append(fetch(object_type, handle))
     if tasks:
         await asyncio.gather(*tasks)
     return etags, fingerprints, raw_objects
@@ -646,8 +665,7 @@ async def _capture_target_state(
 def _refs_as_handles(refs: dict[str, list[str]]) -> dict[str, list[str]]:
     return {
         field_name: [
-            target.split(":", 1)[1] if ":" in target else target
-            for target in targets
+            target.split(":", 1)[1] if ":" in target else target for target in targets
         ]
         for field_name, targets in refs.items()
     }
@@ -735,9 +753,7 @@ async def _compare_and_store(
     etags: dict[str, str] = {}
     fingerprints: dict[str, str] = {}
     for attempt in range(3):
-        matches = match_records(
-            incoming, current, options=options.match_options
-        )
+        matches = match_records(incoming, current, options=options.match_options)
         result = compare_snapshots(incoming, current, matches, options=options)
         if len(result.changes) > runtime.max_changes:
             raise ToolError(
@@ -750,9 +766,7 @@ async def _compare_and_store(
         target_sets = {}
         for change in result.changes:
             if change.action in {"update", "delete", "merge"} and change.handle:
-                target_sets.setdefault(change.object_type, set()).add(
-                    change.handle
-                )
+                target_sets.setdefault(change.object_type, set()).add(change.handle)
         # Identity-conflict candidates are potential merge targets; capture
         # their raw baselines too so a later merge does not compare a
         # canonical fingerprint against a raw Gramps object.
@@ -772,9 +786,9 @@ async def _compare_and_store(
                     if isinstance(current_key, str) and ":" in current_key:
                         handle = current_key.split(":", 1)[1]
                 if isinstance(handle, str) and handle:
-                    target_sets.setdefault(
-                        conflict_change.object_type, set()
-                    ).add(handle)
+                    target_sets.setdefault(conflict_change.object_type, set()).add(
+                        handle
+                    )
         etags = {}
         fingerprints = {}
         raw_objects: dict[str, dict[str, Any]] = {}
@@ -786,17 +800,13 @@ async def _compare_and_store(
         # snapshot.  Otherwise a concurrent edit would become the baseline
         # and the apply would overwrite it.  Re-read and recompute when the
         # raw capture or the transaction bounds show the tree moved.
-        consistent = _capture_matches_snapshot(
-            current, target_sets, raw_objects
-        )
+        consistent = _capture_matches_snapshot(current, target_sets, raw_objects)
         if consistent and current.concurrent_changes and attempt < 2:
             # The snapshot read itself observed a concurrent write.  Retry
             # once more even if the target records happen to match.
             consistent = False
         if consistent:
-            _, latest_transaction_id = await read_transaction_bounds(
-                client(ctx)
-            )
+            _, latest_transaction_id = await read_transaction_bounds(client(ctx))
             if latest_transaction_id is not None and (
                 current.latest_transaction_id is None
                 or latest_transaction_id != current.latest_transaction_id
@@ -919,9 +929,7 @@ async def gramps_compare_gedcom(
     counts: dict[str, int] = {}
     for record in document.records:
         counts[record.tag] = counts.get(record.tag, 0) + 1
-    char_node = (
-        document.header.child("CHAR") if document.header is not None else None
-    )
+    char_node = document.header.child("CHAR") if document.header is not None else None
     source_info = {
         "kind": "gedcom",
         "label": filename,
@@ -1048,7 +1056,11 @@ async def gramps_get_diff_session(
     store = _store(ctx)
     session = _load_working(store, session_id)
     await _sync_proposal_status(ctx, session)
-    policy = _policy_for(session, privacy)
+    policy = _clamp_policy_for_context(
+        ctx,
+        "gramps_get_diff_session",
+        _policy_for(session, privacy),
+    )
     changes = session.changes
     if action and action != "all":
         changes = [change for change in changes if change.action == action]
@@ -1065,9 +1077,7 @@ async def gramps_get_diff_session(
     redacted_by_change: dict[str, bool] = {}
     change_by_id = {change.id: change for change in page_changes}
     for change in page_changes:
-        living = await _living_for_change(
-            ctx, change, policy, living_cache, session
-        )
+        living = await _living_for_change(ctx, change, policy, living_cache, session)
         living_by_change[change.id] = living
         redacted_change = redact_change_for_output(change, policy, living)
         redacted_by_change[change.id] = bool(redacted_change.get("redacted"))
@@ -1110,12 +1120,14 @@ async def gramps_get_diff_change(
     store = _store(ctx)
     session = _load_working(store, session_id)
     await _sync_proposal_status(ctx, session)
-    change = next(
-        (item for item in session.changes if item.id == change_id), None
-    )
+    change = next((item for item in session.changes if item.id == change_id), None)
     if change is None:
         raise ToolError(f"Change {change_id} not found in {session_id}")
-    policy = _policy_for(session, privacy)
+    policy = _clamp_policy_for_context(
+        ctx,
+        "gramps_get_diff_change",
+        _policy_for(session, privacy),
+    )
     living = await _living_for_change(ctx, change, policy, {}, session)
     result = redact_change_for_output(change, policy, living)
     force_redaction = bool(result.get("redacted"))
@@ -1212,13 +1224,11 @@ async def gramps_resolve_diff(
                 ):
                     merge_handle = change.merge_plan.get(handle_key)
                     if merge_handle in new_etags:
-                        change.merge_plan[f"{role}_etag"] = new_etags[
+                        change.merge_plan[f"{role}_etag"] = new_etags[merge_handle]
+                    if merge_handle in new_fingerprints:
+                        change.merge_plan[f"{role}_fingerprint"] = new_fingerprints[
                             merge_handle
                         ]
-                    if merge_handle in new_fingerprints:
-                        change.merge_plan[f"{role}_fingerprint"] = (
-                            new_fingerprints[merge_handle]
-                        )
     session = _persist_working(
         store,
         session,
@@ -1271,9 +1281,7 @@ async def gramps_select_diff_changes(
         if missing_ids:
             raise ToolError(f"Unknown change IDs: {', '.join(missing_ids)}")
     by_key = {
-        change.incoming_key: change
-        for change in session.changes
-        if change.incoming_key
+        change.incoming_key: change for change in session.changes if change.incoming_key
     }
     selected_ids = {change.id for change in targets}
     missing_dependencies: list[dict[str, Any]] = []
@@ -1366,9 +1374,7 @@ async def gramps_diff_to_proposals(
     }
     for change in selected:
         if change.status == "applied":
-            skipped.append(
-                {"change_id": change.id, "reason": "already_applied"}
-            )
+            skipped.append({"change_id": change.id, "reason": "already_applied"})
             continue
         if change.action == "delete":
             skipped.append(
@@ -1380,9 +1386,7 @@ async def gramps_diff_to_proposals(
             continue
         if change.action == "merge":
             if not change.merge_plan:
-                skipped.append(
-                    {"change_id": change.id, "reason": "merge_plan_missing"}
-                )
+                skipped.append({"change_id": change.id, "reason": "merge_plan_missing"})
                 continue
             phoenix = change.merge_plan.get("phoenix_handle")
             titanic = change.merge_plan.get("titanic_handle")
@@ -1408,8 +1412,7 @@ async def gramps_diff_to_proposals(
             )
         elif change.action == "add":
             dependent = any(
-                dependency in new_record_keys
-                for dependency in change.dependencies
+                dependency in new_record_keys for dependency in change.dependencies
             )
             if dependent:
                 skipped.append(
@@ -1461,6 +1464,7 @@ async def gramps_diff_to_proposals(
                 "operation": proposal.operation,
             }
         )
+
     def _proposal_mutator(current: DiffSession) -> None:
         current.changes = session.changes
         current.conflicts = session.conflicts
@@ -1687,9 +1691,7 @@ async def _preflight(
                 if not handle:
                     continue
                 try:
-                    obj, etag = await _fetch_object(
-                        ctx, change.object_type, handle
-                    )
+                    obj, etag = await _fetch_object(ctx, change.object_type, handle)
                 except Exception as exc:
                     issues.append(
                         {
@@ -1962,10 +1964,7 @@ async def _execute_operations(
                     current, _ = await _fetch_object(
                         ctx, operation.object_type, operation.handle
                     )
-                    if (
-                        record_fingerprint(current)
-                        != operation.base_fingerprint
-                    ):
+                    if record_fingerprint(current) != operation.base_fingerprint:
                         raise ToolError(
                             f"{operation.object_type} {operation.handle} changed "
                             "after preflight; refusing to update"
@@ -2037,9 +2036,7 @@ async def _execute_operations(
                 ):
                     merge_handle = merge_plan.get(handle_key)
                     if merge_handle in fingerprints:
-                        merge_plan[f"{role}_fingerprint"] = fingerprints[
-                            merge_handle
-                        ]
+                        merge_plan[f"{role}_fingerprint"] = fingerprints[merge_handle]
                 result = await execute_merge_plan(
                     ctx,
                     merge_plan,
@@ -2069,6 +2066,30 @@ async def _execute_operations(
                     session.apply.undo_plans.append(undo_plan)
                     # Keep the legacy single-plan field for compatibility.
                     session.apply.undo_plan = undo_plan
+                merge_outcome = (
+                    str(result.get("operation") or "")
+                    if isinstance(result, dict)
+                    else ""
+                )
+                if merge_outcome in {"merge_failed", "aborted"}:
+                    operation.status = "failed"
+                    operation.error = str(result.get("error") or merge_outcome)
+                    failed += 1
+                    session.status = "partial" if applied else "failed"
+                    session.apply.status = session.status
+                    session.apply.error = operation.error
+                    store.append_journal(
+                        session.id,
+                        {
+                            "at": _now(),
+                            "event": "operation_failed",
+                            "order": operation.order,
+                            "op": operation.op,
+                            "error": operation.error,
+                        },
+                        expected_attempt_id=session.apply.attempt_id,
+                    )
+                    break
             operation.status = "applied"
             applied += 1
             transaction_id = None
@@ -2175,9 +2196,7 @@ async def _reconcile_apply(
                     state = "pending"
             elif operation.op == "delete" and operation.handle:
                 try:
-                    await _fetch_object(
-                        ctx, operation.object_type, operation.handle
-                    )
+                    await _fetch_object(ctx, operation.object_type, operation.handle)
                 except GrampsApiError as exc:
                     if exc.status_code == 404 and operation.post_started:
                         state = "applied"
@@ -2209,11 +2228,7 @@ async def _reconcile_apply(
                             titanic_exists = True
                     except Exception:
                         pass
-                    if (
-                        phoenix_exists
-                        and not titanic_exists
-                        and operation.post_started
-                    ):
+                    if phoenix_exists and not titanic_exists and operation.post_started:
                         state = "applied"
         except Exception:
             state = "pending"
@@ -2244,6 +2259,17 @@ async def gramps_apply_diff(
     force_token: str | None = None,
     reconcile: bool = False,
     actor: str | None = None,
+    idempotency_key: Annotated[
+        str | None,
+        Field(
+            max_length=128,
+            description="Replay-safe key scoped to this tool.",
+        ),
+    ] = None,
+    auto_backup: Annotated[
+        bool | None,
+        Field(description="Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."),
+    ] = None,
 ) -> dict[str, Any]:
     """Dry-run or apply the selected diff plan with ETag/fingerprint safety."""
 
@@ -2278,9 +2304,7 @@ async def gramps_apply_diff(
     proposal_applied = [
         change
         for change in session.changes
-        if change.selected
-        and change.action != "noop"
-        and change.status == "applied"
+        if change.selected and change.action != "noop" and change.status == "applied"
     ]
     for change in proposal_applied:
         change.selected = False
@@ -2295,9 +2319,7 @@ async def gramps_apply_diff(
                 "session_id": session.id,
                 "status": "applied",
                 "already_applied": True,
-                "applied_change_ids": sorted(
-                    change.id for change in proposal_applied
-                ),
+                "applied_change_ids": sorted(change.id for change in proposal_applied),
             }
         raise ToolError("No changes are selected for apply")
     if len(selected) > runtime.max_apply_changes:
@@ -2316,17 +2338,14 @@ async def gramps_apply_diff(
             "Selected changes have missing dependencies: "
             + json.dumps(plan.missing_dependencies[:10])
         )
-    if proposal_applied and (
-        plan_hash is None or plan_hash != plan.plan_hash
-    ):
+    if proposal_applied and (plan_hash is None or plan_hash != plan.plan_hash):
         return {
             "session_id": session.id,
             "requires_plan_confirmation": True,
             "plan_hash": plan.plan_hash,
             "plan": {
                 "operations": [
-                    _operation_summary(operation)
-                    for operation in plan.operations
+                    _operation_summary(operation) for operation in plan.operations
                 ],
                 "stats": plan.stats,
             },
@@ -2335,9 +2354,7 @@ async def gramps_apply_diff(
             ),
             "dry_run": True,
         }
-    conflicted = [
-        change.id for change in selected if change.status == "conflict"
-    ]
+    conflicted = [change.id for change in selected if change.status == "conflict"]
     if plan.conflicts or conflicted:
         raise ToolError(
             "Selected changes have unresolved conflicts: "
@@ -2350,8 +2367,7 @@ async def gramps_apply_diff(
             "plan_hash": plan.plan_hash,
             "plan": {
                 "operations": [
-                    _operation_summary(operation)
-                    for operation in plan.operations
+                    _operation_summary(operation) for operation in plan.operations
                 ],
                 "stats": plan.stats,
             },
@@ -2364,10 +2380,7 @@ async def gramps_apply_diff(
 
     if reconcile and session.apply is not None:
         await _reconcile_apply(ctx, store, session)
-        if all(
-            operation.status == "applied"
-            for operation in session.apply.operations
-        ):
+        if all(operation.status == "applied" for operation in session.apply.operations):
             # Claim the session before recording the reconciled terminal
             # state, so this write is also protected by attempt CAS.
             session.apply.attempt_id = new_attempt_id()
@@ -2395,9 +2408,7 @@ async def gramps_apply_diff(
             }
         plan.operations = session.apply.operations
 
-    issues, current_objects, etags, fingerprints = await _preflight(
-        ctx, session, plan
-    )
+    issues, current_objects, etags, fingerprints = await _preflight(ctx, session, plan)
     already_ids = {
         issue["change_id"]
         for issue in issues
@@ -2436,9 +2447,7 @@ async def gramps_apply_diff(
             "issues": issues,
         }
     if issues and on_conflict == "skip":
-        skip_ids = {
-            issue["change_id"] for issue in issues if issue.get("change_id")
-        }
+        skip_ids = {issue["change_id"] for issue in issues if issue.get("change_id")}
         for change in session.changes:
             if change.id in skip_ids:
                 change.selected = False
@@ -2516,11 +2525,7 @@ async def gramps_apply_diff(
             )
         for operation in delete_ops:
             delete_change = next(
-                (
-                    item
-                    for item in session.changes
-                    if item.id in operation.change_ids
-                ),
+                (item for item in session.changes if item.id in operation.change_ids),
                 None,
             )
             if delete_change and delete_change.impact.get("total"):
@@ -2573,6 +2578,10 @@ async def gramps_apply_diff(
         )
         session.status = "applying"
     _claim_apply(store, session)
+    recorder = current_recorder()
+    if recorder is not None:
+        recorder.set_reference("diff_session_id", session.id)
+        recorder.set_reference("plan_hash", plan.plan_hash)
     result = await _execute_operations(
         ctx,
         store,
@@ -2637,9 +2646,7 @@ async def _await_undo_result(ctx: Context, payload: Any) -> Any:
     from .quality import wait_for_task
 
     try:
-        return await wait_for_task(
-            ctx, task_id, timeout=120.0, poll_interval=0.5
-        )
+        return await wait_for_task(ctx, task_id, timeout=120.0, poll_interval=0.5)
     except TypeError:
         # Minimal contexts in unit tests may not implement progress
         # reporting; poll the task directly instead.
@@ -2651,9 +2658,7 @@ async def _await_undo_result(ctx: Context, payload: Any) -> Any:
             current = await client(ctx).get_json(
                 f"/api/tasks/{task_id}", use_cache=False
             )
-            state = str(
-                current.get("state") or current.get("status") or ""
-            ).upper()
+            state = str(current.get("state") or current.get("status") or "").upper()
             if state in {"SUCCESS", "SUCCEEDED"}:
                 return current
             if state in {"FAILURE", "FAILED", "LOST"}:
@@ -2686,6 +2691,17 @@ async def gramps_undo_diff(
     force: bool = False,
     transaction_ids: list[int] | None = None,
     actor: str | None = None,
+    idempotency_key: Annotated[
+        str | None,
+        Field(
+            max_length=128,
+            description="Replay-safe key scoped to this tool.",
+        ),
+    ] = None,
+    auto_backup: Annotated[
+        bool | None,
+        Field(description="Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."),
+    ] = None,
 ) -> dict[str, Any]:
     """Undo an applied/partial session through transaction history."""
 
@@ -2700,9 +2716,7 @@ async def gramps_undo_diff(
     steps = _build_undo_steps(session)
     if transaction_ids:
         wanted = set(transaction_ids)
-        steps = [
-            step for step in steps if step.get("transaction_id") in wanted
-        ]
+        steps = [step for step in steps if step.get("transaction_id") in wanted]
     session_handles = {
         operation.handle or operation.planned_handle
         for operation in session.apply.operations
@@ -2718,11 +2732,7 @@ async def gramps_undo_diff(
                 ctx, pagesize=100, after_id=transaction_id - 1, sort="id"
             )
             transaction = next(
-                (
-                    item
-                    for item in transactions
-                    if item.get("id") == transaction_id
-                ),
+                (item for item in transactions if item.get("id") == transaction_id),
                 None,
             )
             if transaction is not None:
@@ -2754,6 +2764,13 @@ async def gramps_undo_diff(
         else:
             raise ToolError("Undo requires confirm=true after reviewing the plan")
 
+    recorder = current_recorder()
+    if recorder is not None:
+        recorder.set_reference("diff_session_id", session.id)
+        recorder.set_reference("undo_diff_session_id", session.id)
+        if session.apply is not None and session.apply.plan_hash:
+            recorder.set_reference("plan_hash", session.apply.plan_hash)
+
     undo = UndoState(
         attempt_id=new_attempt_id(),
         started_at=_now(),
@@ -2769,6 +2786,7 @@ async def gramps_undo_diff(
     )
     session.undo = undo
     session.status = "undoing"
+
     def undo_mutator(current: DiffSession) -> None:
         current.status = "undoing"
         current.undo = undo
@@ -2859,12 +2877,8 @@ async def gramps_undo_diff(
                         }
                     )
                     continue
-                if (
-                    not force
-                    and record_fingerprint(current)
-                    != record_fingerprint(
-                        cast(dict[str, Any], operation.after)
-                    )
+                if not force and record_fingerprint(current) != record_fingerprint(
+                    cast(dict[str, Any], operation.after)
                 ):
                     manual_required.append(
                         {
@@ -2952,6 +2966,7 @@ async def gramps_undo_diff(
     }
     undo.status = "undone" if not manual_required else "undo_partial"
     session.status = "undone" if not manual_required else "undo_partial"
+
     def final_undo_mutator(current: DiffSession) -> None:
         current.status = session.status
         current.undo = undo
@@ -2968,9 +2983,7 @@ async def gramps_undo_diff(
     }
 
 
-async def _sync_proposal_status(
-    ctx: Context, session: DiffSession
-) -> dict[str, Any]:
+async def _sync_proposal_status(ctx: Context, session: DiffSession) -> dict[str, Any]:
     """Refresh proposal statuses stored on changes."""
 
     try:
@@ -3039,6 +3052,8 @@ def register_diff_tools(
             extra_write_names=DIFF_WRITE_TOOL_NAMES,
         )
 
+    from .privacy_mode import privacy_guard
+
     func: Any
     if include_read:
         for func in (
@@ -3050,9 +3065,9 @@ def register_diff_tools(
                 mcp.tool(
                     name=func.__name__,
                     title=DIFF_TITLES[func.__name__],
-                    description=func.__doc__,
+                    description=compose_description(func.__name__, func.__doc__),
                     annotations=READ_ONLY,
-                )(tool_errors(func))
+                )(tool_errors(privacy_guard(func)))
     for func in (
         gramps_compare_gedcom,
         gramps_compare_trees,
@@ -3063,24 +3078,29 @@ def register_diff_tools(
     ):
         if enabled(func.__name__):
             annotations = (
-                OPEN_WORLD_LOCAL_WRITE
-                if func is gramps_compare_trees
-                else LOCAL_WRITE
+                OPEN_WORLD_LOCAL_WRITE if func is gramps_compare_trees else LOCAL_WRITE
             )
             mcp.tool(
                 name=func.__name__,
                 title=DIFF_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(func.__name__, func.__doc__),
                 annotations=annotations,
-            )(audit_tool(tool_errors(func)))
+            )(audit_tool(tool_errors(privacy_guard(func))))
     for func in (gramps_apply_diff, gramps_undo_diff):
         if enabled(func.__name__):
+            journaled = journal_tool(
+                origin="diff",
+                destructive=True,
+                requires_confirm=True,
+                record_operations=False,
+                backup_excluded=func is gramps_undo_diff,
+            )(func)
             mcp.tool(
                 name=func.__name__,
                 title=DIFF_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(func.__name__, func.__doc__),
                 annotations=DESTRUCTIVE_WRITE,
-            )(audit_tool(tool_errors(func)))
+            )(audit_tool(tool_errors(journaled)))
 
 
 DIFF_READ_TOOLS = [

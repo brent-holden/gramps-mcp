@@ -211,6 +211,8 @@ class ResponseCache:
         self._stores = 0
         self._invalidations = 0
         self._evictions = 0
+        self._inflight_shares = 0
+        self._deduped_requests = 0
 
     @property
     def enabled(self) -> bool:
@@ -326,6 +328,18 @@ class ResponseCache:
         if self.enabled:
             self._revalidations += 1
 
+    async def note_inflight_share(self, count: int = 1) -> None:
+        """Record callers that joined an existing in-flight GET."""
+
+        if count > 0:
+            self._inflight_shares += count
+
+    async def note_deduped_requests(self, count: int) -> None:
+        """Record batch requests collapsed by request deduplication."""
+
+        if count > 0:
+            self._deduped_requests += count
+
     async def invalidate_for_write(self, method: str, path: str) -> None:
         if not self.enabled:
             return
@@ -345,6 +359,7 @@ class ResponseCache:
         self._bytes = 0
 
     async def stats(self) -> dict[str, Any]:
+        lookups = self._hits + self._misses
         return {
             "enabled": self.enabled,
             "ttl": self.ttl,
@@ -358,4 +373,7 @@ class ResponseCache:
             "stores": self._stores,
             "invalidations": self._invalidations,
             "evictions": self._evictions,
+            "hit_ratio": self._hits / lookups if lookups else 0.0,
+            "inflight_shares": self._inflight_shares,
+            "deduped_requests": self._deduped_requests,
         }

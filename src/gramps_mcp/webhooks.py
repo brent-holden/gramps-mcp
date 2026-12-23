@@ -545,6 +545,7 @@ async def deliver_due_webhooks(
     resolver: Resolver | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     lease_seconds: float | None = None,
+    event_filter: Callable[[dict[str, Any]], Any] | None = None,
 ) -> dict[str, int]:
     """Deliver due webhook rows with bounded concurrency.
 
@@ -598,6 +599,17 @@ async def deliver_due_webhooks(
                 )
                 counts["dead"] += 1
                 return
+            if event_filter is not None:
+                event = await event_filter(event)
+                if event is None:
+                    store.mark_delivery(
+                        row["id"],
+                        status="dead",
+                        attempts=int(row["attempts"]),
+                        last_error="Privacy policy blocked delivery",
+                    )
+                    counts["dead"] += 1
+                    return
             result = await deliver_webhook(
                 url=str(subscription["webhook_url"]),
                 secret=str(subscription.get("webhook_secret") or ""),

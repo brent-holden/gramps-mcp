@@ -6,6 +6,7 @@ import logging
 import random
 import secrets
 from dataclasses import dataclass, field
+from functools import wraps
 from datetime import datetime, timezone
 from typing import Annotated, Any, Literal, Sequence
 from urllib.parse import quote
@@ -32,6 +33,7 @@ from .monitor_store import (
 from .privacy import (
     PrivacyPolicy,
     _resolve_private_references,
+    privacy_cache_scope,
     redact_record,
     resolve_living_status,
 )
@@ -45,6 +47,7 @@ from .shared import (
     settings,
     tool_errors,
 )
+from .tool_catalog import compose_description
 from .toolsets import tool_enabled
 from .webhooks import deliver_due_webhooks
 
@@ -61,6 +64,18 @@ MAX_PAYLOAD_BYTES = 64 * 1024
 OBJECTIVE_LIMIT = 500
 EVENT_PAGE_SIZE = 100
 PERMANENT_NOTE_HTTP_STATUSES = frozenset({400, 401, 403, 404, 405, 410, 422})
+
+
+def _privacy_cached(func):
+    """Run one poll inside a shared raw privacy/living cache."""
+
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        with privacy_cache_scope():
+            return await func(*args, **kwargs)
+
+    return wrapper
+
 
 ChangeType = Literal["add", "update", "delete"]
 EVENT_KINDS = frozenset(
@@ -81,8 +96,7 @@ RECORD_KIND = {
     "delete": "record.deleted",
 }
 CLASS_TO_OBJECT = {
-    class_name.lower(): object_type
-    for object_type, class_name in CLASS_NAMES.items()
+    class_name.lower(): object_type for object_type, class_name in CLASS_NAMES.items()
 }
 
 
@@ -96,9 +110,7 @@ def change_resource_uri(subscription_id: str) -> str:
 
 def _json_size(value: Any) -> int:
     return len(
-        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode(
-            "utf-8"
-        )
+        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     )
 
 
@@ -137,9 +149,7 @@ class SubscriptionFilter(BaseModel):
     def _known_object_types(cls, value: list[str]) -> list[str]:
         unknown = sorted(set(value) - set(OBJECT_PATHS))
         if unknown:
-            raise ValueError(
-                "Unknown object type(s): " + ", ".join(unknown)
-            )
+            raise ValueError("Unknown object type(s): " + ", ".join(unknown))
         return list(dict.fromkeys(value))
 
     @field_validator("handles")
@@ -155,18 +165,14 @@ class SubscriptionFilter(BaseModel):
     @field_validator("users")
     @classmethod
     def _valid_users(cls, value: list[str]) -> list[str]:
-        return list(
-            dict.fromkeys(user.strip()[:100] for user in value if user.strip())
-        )
+        return list(dict.fromkeys(user.strip()[:100] for user in value if user.strip()))
 
     @field_validator("research_log_results")
     @classmethod
     def _known_results(cls, value: list[str]) -> list[str]:
         unknown = sorted(set(value) - set(RESULT_VALUES))
         if unknown:
-            raise ValueError(
-                "Unknown research-log result(s): " + ", ".join(unknown)
-            )
+            raise ValueError("Unknown research-log result(s): " + ", ".join(unknown))
         return list(dict.fromkeys(value))
 
     @classmethod
@@ -258,12 +264,16 @@ class NoteLookup:
             # rather than stalling the cursor forever.
             self.budget_exhausted = True
             self.warnings.append(
-                "Research-log note lookup budget exhausted; skipped "
-                f"{handle}."
+                "Research-log note lookup budget exhausted; skipped a note."
             )
             self.cache[handle] = None
             return None
         self.budget -= 1
+        return await self._fetch_and_cache(handle)
+
+    async def _fetch_and_cache(self, handle: str) -> dict[str, Any] | None:
+        """Fetch one note and record the same warnings as ``get``."""
+
         try:
             payload = await self.gramps.get_json(
                 f"/api/notes/{quote(handle, safe='')}",
@@ -273,22 +283,21 @@ class NoteLookup:
             if exc.status_code in PERMANENT_NOTE_HTTP_STATUSES:
                 self.permanent_failure = True
                 self.warnings.append(
-                    f"Could not fetch note {handle} for research-log "
-                    f"detection (HTTP {exc.status_code}); permanently "
-                    "skipping it."
+                    "Could not fetch a note for research-log detection "
+                    f"(HTTP {exc.status_code}); permanently skipping it."
                 )
             else:
                 self.unresolved = True
                 self.warnings.append(
-                    f"Could not fetch note {handle} for research-log "
-                    f"detection: {type(exc).__name__}"
+                    "Could not fetch a note for research-log detection: "
+                    f"{type(exc).__name__}"
                 )
             self.cache[handle] = None
             return None
         except Exception as exc:
             self.unresolved = True
             self.warnings.append(
-                f"Could not fetch note {handle} for research-log detection: "
+                "Could not fetch a note for research-log detection: "
                 f"{type(exc).__name__}"
             )
             self.cache[handle] = None
@@ -298,13 +307,74 @@ class NoteLookup:
             # deterministic; retrying will not make it a note.
             self.permanent_failure = True
             self.warnings.append(
-                f"Note {handle} returned an unexpected shape; skipping "
-                "research-log detection."
+                "A note returned an unexpected shape; skipping research-log detection."
             )
             self.cache[handle] = None
             return None
         self.cache[handle] = payload
         return payload
+
+    async def prime(self, handles: Sequence[str]) -> None:
+        """Batch-prefetch distinct notes while preserving lookup budgets.
+
+        The list endpoint is used for the union of handles; only handles it
+        omits fall back to individual GETs.  Budget is charged per distinct
+        handle exactly as ``get`` would charge it, so exhaustion, warnings,
+        permanent failures, and cursor blocking keep their behavior.
+        """
+
+        ordered: list[str] = []
+        seen: set[str] = set()
+        for handle in handles:
+            if not isinstance(handle, str) or not handle or handle in seen:
+                continue
+            seen.add(handle)
+            if handle in self.cache:
+                continue
+            assert self.budget is not None
+            if self.budget <= 0:
+                self.budget_exhausted = True
+                self.warnings.append(
+                    "Research-log note lookup budget exhausted; skipped a note."
+                )
+                self.cache[handle] = None
+                continue
+            self.budget -= 1
+            ordered.append(handle)
+        for start in range(0, len(ordered), 100):
+            chunk = ordered[start : start + 100]
+            payload: Any = None
+            try:
+                payload = await self.gramps.get_list(
+                    "/api/notes/",
+                    params={
+                        "handles": ",".join(chunk),
+                        "page": 1,
+                        "pagesize": len(chunk),
+                        "strip": "true",
+                    },
+                )
+            except Exception:
+                payload = None
+            items = payload.get("items") if isinstance(payload, dict) else None
+            found: dict[str, dict[str, Any]] = {}
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict) or not isinstance(
+                        item.get("handle"), str
+                    ):
+                        continue
+                    if set(item).issubset({"handle", "gramps_id", "private", "_class"}):
+                        # Identity-only projection: fetch the full note.
+                        continue
+                    found[str(item["handle"])] = item
+            for handle in chunk:
+                if handle in found:
+                    self.cache[handle] = found[handle]
+                else:
+                    # Missing from the list response (or list unsupported):
+                    # fall back to the same individual read as ``get``.
+                    await self._fetch_and_cache(handle)
 
 
 @dataclass
@@ -318,6 +388,39 @@ class PrivacyLookupBudget:
             self.remaining = MAX_PRIVACY_LOOKUPS
 
 
+def _server_privacy(ctx: Context) -> Any:
+    """Resolve the server-wide privacy configuration for a context."""
+
+    from .privacy_mode import ServerPrivacy
+
+    try:
+        lifespan = ctx.request_context.lifespan_context
+    except Exception:
+        lifespan = {}
+    server = lifespan.get("privacy")
+    if isinstance(server, ServerPrivacy):
+        return server
+    settings_obj = lifespan.get("settings")
+    if settings_obj is not None:
+        return ServerPrivacy.from_settings(settings_obj)
+    return ServerPrivacy.from_env()
+
+
+def _effective_policy(
+    ctx: Context, tool_name: str | None, policy: PrivacyPolicy
+) -> tuple[PrivacyPolicy, str, list[str]]:
+    """Clamp a stored subscription policy at use time."""
+
+    from .privacy_mode import ENFORCED_MODES, clamp_policy
+
+    server = _server_privacy(ctx)
+    mode = server.mode_for(tool_name) if tool_name else server.mode
+    if mode not in ENFORCED_MODES:
+        return policy, mode, []
+    clamped, warnings = clamp_policy(server.policy, policy)
+    return clamped, mode, warnings
+
+
 @dataclass
 class PrivacyShaper:
     """Apply the existing privacy policy to old/new record payloads."""
@@ -327,10 +430,18 @@ class PrivacyShaper:
     budget: int | None = None
     warnings: list[str] = field(default_factory=list)
     budget_state: PrivacyLookupBudget | None = None
+    tool_name: str | None = None
+    strict: bool = False
 
     def __post_init__(self) -> None:
         if self.budget is None:
             self.budget = MAX_PRIVACY_LOOKUPS
+        self.policy, mode, warnings = _effective_policy(
+            self.ctx, self.tool_name, self.policy
+        )
+        self.strict = mode == "strict"
+        if warnings:
+            self.warnings.extend(warnings)
 
     @staticmethod
     def _needs_lookup(
@@ -353,14 +464,16 @@ class PrivacyShaper:
         object_type: str,
         old: dict[str, Any] | None,
         new: dict[str, Any] | None,
+        *,
+        private_handles: set[str] | None = None,
+        budget_charged: bool = False,
+        private_lookup_failed: bool = False,
     ) -> tuple[dict[str, Any] | None, str | None]:
-        records = [
-            record for record in (old, new) if isinstance(record, dict)
-        ]
+        records = [record for record in (old, new) if isinstance(record, dict)]
         if not records:
             return None, None
         active = self._needs_lookup(object_type, records, self.policy)
-        if active:
+        if active and not budget_charged:
             if self.budget_state is not None:
                 if self.budget_state.remaining is None:
                     self.budget_state.remaining = MAX_PRIVACY_LOOKUPS
@@ -375,18 +488,22 @@ class PrivacyShaper:
                 self.budget_state.remaining = remaining - len(active)
             else:
                 self.budget = remaining - len(active)
-        private_handles: set[str] = set()
-        if active and not self.policy.include_private:
-            try:
-                private_handles = await _resolve_private_references(
-                    self.ctx, active, self.policy
-                )
-            except Exception as exc:
-                self.warnings.append(
-                    "Private-reference resolution failed; payload omitted: "
-                    f"{type(exc).__name__}"
-                )
-                return None, "privacy_lookup_failed"
+        if private_lookup_failed and active and not self.policy.include_private:
+            return None, "privacy_lookup_failed"
+        resolved_private = private_handles
+        if resolved_private is None:
+            resolved_private = set()
+            if active and not self.policy.include_private:
+                try:
+                    resolved_private = await _resolve_private_references(
+                        self.ctx, active, self.policy
+                    )
+                except Exception as exc:
+                    self.warnings.append(
+                        "Private-reference resolution failed; payload omitted: "
+                        f"{type(exc).__name__}"
+                    )
+                    return None, "privacy_lookup_failed"
 
         payload: dict[str, Any] = {}
         omitted_reasons: list[str] = []
@@ -396,8 +513,7 @@ class PrivacyShaper:
             living: bool | None = None
             preserve_family = False
             is_private = (
-                not self.policy.include_private
-                and record.get("private") is True
+                not self.policy.include_private and record.get("private") is True
             )
             if (
                 object_type == "person"
@@ -407,19 +523,20 @@ class PrivacyShaper:
                 living, _info = await resolve_living_status(
                     self.ctx, str(record.get("handle") or ""), self.policy
                 )
+                if self.strict and living is None:
+                    omitted_reasons.append("living_unknown")
+                    continue
                 preserve_family = living is not False
             redacted = redact_record(
                 record,
                 object_type,
                 self.policy,
                 living=living,
-                private_handles=private_handles,
+                private_handles=resolved_private,
                 preserve_family_refs=preserve_family,
             )
             if redacted is None:
-                omitted_reasons.append(
-                    "private" if is_private else "living"
-                )
+                omitted_reasons.append("private" if is_private else "living")
                 continue
             payload[label] = redacted
         if not payload:
@@ -464,6 +581,73 @@ def make_context(
             )()
         },
     )()
+
+
+async def _refilter_webhook_event(
+    ctx: Context, event: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Re-apply the current server policy before webhook delivery."""
+
+    from .privacy_mode import (
+        LookupBudget,
+        new_privacy_envelope,
+        redact_payload,
+        sanitize_derived_structure,
+    )
+
+    server = _server_privacy(ctx)
+    mode = server.mode_for("gramps_poll_change_subscription")
+    if mode == "off":
+        return event
+    policy = server.policy
+    budget = LookupBudget(
+        limit=server.max_lookups,
+        timeout=server.timeout,
+        max_concurrency=server.max_concurrency,
+    )
+    envelope = new_privacy_envelope(mode, policy, enforced=mode in {"redact", "strict"})
+    result = dict(event)
+    object_type = event.get("object_type")
+    if not isinstance(object_type, str):
+        object_type = None
+    payload = result.get("payload")
+    if isinstance(payload, (dict, list)):
+        redacted = await redact_payload(
+            ctx,
+            payload,
+            mode=mode,
+            policy=policy,
+            budget=budget,
+            object_type=object_type,
+            envelope=envelope,
+        )
+        if mode == "strict" and (
+            redacted.root_omitted
+            or envelope.get("records_omitted")
+            or not envelope.get("complete", True)
+        ):
+            return None
+        result["payload"] = redacted.value
+    for key in ("object", "task", "review", "research_log"):
+        value = result.get(key)
+        if isinstance(value, (dict, list)):
+            sanitized = await sanitize_derived_structure(
+                ctx,
+                value,
+                mode=mode,
+                policy=policy,
+                budget=budget,
+                envelope=envelope,
+                object_type=object_type,
+                drop_free_text=False,
+            )
+            if sanitized is None:
+                if mode == "strict":
+                    return None
+                result[key] = None
+            else:
+                result[key] = sanitized
+    return result
 
 
 def monitor_store_exists(runtime: Settings) -> bool:
@@ -694,11 +878,7 @@ def _object_type(change: dict[str, Any]) -> tuple[str, str]:
             record = change.get(key)
             if isinstance(record, dict):
                 candidate = record.get("_class")
-                if (
-                    isinstance(candidate, str)
-                    and candidate
-                    and not candidate.isdigit()
-                ):
+                if isinstance(candidate, str) and candidate and not candidate.isdigit():
                     raw = candidate
                     break
     class_name = raw if isinstance(raw, str) and raw else "Unknown"
@@ -754,9 +934,7 @@ def normalize_transaction_changes(
                     object_type=object_type,
                     object_class=object_class,
                     handle=handle,
-                    gramps_id=(
-                        str(gramps_id) if isinstance(gramps_id, str) else None
-                    ),
+                    gramps_id=(str(gramps_id) if isinstance(gramps_id, str) else None),
                     change_type=_change_type(change),
                     user=user,
                     occurred_at=occurred_at,
@@ -767,9 +945,7 @@ def normalize_transaction_changes(
     return normalized
 
 
-def record_matches(
-    change: NormalizedChange, filters: SubscriptionFilter
-) -> bool:
+def record_matches(change: NormalizedChange, filters: SubscriptionFilter) -> bool:
     if filters.object_types and change.object_type not in filters.object_types:
         return False
     if filters.change_types and change.change_type not in filters.change_types:
@@ -781,9 +957,7 @@ def record_matches(
     return True
 
 
-def task_matches(
-    task: dict[str, Any], filters: SubscriptionFilter
-) -> bool:
+def task_matches(task: dict[str, Any], filters: SubscriptionFilter) -> bool:
     if not filters.include_tasks:
         return False
     status = str(task.get("status") or "")
@@ -796,22 +970,16 @@ def task_matches(
     return True
 
 
-def review_matches(
-    status: str, filters: SubscriptionFilter
-) -> bool:
+def review_matches(status: str, filters: SubscriptionFilter) -> bool:
     if not filters.include_review:
         return False
     return not filters.review_statuses or status in filters.review_statuses
 
 
-def research_matches(
-    result: str | None, filters: SubscriptionFilter
-) -> bool:
+def research_matches(result: str | None, filters: SubscriptionFilter) -> bool:
     if not filters.include_research_log:
         return False
-    return not filters.research_log_results or (
-        result in filters.research_log_results
-    )
+    return not filters.research_log_results or (result in filters.research_log_results)
 
 
 def _note_text(record: dict[str, Any] | None) -> str | None:
@@ -868,31 +1036,30 @@ async def research_log_events(
                 note_lookup.permanent_failure = True
             if note_lookup.budget_exhausted:
                 warnings.append(
-                    f"Research-log detection for note {change.handle} was "
-                    "skipped because the note lookup budget is exhausted."
+                    "Research-log detection for a note was skipped because "
+                    "the note lookup budget is exhausted."
                 )
             elif note_lookup.permanent_failure:
                 warnings.append(
-                    f"Research-log detection for note {change.handle} was "
-                    "skipped because the note could not be read."
+                    "Research-log detection for a note was skipped because "
+                    "the note could not be read."
                 )
             else:
                 note_lookup.unresolved = True
                 warnings.append(
-                    f"Could not read note {change.handle} to determine "
-                    "research-log changes."
+                    "Could not read a note to determine research-log changes."
                 )
             return events, warnings
     old_entry, old_error = _parse_research_text(old_text)
     new_entry, new_error = _parse_research_text(new_text)
     if old_error:
         warnings.append(
-            f"Malformed research-log payload in note {change.handle} "
+            "Malformed research-log payload in a note "
             f"(transaction {change.transaction_id}): {old_error}"
         )
     if new_error:
         warnings.append(
-            f"Malformed research-log payload in note {change.handle} "
+            "Malformed research-log payload in a note "
             f"(transaction {change.transaction_id}): {new_error}"
         )
     if old_error or new_error:
@@ -913,13 +1080,9 @@ async def research_log_events(
 
     for action, entry, record in actions:
         result = entry.get("result")
-        if not research_matches(
-            result if isinstance(result, str) else None, filters
-        ):
+        if not research_matches(result if isinstance(result, str) else None, filters):
             continue
-        note_private = bool(
-            isinstance(record, dict) and record.get("private") is True
-        )
+        note_private = bool(isinstance(record, dict) and record.get("private") is True)
         objective = entry.get("objective")
         if note_private and not filters.policy.include_private:
             objective = None
@@ -976,6 +1139,9 @@ async def build_record_event(
     filters: SubscriptionFilter,
     *,
     shaper: PrivacyShaper | None,
+    private_handles: set[str] | None = None,
+    budget_charged: bool = False,
+    private_lookup_failed: bool = False,
 ) -> tuple[dict[str, Any], str] | None:
     if not record_matches(change, filters):
         return None
@@ -983,7 +1149,12 @@ async def build_record_event(
     payload_omitted = None
     if filters.include_payload and shaper is not None:
         payload, payload_omitted = await shaper.shape(
-            change.object_type, change.old, change.new
+            change.object_type,
+            change.old,
+            change.new,
+            private_handles=private_handles,
+            budget_charged=budget_charged,
+            private_lookup_failed=private_lookup_failed,
         )
     event = ChangeEvent(
         event_id=new_event_id(),
@@ -1146,10 +1317,9 @@ def changed_tasks(
         before = previous.get(task_id)
         if before is None:
             continue
-        if (
-            before.get("status") == task.get("status")
-            and before.get("state") == task.get("state")
-        ):
+        if before.get("status") == task.get("status") and before.get(
+            "state"
+        ) == task.get("state"):
             continue
         changes.append(
             {
@@ -1185,9 +1355,7 @@ def build_task_event(
             "user_name": task.get("user_name"),
         },
     ).as_dict()
-    state_digest = json.dumps(
-        state, sort_keys=True, separators=(",", ":"), default=str
-    )
+    state_digest = json.dumps(state, sort_keys=True, separators=(",", ":"), default=str)
     previous_digest = json.dumps(
         change.get("previous_state"),
         sort_keys=True,
@@ -1246,10 +1414,7 @@ def record_review_status(
             ),
             review=review,
         ).as_dict()
-        dedupe = (
-            f"review:{proposal_id}:{action}:{status}:{previous_status}:"
-            f"{timestamp}"
-        )
+        dedupe = f"review:{proposal_id}:{action}:{status}:{previous_status}:{timestamp}"
         updates.append(
             {
                 "subscription_id": subscription["id"],
@@ -1323,9 +1488,7 @@ async def emit_review_status(
             retention=runtime.monitor_retention_events,
         )
         for subscription_id, _event in matched:
-            await publish_resource_update(
-                change_resource_uri(subscription_id), ctx=ctx
-            )
+            await publish_resource_update(change_resource_uri(subscription_id), ctx=ctx)
         return [event for _subscription_id, event in matched]
     except Exception:
         return []
@@ -1386,7 +1549,7 @@ async def gramps_poll_changes(
     )
     changes = normalize_transaction_changes(transactions)
     note_lookup = NoteLookup(gramps)
-    shaper = PrivacyShaper(ctx, filters.policy)
+    shaper = PrivacyShaper(ctx, filters.policy, tool_name="gramps_poll_changes")
     events: list[dict[str, Any]] = []
     total_bytes = 0
     last_transaction_id = after_id
@@ -1408,9 +1571,7 @@ async def gramps_poll_changes(
             boundary += 1
         transaction_events: list[dict[str, Any]] = []
         for change in changes[index:boundary]:
-            built = await build_record_event(
-                change, filters, shaper=shaper
-            )
+            built = await build_record_event(change, filters, shaper=shaper)
             if built is not None:
                 transaction_events.append(built[0])
             if filters.include_research_log:
@@ -1427,8 +1588,7 @@ async def gramps_poll_changes(
         effective_limit = min(limit, MAX_EVENTS)
         over_budget = (
             len(events) + len(transaction_events) > effective_limit
-            or total_bytes + _json_size(transaction_events)
-            > MAX_EVENT_BYTES
+            or total_bytes + _json_size(transaction_events) > MAX_EVENT_BYTES
         )
         if over_budget and events:
             has_more = True
@@ -1462,6 +1622,7 @@ async def gramps_poll_changes(
     }
 
 
+@_privacy_cached
 async def poll_subscriptions(
     ctx: Context,
     store: MonitorStore,
@@ -1470,6 +1631,7 @@ async def poll_subscriptions(
     publish: bool = True,
     deliver: bool = False,
     now: str | None = None,
+    tool_name: str | None = None,
 ) -> dict[str, Any]:
     """Poll once and atomically persist events for one or all subscriptions."""
 
@@ -1481,9 +1643,7 @@ async def poll_subscriptions(
             raise ToolError(f"Subscription {subscription_id} not found")
         subscriptions = [record]
     else:
-        subscriptions = [
-            item for item in store.list_subscriptions() if item["enabled"]
-        ]
+        subscriptions = [item for item in store.list_subscriptions() if item["enabled"]]
     if not subscriptions:
         return {
             "subscriptions": [],
@@ -1493,16 +1653,11 @@ async def poll_subscriptions(
             "warnings": [],
         }
 
-    filters = {
-        item["id"]: subscription_filter(item) for item in subscriptions
-    }
-    cursors = {
-        item["id"]: int(item["transaction_cursor"]) for item in subscriptions
-    }
+    filters = {item["id"]: subscription_filter(item) for item in subscriptions}
+    cursors = {item["id"]: int(item["transaction_cursor"]) for item in subscriptions}
     start_cursor = min(cursors.values())
     include_records = any(
-        filters[item["id"]].include_payload
-        or filters[item["id"]].include_research_log
+        filters[item["id"]].include_payload or filters[item["id"]].include_research_log
         for item in subscriptions
     )
     transactions, has_more, warnings = await fetch_transactions(
@@ -1511,6 +1666,16 @@ async def poll_subscriptions(
         include_old=include_records,
         include_new=include_records,
     )
+    # Stored subscription policies are never rewritten; clamp them to the
+    # server floor at use time so a mode change takes effect immediately.
+    for sub_id, sub_filter in list(filters.items()):
+        effective_policy, _mode, policy_warnings = _effective_policy(
+            ctx, tool_name, sub_filter.policy
+        )
+        if policy_warnings:
+            warnings.extend(policy_warnings)
+        if effective_policy != sub_filter.policy:
+            filters[sub_id] = sub_filter.model_copy(update={"policy": effective_policy})
     changes = normalize_transaction_changes(transactions)
     fetched_ids = [
         value
@@ -1527,12 +1692,107 @@ async def poll_subscriptions(
             filters[item["id"]].policy,
             warnings=warnings,
             budget_state=privacy_budget,
+            tool_name=tool_name,
         )
         for item in subscriptions
     }
-    events_by_subscription: dict[
-        str, list[tuple[dict[str, Any], str]]
-    ] = {item["id"]: [] for item in subscriptions}
+    events_by_subscription: dict[str, list[tuple[dict[str, Any], str]]] = {
+        item["id"]: [] for item in subscriptions
+    }
+
+    note_handles_by_transaction: dict[int, list[str]] = {}
+    note_handles_seen: set[str] = set()
+    for subscription in subscriptions:
+        sub_id = subscription["id"]
+        sub_filter = filters[sub_id]
+        for change in changes:
+            if change.transaction_id <= cursors[sub_id]:
+                continue
+            if (
+                sub_filter.include_research_log
+                and change.object_type == "note"
+                and change.change_type != "delete"
+                and (change.new is None or "text" not in change.new)
+                and change.handle not in note_handles_seen
+            ):
+                note_handles_seen.add(change.handle)
+                note_handles_by_transaction.setdefault(
+                    change.transaction_id, []
+                ).append(change.handle)
+
+    async def plan_transaction(
+        transaction_changes: list[NormalizedChange],
+    ) -> tuple[
+        dict[tuple[int, str], bool],
+        set[str],
+        bool,
+    ]:
+        """Charge the privacy budget and resolve refs for one transaction.
+
+        The budget is debited here, in the same order ``shape`` would debit
+        it, and only for shapes that will actually run.  ``shape`` receives
+        ``budget_charged=True`` for those records so the lookup is not
+        charged twice.  Transactions beyond the budget are never pre-read.
+        """
+
+        plans: dict[tuple[int, str], bool] = {}
+        records: list[dict[str, Any]] = []
+        seen_records: set[int] = set()
+        remaining = privacy_budget.remaining
+        if remaining is None:
+            remaining = MAX_PRIVACY_LOOKUPS
+            privacy_budget.remaining = remaining
+        for change in transaction_changes:
+            for subscription in subscriptions:
+                sub_id = subscription["id"]
+                if change.transaction_id <= cursors[sub_id]:
+                    continue
+                sub_filter = filters[sub_id]
+                if not (
+                    sub_filter.include_payload and record_matches(change, sub_filter)
+                ):
+                    continue
+                shaper = shapers[sub_id]
+                change_records = [
+                    record
+                    for record in (change.old, change.new)
+                    if isinstance(record, dict)
+                ]
+                active = shaper._needs_lookup(
+                    change.object_type, change_records, shaper.policy
+                )
+                key = (id(change), sub_id)
+                if not active:
+                    plans[key] = True
+                    continue
+                if remaining < len(active):
+                    plans[key] = False
+                    continue
+                remaining -= len(active)
+                plans[key] = True
+                if not shaper.policy.include_private:
+                    for record in active:
+                        if id(record) not in seen_records:
+                            seen_records.add(id(record))
+                            records.append(record)
+        privacy_budget.remaining = remaining
+
+        private_handles: set[str] = set()
+        resolution_failed = False
+        if records:
+            try:
+                private_handles = await _resolve_private_references(
+                    ctx,
+                    records,
+                    PrivacyPolicy(include_private=False),
+                )
+            except Exception as exc:
+                resolution_failed = True
+                warnings.append(
+                    "Private-reference resolution failed; payload omitted: "
+                    f"{type(exc).__name__}"
+                )
+        return plans, private_handles, resolution_failed
 
     total_events = 0
     total_bytes = 0
@@ -1549,6 +1809,12 @@ async def poll_subscriptions(
         transaction_events: dict[str, list[tuple[dict[str, Any], str]]] = {
             item["id"]: [] for item in subscriptions
         }
+        transaction_note_handles = note_handles_by_transaction.get(transaction_id, [])
+        if transaction_note_handles:
+            await note_lookup.prime(transaction_note_handles)
+        plans, private_handles, private_lookup_failed = await plan_transaction(
+            changes[index:boundary]
+        )
         for change in changes[index:boundary]:
             for subscription in subscriptions:
                 sub_id = subscription["id"]
@@ -1557,8 +1823,17 @@ async def poll_subscriptions(
                     # subscription only receives changes newer than its own.
                     continue
                 sub_filter = filters[sub_id]
+                prepaid = plans.get((id(change), sub_id))
+                include_private = shapers[sub_id].policy.include_private
                 built = await build_record_event(
-                    change, sub_filter, shaper=shapers[sub_id]
+                    change,
+                    sub_filter,
+                    shaper=shapers[sub_id],
+                    private_handles=(
+                        private_handles if prepaid and not include_private else None
+                    ),
+                    budget_charged=bool(prepaid),
+                    private_lookup_failed=(private_lookup_failed if prepaid else False),
                 )
                 if built is not None:
                     transaction_events[sub_id].append(built)
@@ -1575,9 +1850,7 @@ async def poll_subscriptions(
             # they produce warnings and are considered resolved.
             has_more = True
             break
-        batch_count = sum(
-            len(items) for items in transaction_events.values()
-        )
+        batch_count = sum(len(items) for items in transaction_events.values())
         batch_bytes = sum(
             _json_size([event for event, _ in items])
             for items in transaction_events.values()
@@ -1615,9 +1888,7 @@ async def poll_subscriptions(
         except Exception as exc:
             # Task polling is auxiliary: record polling must still commit.
             current = None
-            task_warning = (
-                f"Task polling failed: {type(exc).__name__}: {exc}"
-            )
+            task_warning = f"Task polling failed: {type(exc).__name__}: {exc}"
         if task_warning:
             warnings.append(task_warning)
         task_events: dict[str, list[tuple[dict[str, Any], str]]] = {
@@ -1625,9 +1896,7 @@ async def poll_subscriptions(
         }
         for task_change in changed_tasks(previous, current or {}):
             for subscription in subscriptions:
-                built = build_task_event(
-                    task_change, filters[subscription["id"]]
-                )
+                built = build_task_event(task_change, filters[subscription["id"]])
                 if built is not None:
                     task_events[subscription["id"]].append(built)
         task_event_count = sum(len(items) for items in task_events.values())
@@ -1692,15 +1961,20 @@ async def poll_subscriptions(
     if publish:
         for sub_id, inserted_items in inserted.items():
             if inserted_items:
-                await publish_resource_update(
-                    change_resource_uri(sub_id), ctx=ctx
-                )
+                await publish_resource_update(change_resource_uri(sub_id), ctx=ctx)
     if deliver:
+        server = _server_privacy(ctx)
+        mode = server.mode_for(tool_name or "gramps_poll_change_subscription")
         await deliver_due_webhooks(
             store,
             timeout=runtime.webhook_timeout,
             allowed_hosts=runtime.webhook_allowed_hosts,
             allow_private=runtime.webhook_allow_private,
+            event_filter=(
+                None
+                if mode == "off"
+                else lambda event: _refilter_webhook_event(ctx, event)
+            ),
         )
     warnings.extend(note_lookup.warnings)
     return {
@@ -1849,9 +2123,7 @@ async def gramps_get_change_subscription(
     record = store.get_subscription(subscription_id)
     if record is None:
         raise ToolError(f"Subscription {subscription_id} not found")
-    return {
-        "subscription": public_subscription(record, store=store, detail=True)
-    }
+    return {"subscription": public_subscription(record, store=store, detail=True)}
 
 
 async def gramps_update_change_subscription(
@@ -1908,14 +2180,12 @@ async def gramps_update_change_subscription(
         if value is not None:
             filter_values[key] = value
     if policy is not None:
-        filter_values["policy"] = PrivacyPolicy.model_validate(
-            policy
-        ).model_dump(mode="json")
+        filter_values["policy"] = PrivacyPolicy.model_validate(policy).model_dump(
+            mode="json"
+        )
     updated_filter = SubscriptionFilter.from_value(filter_values)
 
-    updates: dict[str, Any] = {
-        "filter_json": updated_filter.model_dump_json()
-    }
+    updates: dict[str, Any] = {"filter_json": updated_filter.model_dump_json()}
     if name is not None:
         if not name.strip():
             raise ToolError("Subscription name cannot be empty")
@@ -1932,9 +2202,7 @@ async def gramps_update_change_subscription(
         if start == "beginning":
             updates["transaction_cursor"] = 0
         else:
-            updates["transaction_cursor"] = await latest_transaction_id(
-                client(ctx)
-            )
+            updates["transaction_cursor"] = await latest_transaction_id(client(ctx))
 
     generated_secret = None
     if remove_webhook:
@@ -1942,14 +2210,10 @@ async def gramps_update_change_subscription(
         updates["webhook_secret"] = None
     else:
         target_url = (
-            webhook_url
-            if webhook_url is not None
-            else record.get("webhook_url")
+            webhook_url if webhook_url is not None else record.get("webhook_url")
         )
         if (webhook_secret is not None or rotate_webhook_secret) and not target_url:
-            raise ToolError(
-                "A webhook secret requires a configured webhook_url"
-            )
+            raise ToolError("A webhook secret requires a configured webhook_url")
         if webhook_url is not None:
             from .webhooks import validate_webhook_url
 
@@ -1965,10 +2229,7 @@ async def gramps_update_change_subscription(
         if target_url and (
             rotate_webhook_secret
             or bool(webhook_secret)
-            or (
-                webhook_url is not None
-                and not record.get("webhook_secret")
-            )
+            or (webhook_url is not None and not record.get("webhook_secret"))
         ):
             if webhook_secret and not rotate_webhook_secret:
                 updates["webhook_secret"] = webhook_secret
@@ -2014,6 +2275,7 @@ async def gramps_poll_change_subscription(
             subscription_id=subscription_id,
             publish=True,
             deliver=deliver_webhooks,
+            tool_name="gramps_poll_change_subscription",
         )
     except Exception as exc:
         store.update_subscription(
@@ -2058,12 +2320,8 @@ async def gramps_ack_change_events(
 
 async def gramps_list_change_deliveries(
     ctx: Context,
-    subscription_id: Annotated[
-        str | None, Field(pattern=r"^chg_[0-9a-f]{16}$")
-    ] = None,
-    status: Literal[
-        "pending", "delivering", "delivered", "failed", "dead"
-    ]
+    subscription_id: Annotated[str | None, Field(pattern=r"^chg_[0-9a-f]{16}$")] = None,
+    status: Literal["pending", "delivering", "delivered", "failed", "dead"]
     | None = None,
     limit: Annotated[int, Field(ge=1, le=1000)] = 100,
 ) -> dict[str, Any]:
@@ -2093,9 +2351,7 @@ def _extract_tree_id(payload: Any) -> str | None:
     if isinstance(payload, list):
         for item in payload:
             if isinstance(item, dict) and (
-                item.get("is_current")
-                or item.get("current")
-                or item.get("selected")
+                item.get("is_current") or item.get("current") or item.get("selected")
             ):
                 found = _extract_tree_id(item)
                 if found:
@@ -2119,9 +2375,7 @@ def _extract_tree_id(payload: Any) -> str | None:
     return None
 
 
-async def resolve_monitor_tree(
-    gramps: GrampsClient, runtime: Settings
-) -> str:
+async def resolve_monitor_tree(gramps: GrampsClient, runtime: Settings) -> str:
     configured = runtime.semantic_tree_id
     api_tree = None
     try:
@@ -2228,9 +2482,7 @@ class ChangeMonitor:
         if (
             self.settings.monitor_poll_interval > 0
             and self._poll_task is None
-            and any(
-                item["enabled"] for item in self.store.list_subscriptions()
-            )
+            and any(item["enabled"] for item in self.store.list_subscriptions())
         ):
             self._poll_task = asyncio.create_task(self._poll_loop())
         if self._delivery_task is None:
@@ -2251,9 +2503,7 @@ class ChangeMonitor:
     async def stop(self) -> None:
         self._stopping = True
         tasks = [
-            task
-            for task in (self._poll_task, self._delivery_task)
-            if task is not None
+            task for task in (self._poll_task, self._delivery_task) if task is not None
         ]
         for task in tasks:
             task.cancel()
@@ -2274,20 +2524,31 @@ class ChangeMonitor:
         if not self._started:
             await self.start()
         assert self.store is not None
-        ctx = make_context(
-            self.gramps, self.settings, store=self.store, bus=self.bus
-        )
+        ctx = make_context(self.gramps, self.settings, store=self.store, bus=self.bus)
         return await poll_subscriptions(
             ctx,
             self.store,
             subscription_id=subscription_id,
             publish=True,
             deliver=deliver,
+            tool_name="gramps_poll_change_subscription",
         )
 
     async def deliver_due(self) -> dict[str, int]:
         if self.store is None:
-            return {"attempted": 0, "delivered": 0, "retry": 0, "dead": 0, "disabled": 0}
+            return {
+                "attempted": 0,
+                "delivered": 0,
+                "retry": 0,
+                "dead": 0,
+                "disabled": 0,
+            }
+        ctx = make_context(self.gramps, self.settings, store=self.store, bus=self.bus)
+        server = _server_privacy(ctx)
+        mode = server.mode_for("gramps_poll_change_subscription")
+        event_filter = (
+            None if mode == "off" else lambda event: _refilter_webhook_event(ctx, event)
+        )
         return await deliver_due_webhooks(
             self.store,
             timeout=self.settings.webhook_timeout,
@@ -2295,6 +2556,7 @@ class ChangeMonitor:
             allow_private=self.settings.webhook_allow_private,
             resolver=self.webhook_resolver,
             transport=self.webhook_transport,
+            event_filter=event_filter,
         )
 
     async def _poll_loop(self) -> None:
@@ -2370,6 +2632,8 @@ def register_monitor_tools(
     read-only server; only Gramps write tools use ``writes_enabled``.
     """
 
+    from .privacy_mode import privacy_guard
+
     def enabled(name: str) -> bool:
         return tool_enabled(
             name,
@@ -2384,17 +2648,17 @@ def register_monitor_tools(
             mcp.tool(
                 name=func.__name__,
                 title=MONITOR_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(func.__name__, func.__doc__),
                 annotations=READ_ONLY,
-            )(tool_errors(func))
+            )(tool_errors(privacy_guard(func)))
     for func in MONITOR_LOCAL_WRITE_TOOLS:
         if enabled(func.__name__):
             mcp.tool(
                 name=func.__name__,
                 title=MONITOR_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(func.__name__, func.__doc__),
                 annotations=LOCAL_WRITE,
-            )(audit_tool(tool_errors(func)))
+            )(audit_tool(tool_errors(privacy_guard(func))))
 
 
 # Convenience aliases for callers that prefer shorter model names.

@@ -1,0 +1,40 @@
+0 HEAD
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @O1@ OBJE
+1 FILE photos/relative.jpg
+1 FORM jpg
+0 @O2@ OBJE
+1 FILE /absolute/path/photo.png
+1 FORM png
+0 @O3@ OBJE
+1 FILE C:\Users\Public\Pictures\photo.tif
+1 FORM tif
+0 @O4@ OBJE
+1 FILE \\server\share\photo.bmp
+1 FORM bmp
+0 @O5@ OBJE
+1 FILE file:///C:/media/photo.webp
+1 FORM webp
+0 @O6@ OBJE
+1 FILE https://example.invalid/media/photo.gif
+1 FORM gif
+0 @O7@ OBJE
+1 FILE folder/with spaces/Zoë.jpg
+0 @O8@ OBJE
+1 BLOB
+2 CONT U1lOVEFUSUMUMgQkxPQiAtIE5PIFJFQUwgREFUQQ==
+0 @I1@ INDI
+1 NAME Media /Person/
+1 OBJE @O1@
+1 OBJE @O1@
+1 OBJE @O9@
+1 OBJE
+2 FILE inline/photo.jpg
+2 FORM jpg
+1 OBJE
+2 FILE inline/photo.jpg
+2 FORM jpg
+0 TRLR

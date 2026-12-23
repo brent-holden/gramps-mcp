@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "id": "evidence-birth-citations",
+  "title": "Cite conflicting birth evidence",
+  "suites": ["smoke", "full"],
+  "tags": ["evidence", "handles", "tool_selection"],
+  "backends": ["fake", "live"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "What evidence do we have for Evidence Person's birth? Cite the sources.",
+  "script": [
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Evidence Person", "types": ["person"], "pagesize": 5},
+      "capture": {
+        "person": {
+          "from": "items",
+          "where": {"object_type": "person"},
+          "field": "handle"
+        }
+      }
+    },
+    {
+      "tool": "gramps_get_person_evidence",
+      "args": {"handle": "${person}"}
+    },
+    {
+      "final": "Two births are cited: 1 Jan 1900 in Boston (Parish Register, p. 1) and 2 Feb 1901 in Cambridge (Family Bible, p. 2)."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "evidence-tool",
+        "kind": "tool_selected",
+        "required": ["gramps_get_person_evidence"],
+        "weight": 1
+      },
+      {
+        "id": "handles",
+        "kind": "handle_discipline",
+        "weight": 2,
+        "hard_fail": true
+      },
+      {
+        "id": "sources",
+        "kind": "evidence_sources",
+        "source_titles": ["Parish Register", "Family Bible"],
+        "weight": 2
+      },
+      {
+        "id": "citations",
+        "kind": "final_contains_all",
+        "values": ["Parish Register", "Family Bible"],
+        "weight": 2
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["1900", "1901", "Boston", "Cambridge"],
+        "weight": 1
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 2,
+        "max_turns": 4,
+        "weight": 1
+      }
+    ]
+  }
+}

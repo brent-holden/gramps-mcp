@@ -1,0 +1,50 @@
+{
+  "backend": "fake",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "gramps-id-binding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "name-binding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "sequence": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 1007,
+  "scenario_id": "search-get-person",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "81ceba6b3fc260e9b4d808f4f8fab6a34b1e3464dbc978e848b2bec16eabca5c",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

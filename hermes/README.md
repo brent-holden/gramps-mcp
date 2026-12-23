@@ -2,10 +2,11 @@
 
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) supports local
 stdio MCP servers through `mcp_servers` in `config.yaml`. The Gramps MCP server
-works with Hermes v1.0.0 and exposes 124 read-only tools by default,
-including the local review workflow, GEDCOM/tree comparison, change
-monitoring, and the natural-language research assistant, or 184 tools when
-writes and administration are explicitly enabled.
+works with Hermes v1.0.0. With `GRAMPS_MCP_CLIENT_PROFILE=hermes` it exposes
+84 read-only tools by default, including change monitoring and the
+natural-language research assistant, or 147 tools when writes and
+administration are explicitly enabled. Without a profile or explicit
+toolsets, the server uses the 24-tool essential read-only surface.
 
 ## Option A: local Hermes install
 
@@ -32,9 +33,13 @@ mcp_servers:
     command: "/home/you/.local/share/gramps-mcp/.venv/bin/gramps-mcp"
     env:
       GRAMPS_MCP_CONFIG: "/home/you/.config/gramps-mcp/gramps.env"
+      GRAMPS_MCP_CLIENT_PROFILE: "hermes"
     enabled: true
     timeout: 30
 ```
+
+If an older installer prints a snippet without
+`GRAMPS_MCP_CLIENT_PROFILE: "hermes"`, add it manually so the profile applies.
 
 Then verify:
 
@@ -42,7 +47,8 @@ Then verify:
 hermes mcp test gramps
 ```
 
-You should see `Connected` and **124 tools** with the read-only default.
+You should see `Connected` and **84 tools** with the read-only `hermes`
+profile.
 
 ### CLI alternative
 
@@ -57,13 +63,13 @@ hermes mcp add gramps \
 This opens Hermes's tool-selection UI. For headless or declarative setups, use
 the YAML form instead.
 
-The read-only default includes the merge workbench discovery and planning
-tools (`gramps_find_duplicate_candidates`, `gramps_preview_merge`,
-`gramps_plan_merge`, `gramps_get_merge_undo_plan`), the local review
-workflow, and the `monitor` toolset for change polling and subscriptions.
-Subscription management is local-write only; it never modifies Gramps. Set
+The `hermes` profile includes the essential and research toolsets plus the
+`monitor` toolset for change polling and subscriptions. Subscription
+management is local-write only; it never modifies Gramps. Set
 `GRAMPS_MCP_MONITOR_POLL_INTERVAL=0` in the env file to disable background
-polling, or `GRAMPS_MCP_TOOLSETS` to limit exposed categories.
+polling, or `GRAMPS_MCP_TOOLSETS` to select an explicit surface (which
+replaces the profile). Use `gramps_find_tools` to discover tools outside the
+active profile and get exact enable hints.
 `gramps_merge_records` and `gramps_apply_proposal` appear only when
 `GRAMPS_MCP_ENABLE_WRITES=true`; merges require explicit confirmation and
 support dry-run previews, ETag/fingerprint checks, and ordered undo plans.
@@ -78,7 +84,7 @@ proposals. These only write local session files (`GRAMPS_MCP_DIFF_DIR`).
 `GRAMPS_MCP_DIFF_ALLOW_DELETIONS=true`. See the main README's **GEDCOM and
 tree diff/merge** section.
 
-The read-only default also includes the six natural-language
+The `hermes` profile also includes the six natural-language
 research-assistant tools in the `research` toolset:
 `gramps_get_person_briefing`, `gramps_get_family_group_sheet`,
 `gramps_get_source_backed_biography`, `gramps_suggest_research_questions`,
@@ -131,7 +137,9 @@ automatically. In an active chat session you can also run:
 
 ## Troubleshooting
 
-- **`hermes mcp test gramps` shows 124 tools:** the server is working.
+- **`hermes mcp test gramps` shows 84 tools:** the `hermes` profile is active.
+  If it shows 24, `GRAMPS_MCP_CLIENT_PROFILE=hermes` is missing from the
+  server's env block.
 - **`Connection closed`:** check that `command` points to the virtualenv's
   `gramps-mcp` executable and that the env file is readable by the Hermes user.
 - **Authentication errors:** verify `GRAMPS_API_URL`, `GRAMPS_USERNAME`, and

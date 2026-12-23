@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import stat
 from typing import Any
 
 import anyio
@@ -20,6 +22,7 @@ from .config import Settings, load_settings
 from .profiles import ConnectionProfile, ProfileRegistry, load_profile_registry
 from .telemetry import otel_dependencies_available
 from .server import build_server
+from .write_journal import WriteJournalStore
 
 TESTED_API_VERSION = LATEST_TESTED_API_VERSION
 
@@ -61,6 +64,69 @@ def _diff_status(settings: Settings) -> dict[str, Any]:
     return status
 
 
+def _journal_status(settings: Settings) -> dict[str, Any]:
+    """Return local write-journal status without creating the directory."""
+
+    directory = settings.journal_dir
+    status: dict[str, Any] = {
+        "directory": str(directory),
+        "exists": False,
+        "batches": 0,
+        "protected": 0,
+        "by_status": {},
+        "skipped": [],
+        "snapshot_mode": settings.journal_snapshot_mode,
+        "retention_days": settings.journal_retention_days,
+        "idempotency_days": settings.journal_idempotency_days,
+        "auto_backup": settings.write_auto_backup,
+        "auto_backup_best_effort": settings.write_auto_backup_best_effort,
+        "permission_warning": None,
+    }
+    try:
+        if not directory.is_dir():
+            return status
+        status["exists"] = True
+        if os.name != "nt":
+            mode = stat.S_IMODE(os.lstat(directory).st_mode)
+            if mode & 0o077:
+                status["permission_warning"] = (
+                    f"Journal directory {directory} is accessible by "
+                    f"group/other (mode {mode:o}); chmod 700 is recommended."
+                )
+        store = WriteJournalStore(
+            directory,
+            snapshot_mode=settings.journal_snapshot_mode,
+        )
+        batches, skipped = store.list_batches(
+            limit=settings.journal_max_batches
+        )
+    except OSError as exc:
+        status["error"] = f"{type(exc).__name__}: {exc}"
+        return status
+    counts: dict[str, int] = {}
+    protected = 0
+    for batch in batches:
+        counts[batch.status] = counts.get(batch.status, 0) + 1
+        if batch.is_protected:
+            protected += 1
+    status["batches"] = len(batches)
+    status["protected"] = protected
+    status["by_status"] = dict(sorted(counts.items()))
+    status["skipped"] = skipped
+    return status
+
+
+def _privacy_status(settings: Settings) -> dict[str, Any]:
+    """Return the effective server-wide privacy configuration."""
+
+    from .privacy_mode import ServerPrivacy
+
+    try:
+        return ServerPrivacy.from_settings(settings).describe()
+    except Exception as exc:
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def _warnings_for(settings: Settings, status: str) -> list[str]:
     warnings: list[str] = []
     if status == "newer":
@@ -83,6 +149,22 @@ def _warnings_for(settings: Settings, status: str) -> list[str]:
             "OpenTelemetry is enabled but the SDK is not installed; "
             "install gramps-web-mcp[otel]."
         )
+    if settings.write_auto_backup != "off" and not settings.enable_admin:
+        warnings.append(
+            "Automatic pre-write backups are enabled but the admin gate is "
+            "disabled; backups will fail unless GRAMPS_MCP_ENABLE_ADMIN=true."
+        )
+    if not settings.write_journal and settings.write_auto_backup != "off":
+        warnings.append(
+            "Automatic pre-write backups require the write journal; enable "
+            "GRAMPS_MCP_WRITE_JOURNAL or set GRAMPS_MCP_WRITE_AUTO_BACKUP=off."
+        )
+    if settings.privacy_mode == "warn":
+        warnings.append(
+            "Privacy mode 'warn' is observation-only and does not protect "
+            "private or living-person data; use redact or strict for "
+            "enforcement."
+        )
     return warnings
 
 
@@ -93,6 +175,7 @@ async def _check_profile(
 ) -> dict[str, Any]:
     settings = load_settings(profile=profile.name if profile else None)
     diff_status = _diff_status(settings)
+    journal_status = _journal_status(settings)
     client = GrampsClient(settings)
     try:
         metadata = await client.get_json(
@@ -105,6 +188,8 @@ async def _check_profile(
     warnings = _warnings_for(settings, status)
     if registry.permission_warning:
         warnings.append(registry.permission_warning)
+    if journal_status.get("permission_warning"):
+        warnings.append(journal_status["permission_warning"])
     return {
         "ok": True,
         "server_version": __version__,
@@ -151,11 +236,17 @@ async def _check_profile(
         "diff_dir_exists": diff_status["exists"],
         "diff_sessions": diff_status["sessions"],
         "diff": diff_status,
+        "journal_dir": str(settings.journal_dir),
+        "journal_dir_exists": journal_status["exists"],
+        "journal_batches": journal_status["batches"],
+        "journal_protected_batches": journal_status["protected"],
+        "journal": journal_status,
         "semantic_index_path": str(settings.semantic_index_path),
         "semantic_index_exists": settings.semantic_index_path.is_file(),
         "embeddings_configured": settings.embeddings_configured,
         "embedding_model": settings.embedding_model,
         "embedding_config_warning": settings.embedding_config_warning,
+        "privacy": _privacy_status(settings),
     }
 
 

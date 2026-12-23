@@ -4,7 +4,8 @@ import json
 import math
 import os
 import sqlite3
-import struct
+import sys
+from array import array
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Sequence
@@ -173,6 +174,43 @@ class SemanticStore:
                 pass
 
     @staticmethod
+    def drop_fts_triggers(connection: sqlite3.Connection) -> None:
+        """Drop FTS maintenance triggers for a bulk index load."""
+
+        SemanticStore._drop_fts_triggers(connection)
+
+    @staticmethod
+    def rebuild_fts(connection: sqlite3.Connection) -> bool:
+        """Rebuild FTS once after a bulk load and restore its triggers."""
+
+        try:
+            connection.execute(
+                "INSERT INTO documents_fts(documents_fts) VALUES('rebuild')"
+            )
+        except sqlite3.Error:
+            SemanticStore._drop_fts_triggers(connection)
+            connection.execute(
+                "INSERT OR REPLACE INTO metadata(key, value) VALUES('fts_enabled', '0')"
+            )
+            return False
+        try:
+            connection.executescript(FTS_TRIGGER_SCHEMA)
+        except sqlite3.Error:
+            SemanticStore._drop_fts_triggers(connection)
+            connection.execute(
+                "INSERT OR REPLACE INTO metadata(key, value) VALUES('fts_enabled', '0')"
+            )
+            return False
+        enabled = SemanticStore.fts_usable(connection)
+        if not enabled:
+            SemanticStore._drop_fts_triggers(connection)
+        connection.execute(
+            "INSERT OR REPLACE INTO metadata(key, value) VALUES('fts_enabled', ?)",
+            ("1" if enabled else "0",),
+        )
+        return enabled
+
+    @staticmethod
     def fts_usable(connection: sqlite3.Connection) -> bool:
         """Return whether FTS and all maintenance triggers really exist."""
 
@@ -214,9 +252,7 @@ class SemanticStore:
             SemanticStore.validate(connection)
 
         connection.executescript(SCHEMA)
-        fts_table_existed = SemanticStore._table_exists(
-            connection, "documents_fts"
-        )
+        fts_table_existed = SemanticStore._table_exists(connection, "documents_fts")
         triggers_existed = SemanticStore._trigger_names(connection) == set(
             FTS_TRIGGER_NAMES
         )
@@ -308,8 +344,7 @@ class SemanticStore:
             connection.execute("SELECT rowid FROM documents LIMIT 0").fetchall()
         except sqlite3.Error as exc:
             raise InvalidIndexError(
-                "The semantic index documents table is invalid. "
-                "Run a full rebuild."
+                "The semantic index documents table is invalid. Run a full rebuild."
             ) from exc
 
     @staticmethod
@@ -336,6 +371,25 @@ class SemanticStore:
         ).fetchone()
 
     @staticmethod
+    def document_metadata(
+        connection: sqlite3.Connection, object_type: str
+    ) -> list[sqlite3.Row]:
+        """Return indexing metadata without loading title/body text."""
+
+        return connection.execute(
+            """
+            SELECT rowid, handle, content_hash, gramps_id, private,
+                   citations_json, extra_json, embedding_input_hash,
+                   embedding IS NOT NULL AS has_embedding,
+                   LENGTH(title) AS title_len,
+                   LENGTH(body) AS body_len
+            FROM documents
+            WHERE object_type = ?
+            """,
+            (object_type,),
+        ).fetchall()
+
+    @staticmethod
     def insert_document(connection: sqlite3.Connection, doc: dict[str, Any]) -> int:
         cursor = connection.execute(
             """
@@ -358,6 +412,36 @@ class SemanticStore:
             ),
         )
         return int(cursor.lastrowid or 0)
+
+    @staticmethod
+    def insert_documents(
+        connection: sqlite3.Connection, docs: Sequence[dict[str, Any]]
+    ) -> None:
+        if not docs:
+            return
+        connection.executemany(
+            """
+            INSERT INTO documents(
+                object_type, handle, gramps_id, title, body, content_hash,
+                private, citations_json, extra_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    doc["object_type"],
+                    doc["handle"],
+                    doc.get("gramps_id"),
+                    doc["title"],
+                    doc["body"],
+                    doc["content_hash"],
+                    1 if doc.get("private") else 0,
+                    json.dumps(doc.get("citations") or {"count": 0, "items": []}),
+                    json.dumps(doc.get("extra") or {}, ensure_ascii=False),
+                    doc["updated_at"],
+                )
+                for doc in docs
+            ],
+        )
 
     @staticmethod
     def update_document(
@@ -440,6 +524,124 @@ class SemanticStore:
         )
 
     @staticmethod
+    def update_documents(
+        connection: sqlite3.Connection, rows: Sequence[dict[str, Any]]
+    ) -> None:
+        """Batch content updates, splitting embedding-clearing rows."""
+
+        clear_rows = [row for row in rows if row["clear_embedding"]]
+        keep_rows = [row for row in rows if not row["clear_embedding"]]
+        if clear_rows:
+            connection.executemany(
+                """
+                UPDATE documents SET
+                    gramps_id = ?, title = ?, body = ?, content_hash = ?,
+                    private = ?, citations_json = ?, extra_json = ?,
+                    embedding = NULL, embedding_model = NULL,
+                    embedding_fingerprint = NULL, embedding_input_hash = NULL,
+                    embedding_dim = NULL, updated_at = ?
+                WHERE rowid = ?
+                """,
+                [
+                    (
+                        row["doc"].get("gramps_id"),
+                        row["doc"]["title"],
+                        row["doc"]["body"],
+                        row["doc"]["content_hash"],
+                        1 if row["doc"].get("private") else 0,
+                        json.dumps(
+                            row["doc"].get("citations") or {"count": 0, "items": []}
+                        ),
+                        json.dumps(row["doc"].get("extra") or {}, ensure_ascii=False),
+                        row["doc"]["updated_at"],
+                        row["rowid"],
+                    )
+                    for row in clear_rows
+                ],
+            )
+        if keep_rows:
+            connection.executemany(
+                """
+                UPDATE documents SET
+                    gramps_id = ?, title = ?, body = ?, content_hash = ?,
+                    private = ?, citations_json = ?, extra_json = ?,
+                    embedding_input_hash = ?, updated_at = ?
+                WHERE rowid = ?
+                """,
+                [
+                    (
+                        row["doc"].get("gramps_id"),
+                        row["doc"]["title"],
+                        row["doc"]["body"],
+                        row["doc"]["content_hash"],
+                        1 if row["doc"].get("private") else 0,
+                        json.dumps(
+                            row["doc"].get("citations") or {"count": 0, "items": []}
+                        ),
+                        json.dumps(row["doc"].get("extra") or {}, ensure_ascii=False),
+                        row.get("embedding_input_hash"),
+                        row["doc"]["updated_at"],
+                        row["rowid"],
+                    )
+                    for row in keep_rows
+                ],
+            )
+
+    @staticmethod
+    def update_document_metadata_many(
+        connection: sqlite3.Connection, rows: Sequence[dict[str, Any]]
+    ) -> None:
+        if not rows:
+            return
+        connection.executemany(
+            """
+            UPDATE documents SET
+                gramps_id = ?, private = ?, citations_json = ?, extra_json = ?,
+                updated_at = ?
+            WHERE rowid = ?
+            """,
+            [
+                (
+                    row["doc"].get("gramps_id"),
+                    1 if row["doc"].get("private") else 0,
+                    json.dumps(
+                        row["doc"].get("citations") or {"count": 0, "items": []}
+                    ),
+                    json.dumps(row["doc"].get("extra") or {}, ensure_ascii=False),
+                    row["doc"]["updated_at"],
+                    row["rowid"],
+                )
+                for row in rows
+            ],
+        )
+
+    @staticmethod
+    def update_embeddings(
+        connection: sqlite3.Connection, rows: Sequence[dict[str, Any]]
+    ) -> None:
+        if not rows:
+            return
+        connection.executemany(
+            """
+            UPDATE documents SET
+                embedding = ?, embedding_model = ?, embedding_fingerprint = ?,
+                embedding_input_hash = ?, embedding_dim = ?
+            WHERE rowid = ?
+            """,
+            [
+                (
+                    row["vector"],
+                    row["model"],
+                    row["fingerprint"],
+                    row.get("input_hash"),
+                    row["dim"],
+                    row["rowid"],
+                )
+                for row in rows
+            ],
+        )
+
+    @staticmethod
     def update_embedding(
         connection: sqlite3.Connection,
         rowid: int,
@@ -506,9 +708,40 @@ class SemanticStore:
         )
 
     @staticmethod
-    def delete_missing(
+    def handles_for_type(
         connection: sqlite3.Connection, object_type: str
+    ) -> set[str]:
+        rows = connection.execute(
+            "SELECT handle FROM documents WHERE object_type = ?",
+            (object_type,),
+        ).fetchall()
+        return {str(row["handle"]) for row in rows}
+
+    @staticmethod
+    def delete_handles(
+        connection: sqlite3.Connection,
+        object_type: str,
+        handles: Sequence[str],
     ) -> int:
+        """Delete explicit stale handles with one statement per chunk."""
+
+        deleted = 0
+        ordered = list(dict.fromkeys(handles))
+        for start in range(0, len(ordered), 500):
+            chunk = ordered[start : start + 500]
+            if not chunk:
+                continue
+            placeholders = _placeholders(chunk)
+            cursor = connection.execute(
+                "DELETE FROM documents WHERE object_type = ? "
+                f"AND handle IN ({placeholders})",
+                [object_type, *chunk],
+            )
+            deleted += cursor.rowcount
+        return deleted
+
+    @staticmethod
+    def delete_missing(connection: sqlite3.Connection, object_type: str) -> int:
         cursor = connection.execute(
             """
             DELETE FROM documents
@@ -566,8 +799,7 @@ class SemanticStore:
     ) -> int:
         clause = "" if include_private else "AND private = 0"
         row = connection.execute(
-            "SELECT COUNT(*) AS count FROM documents "
-            f"WHERE embedding IS NULL {clause}"
+            f"SELECT COUNT(*) AS count FROM documents WHERE embedding IS NULL {clause}"
         ).fetchone()
         return int(row["count"])
 
@@ -663,8 +895,7 @@ class SemanticStore:
                 term.replace("!", "!!").replace("%", "!%").replace("_", "!_")
             )
         clauses = " OR ".join(
-            "(title LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')"
-            for _ in escaped
+            "(title LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')" for _ in escaped
         )
         params: list[Any] = []
         for term in escaped:
@@ -728,14 +959,20 @@ class SemanticStore:
         )
         heap: list[tuple[float, int, dict[str, Any]]] = []
         while True:
-            rows = cursor.fetchmany(500)
+            rows = cursor.fetchmany(1000)
             if not rows:
                 break
             for row in rows:
                 blob = row["embedding"]
                 if not blob or len(blob) != dimension * 4:
                     continue
-                values = struct.unpack(f"<{dimension}f", blob)
+                if sys.byteorder == "little":
+                    values = memoryview(blob).cast("f")
+                else:  # pragma: no cover - big-endian hosts
+                    converted = array("f")
+                    converted.frombytes(blob)
+                    converted.byteswap()
+                    values = memoryview(converted)
                 score = sum(a * b for a, b in zip(query_vector, values))
                 score = max(-1.0, min(1.0, score))
                 item = {

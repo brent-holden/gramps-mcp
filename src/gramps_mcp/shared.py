@@ -148,6 +148,15 @@ ChangeId = Annotated[
         description="Change ID returned by a diff session.",
     ),
 ]
+WriteBatchId = Annotated[
+    str,
+    Field(
+        min_length=19,
+        max_length=19,
+        pattern=r"^wb_[0-9a-f]{16}$",
+        description="Write batch ID returned by a journaled write.",
+    ),
+]
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,

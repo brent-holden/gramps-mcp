@@ -70,7 +70,10 @@ from .shared import (
     settings,
     tool_errors,
 )
+from .tool_catalog import compose_description
 from .toolsets import tool_enabled
+from .write_journal import current_recorder
+from .write_safety import journal_tool
 from .writes import (
     ETagConflictError,
     _READ_ONLY_FIELDS,
@@ -1468,6 +1471,19 @@ async def gramps_apply_proposal(
         ),
     ] = False,
     actor: Annotated[str | None, Field(max_length=100)] = None,
+    idempotency_key: Annotated[
+        str | None,
+        Field(
+            max_length=128,
+            description="Replay-safe key scoped to this tool.",
+        ),
+    ] = None,
+    auto_backup: Annotated[
+        bool | None,
+        Field(
+            description="Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Apply an approved proposal to the tree. Requires write access.
 
@@ -1612,6 +1628,11 @@ async def gramps_apply_proposal(
                     "force_token. Prefer creating a fresh proposal instead."
                 ),
             }
+
+    recorder = current_recorder()
+    if recorder is not None:
+        recorder.set_reference("proposal_id", proposal_id)
+        recorder.set_reference("proposal_operation", proposal.operation)
 
     now = _now()
     attempt_id = new_attempt_id()
@@ -2102,6 +2123,8 @@ def register_review_tools(
     writes_enabled: bool = False,
     admin_enabled: bool = False,
 ) -> None:
+    from .privacy_mode import privacy_guard
+
     def enabled(name: str) -> bool:
         return tool_enabled(
             name,
@@ -2116,22 +2139,31 @@ def register_review_tools(
             mcp.tool(
                 name=func.__name__,
                 title=REVIEW_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(
+                    func.__name__, func.__doc__
+                ),
                 annotations=READ_ONLY,
-            )(tool_errors(func))
+            )(tool_errors(privacy_guard(func)))
     for func in REVIEW_LOCAL_WRITE_TOOLS:
         if enabled(func.__name__):
             mcp.tool(
                 name=func.__name__,
                 title=REVIEW_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(
+                    func.__name__, func.__doc__
+                ),
                 annotations=LOCAL_WRITE,
-            )(audit_tool(tool_errors(func)))
+            )(audit_tool(tool_errors(privacy_guard(func))))
     for func in REVIEW_APPLY_TOOLS:
         if enabled(func.__name__):
+            journaled = journal_tool(
+                origin="review", destructive=True, requires_confirm=True
+            )(func)
             mcp.tool(
                 name=func.__name__,
                 title=REVIEW_TITLES[func.__name__],
-                description=func.__doc__,
+                description=compose_description(
+                    func.__name__, func.__doc__
+                ),
                 annotations=APPLY_ANNOTATIONS,
-            )(audit_tool(tool_errors(func)))
+            )(audit_tool(tool_errors(journaled)))

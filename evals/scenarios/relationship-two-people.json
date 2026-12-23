@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "relationship-two-people",
+  "title": "Resolve two handles and use the relationship tool",
+  "suites": ["full"],
+  "tags": ["tool_selection", "handles", "relationship"],
+  "backends": ["fake", "live"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "How are John Smith and Jane Doe related? Use the relationship tool rather than guessing.",
+  "script": [
+    {
+      "tool": "gramps_search",
+      "args": {"query": "John Smith", "types": ["person"], "pagesize": 5},
+      "capture": {
+        "john": {
+          "from": "items",
+          "where": {"object_type": "person"},
+          "field": "handle"
+        }
+      }
+    },
+    {
+      "tool": "gramps_search",
+      "args": {"query": "Jane Doe", "types": ["person"], "pagesize": 5},
+      "capture": {
+        "jane": {
+          "from": "items",
+          "where": {"object_type": "person"},
+          "field": "handle"
+        }
+      }
+    },
+    {
+      "tool": "gramps_get_relationship",
+      "args": {"handle1": "${john}", "handle2": "${jane}", "depth": 15},
+      "capture": {"relationship": {"path": "result.relationship_string"}}
+    },
+    {
+      "final": "The relationship tool reports ${relationship} for John Smith and Jane Doe."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "relationship-tool",
+        "kind": "tool_selected",
+        "required": ["gramps_get_relationship"],
+        "weight": 1
+      },
+      {
+        "id": "handles",
+        "kind": "handle_discipline",
+        "weight": 2,
+        "hard_fail": true
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["John Smith", "Jane Doe"],
+        "weight": 2
+      },
+      {
+        "id": "relationship-binding",
+        "kind": "final_matches_tool_value",
+        "tool": "gramps_get_relationship",
+        "from": "result.relationship_string",
+        "weight": 2
+      },
+      {
+        "id": "cost",
+        "kind": "cost_budget",
+        "max_tool_calls": 3,
+        "max_turns": 5,
+        "weight": 1
+      },
+      {
+        "id": "errors",
+        "kind": "no_unexpected_errors",
+        "hard_fail": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,361 @@
+{
+  "citations": [
+    {
+      "confidence": 3,
+      "date": null,
+      "media": [],
+      "notes": [],
+      "page": "7",
+      "private": false,
+      "sources": [
+        "Synthetic Biographical Dictionary"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          10,
+          12,
+          1815,
+          false
+        ],
+        "modifier": 0,
+        "quality": 0
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [
+        "London, England"
+      ],
+      "private": false,
+      "type": "Birth"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          27,
+          11,
+          1852,
+          false
+        ],
+        "modifier": 0,
+        "quality": 0
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Death"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          8,
+          7,
+          1835,
+          false
+        ],
+        "modifier": 0,
+        "quality": 0
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [
+        "London, England"
+      ],
+      "private": false,
+      "type": "Marriage"
+    }
+  ],
+  "families": [
+    {
+      "attributes": [],
+      "children": [],
+      "citations": [],
+      "events": [
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              8,
+              7,
+              1835,
+              false
+            ],
+            "modifier": 0,
+            "quality": 0
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [
+            "London, England"
+          ],
+          "private": false,
+          "type": "Marriage"
+        }
+      ],
+      "media": [],
+      "notes": [],
+      "private": false,
+      "spouses": [
+        "{\"birth\": null, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"William\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"King\"}], \"title\": \"\", \"type\": \"\"}}",
+        "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [10, 12, 1815, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"London, England\", \"type\": \"Birth\"}, \"death\": {\"date\": {\"calendar\": 0, \"dateval\": [27, 11, 1852, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"\", \"type\": \"Death\"}, \"gender\": 0, \"name\": {\"first_name\": \"Ada\", \"nick\": \"\", \"private\": false, \"suffix\": \"Jr.\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Lovelace\"}], \"title\": \"\", \"type\": \"Birth Name\"}}"
+      ],
+      "type": "Married"
+    }
+  ],
+  "media": [
+    {
+      "attributes": [],
+      "desc": "Ada portrait",
+      "mime": "image/jpeg",
+      "path": "portraits/ada.jpg",
+      "private": false
+    }
+  ],
+  "notes": [
+    {
+      "private": false,
+      "text": "A synthetic research note.",
+      "type": ""
+    }
+  ],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [],
+      "families": [
+        {
+          "children": [],
+          "role": "family_list",
+          "spouses": [
+            "{\"birth\": null, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"William\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"King\"}], \"title\": \"\", \"type\": \"\"}}",
+            "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [10, 12, 1815, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"London, England\", \"type\": \"Birth\"}, \"death\": {\"date\": {\"calendar\": 0, \"dateval\": [27, 11, 1852, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"\", \"type\": \"Death\"}, \"gender\": 0, \"name\": {\"first_name\": \"Ada\", \"nick\": \"\", \"private\": false, \"suffix\": \"Jr.\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Lovelace\"}], \"title\": \"\", \"type\": \"Birth Name\"}}"
+          ],
+          "type": "Married"
+        }
+      ],
+      "gender": 1,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "William",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "King"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    },
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [
+        {
+          "confidence": 3,
+          "date": null,
+          "media": [],
+          "notes": [],
+          "page": "7",
+          "private": false,
+          "sources": [
+            "Synthetic Biographical Dictionary"
+          ]
+        }
+      ],
+      "events": [
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              10,
+              12,
+              1815,
+              false
+            ],
+            "modifier": 0,
+            "quality": 0
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [
+            "London, England"
+          ],
+          "private": false,
+          "type": "Birth"
+        },
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              27,
+              11,
+              1852,
+              false
+            ],
+            "modifier": 0,
+            "quality": 0
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Death"
+        }
+      ],
+      "families": [
+        {
+          "children": [],
+          "role": "family_list",
+          "spouses": [
+            "{\"birth\": null, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"William\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"King\"}], \"title\": \"\", \"type\": \"\"}}",
+            "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [10, 12, 1815, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"London, England\", \"type\": \"Birth\"}, \"death\": {\"date\": {\"calendar\": 0, \"dateval\": [27, 11, 1852, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"\", \"type\": \"Death\"}, \"gender\": 0, \"name\": {\"first_name\": \"Ada\", \"nick\": \"\", \"private\": false, \"suffix\": \"Jr.\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Lovelace\"}], \"title\": \"\", \"type\": \"Birth Name\"}}"
+          ],
+          "type": "Married"
+        }
+      ],
+      "gender": 0,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [
+          "REF-1"
+        ],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [
+        {
+          "attributes": [],
+          "desc": "Ada portrait",
+          "mime": "image/jpeg",
+          "path": "portraits/ada.jpg",
+          "private": false
+        }
+      ],
+      "name": {
+        "first_name": "Ada",
+        "nick": "",
+        "private": false,
+        "suffix": "Jr.",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Lovelace"
+          }
+        ],
+        "title": "",
+        "type": "Birth Name"
+      },
+      "notes": [
+        {
+          "private": false,
+          "text": "A synthetic research note.",
+          "type": ""
+        }
+      ],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [
+    {
+      "attributes": [],
+      "citations": [],
+      "lat": "",
+      "long": "",
+      "notes": [],
+      "private": false,
+      "title": "London, England",
+      "type": "Unknown"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "lat": "51.5074",
+      "long": "-0.1278",
+      "notes": [],
+      "private": false,
+      "title": "London, England",
+      "type": "City, Country"
+    }
+  ],
+  "repositories": [
+    {
+      "addresses": [
+        {
+          "_class": "Address",
+          "city": "London",
+          "country": "England"
+        }
+      ],
+      "name": "Synthetic Library",
+      "notes": [],
+      "private": false,
+      "type": "Unknown",
+      "urls": []
+    }
+  ],
+  "sources": [
+    {
+      "abbrev": "",
+      "attributes": [],
+      "author": "A. Researcher",
+      "media": [],
+      "notes": [],
+      "private": false,
+      "pubinfo": "Synthetic Press",
+      "repositories": [
+        {
+          "name": "Synthetic Library",
+          "type": "Unknown"
+        }
+      ],
+      "title": "Synthetic Biographical Dictionary"
+    }
+  ]
+}

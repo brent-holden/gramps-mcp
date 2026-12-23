@@ -1,0 +1,51 @@
+0 HEAD
+1 GEDC
+2 VERS 7.0
+1 SCHMA
+2 TAG _CUSTOM https://example.invalid/schema/custom
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @I1@ INDI
+1 UID 123e4567-e89b-12d3-a456-426614174000
+1 EXID EXID-1
+2 TYPE https://example.invalid/id
+1 NAME John /Smith/
+2 TRAN Johannes /Schmidt/
+3 LANG de
+1 SEX M
+1 SNOTE @N1@
+1 ASSO @I2@
+2 ROLE GODP
+1 BIRT
+2 DATE 1 JAN 1900
+3 PHRASE New Year's Day
+2 PLAC Boston
+1 NO MARR
+2 DATE 1 JAN 1920
+0 @I2@ INDI
+1 NAME Jane /Doe/
+0 @N1@ SNOTE Shared synthetic note
+1 MIME text/plain
+1 LANG en
+1 TRAN Note partagee
+2 LANG fr
+0 @S1@ SOUR
+1 TITL Synthetic 7 source
+1 AUTH Author
+1 EXID SRC-1
+2 TYPE local
+0 @O1@ OBJE
+1 FILE photos/seven.jpg
+2 FORM image/jpeg
+2 TITL A translated title
+2 TRAN photo.jpg
+3 LANG fr
+2 CROP
+3 X 1
+3 Y 2
+3 W 3
+3 H 4
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @VOID@
+0 TRLR

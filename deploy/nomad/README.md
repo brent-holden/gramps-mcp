@@ -5,9 +5,10 @@ repositories' deployment convention. It is not a Nomad Pack and does not
 require a pack registry.
 
 The job runs the GHCR image with Podman, host networking, a static HTTP port,
-Consul service registration, and a node-local host volume for audit logs and
-downloads. Secrets are rendered from a Nomad variable directly into the server
-task environment; no credentials are written to the host volume.
+Consul service registration, and a node-local host volume for audit logs,
+downloads, and the unified write journal. Secrets are rendered from a Nomad
+variable directly into the server task environment; no credentials are written
+to the host volume.
 
 ## Prerequisites
 
@@ -16,7 +17,7 @@ task environment; no credentials are written to the host volume.
   `grampsweb.service.consul` API address.
 - A Gramps Web instance reachable from the Nomad client.
 - A GHCR image tag for the release you intend to run. The checked-in defaults
-  use `0.6.0`; reconcile the image tag with `pyproject.toml` at release time.
+  use `0.7.0`; reconcile the image tag with `pyproject.toml` at release time.
 - A Nomad variable named `nomad/jobs/gramps-mcp` containing the Gramps
   credentials and MCP HTTP token.
 
@@ -89,8 +90,8 @@ Important values:
 | `datacenters` | `["dc1"]` | Eligible datacenters |
 | `node_name` | `""` | Exact hostname owning the config volume; empty matches any node |
 | `http_port` | `8000` | Host port for the MCP HTTP endpoint |
-| `image` | `ghcr.io/brent-holden/gramps-mcp:0.6.0` | Pinned server image |
-| `config_volume` | `gramps-mcp-config` | Host volume for the audit log and downloads |
+| `image` | `ghcr.io/brent-holden/gramps-mcp:0.7.0` | Pinned server image |
+| `config_volume` | `gramps-mcp-config` | Host volume for the audit log, downloads, and write journal |
 | `api_url` | `http://grampsweb.service.consul:5001` | Gramps Web base URL, without `/api` |
 | `toolsets` | `all` | Enabled tool categories |
 | `enable_writes` | `false` | Write gate |
@@ -111,14 +112,16 @@ curl -fsS http://gramps-mcp.service.consul:8000/health
 The MCP endpoint is `http://<node-or-consul-name>:8000/mcp`.
 
 The prestart task runs as root (the BusyBox image default) only to create
-`/config` and `/config/downloads` on the host volume, owned by UID/GID 10001
-with mode 0700. The server task runs as UID/GID 10001.
+`/config`, `/config/downloads`, and `/config/journal` on the host volume,
+owned by UID/GID 10001 with mode 0700. The server task runs as UID/GID 10001.
 
 Secrets are rendered into the server task environment with an `env=true`
 template. The template lives in the task's secrets directory, not on the host
 volume, and `change_mode = "restart"` restarts the server when the Nomad
-variable changes. The audit log (`/config/audit.log`) and downloads
-(`/config/downloads`) persist on the host volume.
+variable changes. The audit log (`/config/audit.log`), downloads
+(`/config/downloads`), and write journal (`/config/journal`) persist on the
+host volume. The journal contains full before/after record snapshots; treat
+the volume as sensitive genealogical data.
 
 ## 5. Upgrades
 
@@ -132,11 +135,12 @@ server task.
 
 ## 6. Backup and restore
 
-Back up the host volume, which contains `audit.log` and `downloads/`, and back
-up the Nomad variable separately (`nomad var get nomad/jobs/gramps-mcp`). The
-variable contains credentials; encrypt backups and restrict access. To restore,
-stop the job, restore the files with UID/GID 10001, re-create the Nomad
-variable, and run the job again.
+Back up the host volume, which contains `audit.log`, `downloads/`, and the
+`journal/` write-ahead batches and snapshots, and back up the Nomad variable
+separately (`nomad var get nomad/jobs/gramps-mcp`). The variable contains
+credentials and the journal contains historical record data; encrypt backups
+and restrict access. To restore, stop the job, restore the files with UID/GID
+10001, re-create the Nomad variable, and run the job again.
 
 ## Security notes
 

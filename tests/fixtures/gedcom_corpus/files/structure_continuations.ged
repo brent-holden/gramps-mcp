@@ -1,0 +1,15 @@
+0 HEAD
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @N1@ NOTE First part
+1 CONC  second
+1 CONT next line
+0 @I1@ INDI
+1 NAME Test /Custom/
+1 _CUSTOM custom value
+1 UNKNOWN_TAG unknown value
+1 FAMS @F404@
+1 NOTE @N404@
+0 TRLR

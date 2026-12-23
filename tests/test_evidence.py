@@ -46,7 +46,9 @@ def connect(monkeypatch, handler, *, writes: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes))
+    return Client(
+        build_server(enable_writes=writes, toolsets=frozenset({"all"}))
+    )
 
 
 def token_response(request: httpx.Request) -> httpx.Response | None:
@@ -430,7 +432,7 @@ class Tree:
         if method == "GET" and path == "/api/people/p_missing":
             return httpx.Response(200, json=self.people["p_missing"])
         if method == "GET" and path == "/api/families/":
-            return self._list(self.families, request)
+            return self._list(self.families, request)  # type: ignore[arg-type]
         if method == "GET" and path.startswith("/api/families/"):
             return self._single(self.families, path)
         if method == "GET" and path == "/api/events/":
@@ -446,7 +448,7 @@ class Tree:
         if method == "GET" and path.startswith("/api/citations/"):
             return self._single(self.citations, path)
         if method == "GET" and path == "/api/sources/":
-            return self._list(self.sources, request)
+            return self._list(self.sources, request)  # type: ignore[arg-type]
         if method == "GET" and path == "/api/notes/":
             return self._list(self.notes, request)
         if method == "GET" and path.startswith("/api/notes/"):

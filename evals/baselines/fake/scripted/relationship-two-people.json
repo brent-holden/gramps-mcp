@@ -1,0 +1,46 @@
+{
+  "backend": "fake",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "relationship-binding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "relationship-tool": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 1498,
+  "scenario_id": "relationship-two-people",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 3,
+  "trace_hash": "31df2289ccfb069937023b2f7169b0a50adbc553818c654ff7f8b60705b97084",
+  "turns": 4,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

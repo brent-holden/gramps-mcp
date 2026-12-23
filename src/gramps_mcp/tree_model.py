@@ -16,7 +16,6 @@ Reference fields are stored separately from scalar data:
 from __future__ import annotations
 
 import hashlib
-import mimetypes
 import unicodedata
 from collections import Counter
 from copy import deepcopy
@@ -29,11 +28,13 @@ from .gedcom import (
     GedcomPlace,
     child,
     children,
+    is_void_pointer,
     parse_date,
     parse_name_value,
     parse_place_node,
     pointer,
 )
+from .media import classify_media_path, mime_for_media
 from .merge import SPECS, _is_empty, _union_values
 from .shared import CLASS_NAMES
 from .writes import _normalize
@@ -88,6 +89,11 @@ class IdentifierSet:
     uid: tuple[str, ...] = ()
     afn: tuple[str, ...] = ()
     rfn: tuple[str, ...] = ()
+    # GEDCOM 7 EXID values and their aligned TYPE qualifiers.  Only
+    # type-qualified EXIDs participate in deterministic matching; a bare EXID
+    # is preserved but is too ambiguous to identify a record on its own.
+    exid: tuple[str, ...] = ()
+    exid_types: tuple[str, ...] = ()
 
     def add(self, kind: str, value: str) -> None:
         value = value.strip()
@@ -96,19 +102,43 @@ class IdentifierSet:
         if kind == "gramps_id":
             self.gramps_id = value
             return
+        if kind == "exid":
+            self.add_exid(value)
+            return
         if kind not in {"refn", "rin", "uid", "afn", "rfn"}:
             return
         current = getattr(self, kind)
         if value not in current:
             setattr(self, kind, (*current, value))
 
+    def add_exid(self, value: str, type_: str = "") -> None:
+        value = value.strip()
+        type_ = type_.strip()
+        if not value:
+            return
+        if value in self.exid:
+            index = self.exid.index(value)
+            if index < len(self.exid_types) and not self.exid_types[index] and type_:
+                types = list(self.exid_types)
+                types[index] = type_
+                self.exid_types = tuple(types)
+            return
+        self.exid = (*self.exid, value)
+        self.exid_types = (*self.exid_types, type_)
+
     def values(self) -> dict[str, tuple[str, ...]]:
+        qualified_exid = tuple(
+            value
+            for index, value in enumerate(self.exid)
+            if index < len(self.exid_types) and self.exid_types[index]
+        )
         return {
             "refn": self.refn,
             "rin": self.rin,
             "uid": self.uid,
             "afn": self.afn,
             "rfn": self.rfn,
+            "exid": qualified_exid,
         }
 
     def all_values(self) -> set[str]:
@@ -125,11 +155,17 @@ class IdentifierSet:
             "uid": list(self.uid),
             "afn": list(self.afn),
             "rfn": list(self.rfn),
+            "exid": list(self.exid),
+            "exid_types": list(self.exid_types),
         }
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any] | None) -> "IdentifierSet":
         payload = payload or {}
+        exid = tuple(payload.get("exid") or ())
+        exid_types = tuple(payload.get("exid_types") or ())
+        if len(exid_types) < len(exid):
+            exid_types = (*exid_types, *("" for _ in range(len(exid) - len(exid_types))))
         return cls(
             gramps_id=payload.get("gramps_id"),
             refn=tuple(payload.get("refn") or ()),
@@ -137,6 +173,8 @@ class IdentifierSet:
             uid=tuple(payload.get("uid") or ()),
             afn=tuple(payload.get("afn") or ()),
             rfn=tuple(payload.get("rfn") or ()),
+            exid=exid,
+            exid_types=exid_types[: len(exid)],
         )
 
 
@@ -269,6 +307,7 @@ class GedcomMapOptions:
     media_files: bool = False
     max_attribute_value: int = 500
     default_note_type: str = "General"
+    max_issues: int = 1_000
 
 
 # ---------------------------------------------------------------------------
@@ -542,6 +581,7 @@ _HANDLED_EVENT_TAGS = {
     "PLAC",
     "TYPE",
     "NOTE",
+    "SNOTE",
     "SOUR",
     "OBJE",
     "RESN",
@@ -569,6 +609,8 @@ class _GedcomMapper:
     # -- helpers ---------------------------------------------------------
 
     def warn(self, message: str, node: GedcomNode | None = None, key: str | None = None) -> None:
+        if len(self.issues) >= self.options.max_issues:
+            return
         self.issues.append(
             Issue(
                 message=message,
@@ -594,6 +636,7 @@ class _GedcomMapper:
             "FAM": "family",
             "SOUR": "source",
             "NOTE": "note",
+            "SNOTE": "note",
             "OBJE": "media",
             "REPO": "repository",
         }
@@ -625,7 +668,7 @@ class _GedcomMapper:
         """Resolve a pointer and validate its target record type."""
 
         target = node.pointer()
-        if target is None:
+        if target is None or is_void_pointer(node.value):
             return None
         key = self.keys_by_xref.get(target)
         if key is None:
@@ -651,6 +694,26 @@ class _GedcomMapper:
             return True
         return False
 
+    def _identifiers_from_node(self, node: GedcomNode) -> IdentifierSet:
+        identifiers = IdentifierSet()
+        for tag, kind in (
+            ("REFN", "refn"),
+            ("RIN", "rin"),
+            ("_UID", "uid"),
+            ("UID", "uid"),
+            ("AFN", "afn"),
+            ("RFN", "rfn"),
+        ):
+            for item in children(node, tag):
+                identifiers.add(kind, item.value)
+        for item in children(node, "EXID"):
+            type_node = child(item, "TYPE")
+            identifiers.add_exid(
+                item.value,
+                type_node.value if type_node is not None else "",
+            )
+        return identifiers
+
     def _attribute(self, tag: str, value: str, *, private: bool = False) -> dict[str, Any]:
         return {
             "_class": "Attribute",
@@ -659,38 +722,177 @@ class _GedcomMapper:
             "private": private,
         }
 
+    def _structure_text(self, node: GedcomNode) -> str:
+        """Serialize an unsupported structure so no child data is lost."""
+
+        parts: list[str] = []
+        if node.raw_value.strip():
+            parts.append(node.raw_value.strip())
+        for child_node in node.children:
+            child_text = self._structure_text(child_node)
+            parts.append(
+                f"{child_node.tag}={child_text}" if child_text else child_node.tag
+            )
+        return "; ".join(parts)
+
+    def _preserve_child_translations(
+        self,
+        record: CanonicalRecord,
+        node: GedcomNode,
+        key: str,
+        label: str,
+    ) -> None:
+        for sub in node.children:
+            record.data.setdefault("attribute_list", []).append(
+                self._attribute(
+                    sub.tag,
+                    self._structure_text(sub),
+                    private=self._private(sub),
+                )
+            )
+            if sub.tag in {"TRAN", "LANG", "MIME"}:
+                self.warn(
+                    f"{label} {sub.tag} preserved as GEDCOM:{sub.tag}",
+                    sub,
+                    key,
+                )
+            else:
+                self.warn(
+                    f"Preserved unhandled {label} child {sub.tag}",
+                    sub,
+                    key,
+                )
+
+    def _preserve_unknown(
+        self,
+        record: CanonicalRecord,
+        node: GedcomNode,
+        key: str,
+        label: str,
+    ) -> None:
+        record.data.setdefault("attribute_list", []).append(
+            self._attribute(
+                node.tag,
+                self._structure_text(node),
+                private=self._private(node),
+            )
+        )
+        self.warn(f"Preserved unknown {label} tag {node.tag}", node, key)
+
+    def _preserve_children(
+        self,
+        record: CanonicalRecord,
+        node: GedcomNode,
+        handled: set[str],
+        key: str,
+        label: str,
+    ) -> None:
+        """Preserve child structures that the mapper does not consume."""
+
+        for child_node in node.children:
+            if child_node.tag in handled:
+                continue
+            record.data.setdefault("attribute_list", []).append(
+                self._attribute(
+                    child_node.tag,
+                    self._structure_text(child_node),
+                    private=self._private(child_node),
+                )
+            )
+            self.warn(
+                f"Preserved unhandled {label} child {child_node.tag}",
+                child_node,
+                key,
+            )
+
+    def _date_from_node(
+        self, date_node: GedcomNode, parent_key: str
+    ) -> dict[str, Any] | None:
+        """Map a DATE node including GEDCOM 7 PHRASE and TIME children."""
+
+        phrase_node = child(date_node, "PHRASE")
+        time_node = child(date_node, "TIME")
+        value = date_node.value
+        result: dict[str, Any] | None
+        if phrase_node is not None:
+            phrase = phrase_node.value
+            parsed = parse_date(value) if value.strip() else None
+            if parsed is not None and parsed.valid:
+                parsed.text = phrase
+                result = parsed.as_gramps()
+            else:
+                result = parse_date("").as_gramps()
+                result["text"] = phrase if phrase else value
+        elif value.strip():
+            result = canonical_date(value)
+        else:
+            result = None
+        if time_node is not None and time_node.value.strip():
+            self.warn(
+                "DATE.TIME preserved in the date text",
+                time_node,
+                parent_key,
+            )
+            if result is None:
+                result = parse_date("").as_gramps()
+            existing = str(result.get("text") or "").strip()
+            result["text"] = (
+                f"{existing} {time_node.value.strip()}".strip()
+                if existing
+                else time_node.value.strip()
+            )
+        return result
+
     # -- referenced records ---------------------------------------------
 
     def note_refs(self, node: GedcomNode, parent_key: str) -> list[str]:
         result: list[str] = []
-        for note_node in children(node, "NOTE"):
+        note_nodes = [*children(node, "NOTE"), *children(node, "SNOTE")]
+        for note_node in note_nodes:
             target = self.resolve_pointer(note_node, "note", parent_key)
             if target is not None:
                 result.append(target)
                 continue
             if note_node.pointer() is not None:
+                # Undefined or @VOID@ pointer; do not create an empty note.
                 continue
             key = self.next_key(f"note:{parent_key}")
-            self.add(
-                CanonicalRecord(
-                    key=key,
-                    object_type="note",
-                    data={
-                        "text": {
-                            "_class": "StyledText",
-                            "string": note_node.value,
-                            "tags": [],
-                        },
-                        "type": {
-                            "_class": "NoteType",
-                            "string": self.options.default_note_type,
-                        },
-                        "format": 0,
-                        "private": self._private(note_node),
+            note_record = CanonicalRecord(
+                key=key,
+                object_type="note",
+                data={
+                    "text": {
+                        "_class": "StyledText",
+                        "string": note_node.value,
+                        "tags": [],
                     },
-                    private=self._private(note_node),
-                )
+                    "type": {
+                        "_class": "NoteType",
+                        "string": self.options.default_note_type,
+                    },
+                    "format": 0,
+                    "private": self._private(note_node),
+                    "attribute_list": [],
+                },
+                private=self._private(note_node),
             )
+            self._preserve_children(
+                note_record,
+                note_node,
+                {
+                    "RESN",
+                    "_PRIV",
+                    "REFN",
+                    "RIN",
+                    "_UID",
+                    "UID",
+                    "EXID",
+                    *_IGNORED_RECORD_TAGS,
+                },
+                key,
+                "note",
+            )
+            self.add(note_record)
             result.append(key)
         return result
 
@@ -701,53 +903,159 @@ class _GedcomMapper:
         if target is not None:
             return target
         if obje.pointer() is not None:
+            # Undefined or @VOID@ pointer: never materialize it as inline
+            # media text.
             return None
         file_node = child(obje, "FILE")
-        if file_node is None:
+        blob_node = child(obje, "BLOB")
+        if file_node is None and blob_node is None:
+            self.warn("OBJE has no FILE; skipped", obje, parent_key)
             return None
-        form_node = child(file_node, "FORM") or child(obje, "FORM")
-        title_node = child(file_node, "TITL") or child(obje, "TITL")
-        path = file_node.value.strip()
-        mime = ""
-        if form_node is not None:
-            form = form_node.value.strip()
-            mime = mimetypes.guess_type(f"file.{form.lower()}")[0] or ""
-        if not mime:
-            mime = mimetypes.guess_type(path)[0] or ""
+        if file_node is not None:
+            # Preserve the path exactly as written; do not strip or resolve.
+            path = file_node.value
+            form_node = child(file_node, "FORM") or child(obje, "FORM")
+            title_node = child(file_node, "TITL") or child(obje, "TITL")
+            mime_node = child(file_node, "MIME") or child(obje, "MIME")
+            crop_nodes = [*children(file_node, "CROP"), *children(obje, "CROP")]
+            tran_nodes = [*children(file_node, "TRAN"), *children(obje, "TRAN")]
+        else:
+            path = ""
+            form_node = child(obje, "FORM")
+            title_node = child(obje, "TITL")
+            mime_node = child(obje, "MIME")
+            crop_nodes = children(obje, "CROP")
+            tran_nodes = children(obje, "TRAN")
+        form = form_node.value if form_node is not None else ""
+        mime = mime_for_media(path, form)
+        if not mime and mime_node is not None:
+            mime = mime_node.value.strip()
+        path_info = classify_media_path(path)
         key = self.next_key(f"media:{parent_key}")
-        private = self._private(obje)
-        self.add(
-            CanonicalRecord(
-                key=key,
-                object_type="media",
-                private=private,
-                data={
-                    "desc": title_node.value.strip()
-                    if title_node is not None
-                    else "",
-                    "path": path,
-                    "mime": mime,
-                    "checksum": "",
-                    "private": private,
-                    "attribute_list": [],
-                    "note_list": [],
-                    "citation_list": [],
-                    "tag_list": [],
-                },
-                refs={
-                    "note_list": self.note_refs(obje, key),
-                    "citation_list": self.citation_refs(obje, key),
-                },
-                warnings=[]
-                if self.options.media_files
-                else ["Media file contents are not imported; metadata only."],
+        if path_info.suspicious:
+            self.warn(
+                "Media path contains control characters or traversal: "
+                f"{path_info.raw!r}",
+                obje,
+                key,
             )
+        private = self._private(obje)
+        attributes: list[dict[str, Any]] = []
+        if blob_node is not None:
+            self.warn(
+                "BLOB media content is not imported; metadata only.",
+                blob_node,
+                key,
+            )
+        for crop_node in crop_nodes:
+            attributes.append(
+                self._attribute(
+                    "CROP",
+                    self._structure_text(crop_node),
+                    private=self._private(crop_node),
+                )
+            )
+            self.warn(
+                "CROP units are not assumed; preserved as GEDCOM:CROP",
+                crop_node,
+                key,
+            )
+        for tran_node in tran_nodes:
+            attributes.append(
+                self._attribute(
+                    "TRAN",
+                    self._structure_text(tran_node),
+                    private=self._private(tran_node),
+                )
+            )
+            self.warn(
+                "Media translation preserved as GEDCOM:TRAN",
+                tran_node,
+                key,
+            )
+        record_warnings = []
+        if not self.options.media_files:
+            record_warnings.append(
+                "Media file contents are not imported; metadata only."
+            )
+        if blob_node is not None:
+            record_warnings.append(
+                "BLOB media content is not imported; metadata only."
+            )
+        note_refs = self.note_refs(obje, key)
+        citation_refs = self.citation_refs(obje, key)
+        if file_node is not None:
+            note_refs.extend(self.note_refs(file_node, key))
+            citation_refs.extend(self.citation_refs(file_node, key))
+        record = CanonicalRecord(
+            key=key,
+            object_type="media",
+            private=private,
+            data={
+                "desc": title_node.value.strip()
+                if title_node is not None
+                else "",
+                "path": path,
+                "mime": mime,
+                "checksum": "",
+                "private": private,
+                "attribute_list": attributes,
+                "note_list": [],
+                "citation_list": [],
+                "tag_list": [],
+            },
+            refs={
+                "note_list": note_refs,
+                "citation_list": citation_refs,
+            },
+            warnings=record_warnings,
         )
+        self._preserve_children(
+            record,
+            obje,
+            {
+                "FILE",
+                "FORM",
+                "TITL",
+                "MIME",
+                "CROP",
+                "TRAN",
+                "BLOB",
+                "NOTE",
+                "SNOTE",
+                "SOUR",
+                "RESN",
+                "_PRIV",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "EXID",
+                *_IGNORED_RECORD_TAGS,
+            },
+            key,
+            "media",
+        )
+        if file_node is not None:
+            self._preserve_children(
+                record,
+                file_node,
+                {"FORM", "TITL", "MIME", "CROP", "TRAN", "NOTE", "SNOTE", "SOUR"},
+                key,
+                "media FILE",
+            )
+        self.add(record)
         return key
 
     def media_refs(self, node: GedcomNode, parent_key: str) -> list[str]:
         result: list[str] = []
+        seen_pointers: set[str] = set()
         for obje in children(node, "OBJE"):
+            pointer_target = obje.pointer()
+            if pointer_target is not None:
+                if pointer_target in seen_pointers:
+                    continue
+                seen_pointers.add(pointer_target)
             key = self.media_from_obje(obje, parent_key)
             if key is not None:
                 result.append(key)
@@ -766,28 +1074,69 @@ class _GedcomMapper:
                 author = child(sour, "AUTH")
                 publ = child(sour, "PUBL")
                 abbr = child(sour, "ABBR")
-                self.add(
-                    CanonicalRecord(
-                        key=source_key,
-                        object_type="source",
-                        data={
-                            "title": title.value.strip() if title else "",
-                            "author": author.value.strip() if author else "",
-                            "pubinfo": publ.value.strip() if publ else "",
-                            "abbrev": abbr.value.strip() if abbr else "",
-                            "private": self._private(sour),
-                            "reporef_list": [],
-                            "note_list": [],
-                            "media_list": [],
-                            "attribute_list": [],
-                            "tag_list": [],
-                        },
-                        refs={
-                            "note_list": self.note_refs(sour, source_key),
-                            "media_list": self.media_refs(sour, source_key),
-                        },
-                    )
+                source_record = CanonicalRecord(
+                    key=source_key,
+                    object_type="source",
+                    data={
+                        "title": title.value.strip() if title else "",
+                        "author": author.value.strip() if author else "",
+                        "pubinfo": publ.value.strip() if publ else "",
+                        "abbrev": abbr.value.strip() if abbr else "",
+                        "private": self._private(sour),
+                        "reporef_list": [],
+                        "note_list": [],
+                        "media_list": [],
+                        "attribute_list": [],
+                        "tag_list": [],
+                    },
+                    refs={
+                        "note_list": self.note_refs(sour, source_key),
+                        "media_list": self.media_refs(sour, source_key),
+                    },
                 )
+                self._preserve_children(
+                    source_record,
+                    sour,
+                    {
+                        "TITL",
+                        "AUTH",
+                        "PUBL",
+                        "ABBR",
+                        "PAGE",
+                        "QUAY",
+                        "DATA",
+                        "NOTE",
+                        "SNOTE",
+                        "OBJE",
+                        "RESN",
+                        "_PRIV",
+                        "REFN",
+                        "RIN",
+                        "_UID",
+                        "UID",
+                        "EXID",
+                        *_IGNORED_RECORD_TAGS,
+                    },
+                    source_key,
+                    "source",
+                )
+                if title is not None:
+                    self._preserve_child_translations(
+                        source_record, title, source_key, "Source title"
+                    )
+                if author is not None:
+                    self._preserve_child_translations(
+                        source_record, author, source_key, "Source author"
+                    )
+                if publ is not None:
+                    self._preserve_child_translations(
+                        source_record, publ, source_key, "Source publication"
+                    )
+                if abbr is not None:
+                    self._preserve_child_translations(
+                        source_record, abbr, source_key, "Source abbreviation"
+                    )
+                self.add(source_record)
             if source_key is None:
                 continue
             page = child(sour, "PAGE")
@@ -811,7 +1160,9 @@ class _GedcomMapper:
                 data={
                     "page": page.value.strip() if page else "",
                     "confidence": confidence,
-                    "date": canonical_date(date_node.value) if date_node else None,
+                    "date": self._date_from_node(date_node, citation_key)
+                    if date_node
+                    else None,
                     "private": private,
                     "note_list": [],
                     "media_list": [],
@@ -824,6 +1175,50 @@ class _GedcomMapper:
                     "media_list": self.media_refs(sour, citation_key),
                 },
             )
+            self._preserve_children(
+                citation,
+                sour,
+                {
+                    "PAGE",
+                    "QUAY",
+                    "DATE",
+                    "DATA",
+                    "TITL",
+                    "AUTH",
+                    "PUBL",
+                    "ABBR",
+                    "REPO",
+                    "NOTE",
+                    "SNOTE",
+                    "OBJE",
+                    "RESN",
+                    "_PRIV",
+                },
+                citation_key,
+                "citation",
+            )
+            if date_node is not None:
+                self._preserve_children(
+                    citation,
+                    date_node,
+                    {"PHRASE", "TIME"},
+                    citation_key,
+                    "citation DATE",
+                )
+            if data_node is not None:
+                citation.refs["note_list"].extend(
+                    self.note_refs(data_node, citation_key)
+                )
+                citation.refs["media_list"].extend(
+                    self.media_refs(data_node, citation_key)
+                )
+                self._preserve_children(
+                    citation,
+                    data_node,
+                    {"DATE", "NOTE", "SNOTE", "OBJE"},
+                    citation_key,
+                    "citation DATA",
+                )
             self.add(citation)
             result.append(citation_key)
         return result
@@ -847,10 +1242,39 @@ class _GedcomMapper:
             suffix += 1
             key = f"place:{digest}-{suffix}"
         private = self._private(plac)
+        attributes: list[dict[str, Any]] = []
+        for item in plac.children:
+            if item.tag in {"FORM", "MAP", "NOTE", "SNOTE", "SOUR", "_PRIV", "RESN"}:
+                if item.tag in {"FORM", "MAP"}:
+                    for sub in item.children:
+                        if item.tag == "MAP" and sub.tag in {"LATI", "LONG"}:
+                            continue
+                        attributes.append(
+                            self._attribute(
+                                sub.tag,
+                                self._structure_text(sub),
+                                private=self._private(sub),
+                            )
+                        )
+                        self.warn(
+                            f"Preserved unhandled place {item.tag} child {sub.tag}",
+                            sub,
+                            key,
+                        )
+                continue
+            attributes.append(
+                self._attribute(
+                    item.tag,
+                    self._structure_text(item),
+                    private=self._private(item),
+                )
+            )
+            self.warn(f"Preserved unknown place tag {item.tag}", item, key)
         place_record = CanonicalRecord(
             key=key,
             object_type="place",
             private=private,
+            identifiers=self._identifiers_from_node(plac),
             data={
                 "name": {"_class": "PlaceName", "value": parsed.name},
                 "title": parsed.name,
@@ -868,6 +1292,7 @@ class _GedcomMapper:
                 "citation_list": [],
                 "note_list": [],
                 "tag_list": [],
+                "attribute_list": attributes,
             },
             refs={
                 "citation_list": self.citation_refs(plac, key),
@@ -912,7 +1337,7 @@ class _GedcomMapper:
             private=private,
             data={
                 "type": {"_class": "EventType", "string": event_type},
-                "date": canonical_date(date_node.value) if date_node else None,
+                "date": self._date_from_node(date_node, key) if date_node else None,
                 "description": description,
                 "private": private,
                 "attribute_list": [],
@@ -952,6 +1377,13 @@ class _GedcomMapper:
             if item.tag in _EVENT_ATTRIBUTE_TAGS:
                 if item.tag == "ADDR":
                     value = self._address_text(item)
+                    self._preserve_children(
+                        event,
+                        item,
+                        {"ADR1", "ADR2", "CITY", "STAE", "CTRY", "POST", "PHON"},
+                        key,
+                        "event ADDR",
+                    )
                 else:
                     value = item.value.strip()
                 if value:
@@ -966,9 +1398,29 @@ class _GedcomMapper:
                     )
                 continue
             event.data["attribute_list"].append(
-                self._attribute(item.tag, item.value, private=self._private(item))
+                self._attribute(
+                    item.tag,
+                    self._structure_text(item),
+                    private=self._private(item),
+                )
             )
             self.warn(f"Preserved unknown event tag {item.tag}", item, key)
+        if date_node is not None:
+            self._preserve_children(
+                event,
+                date_node,
+                {"PHRASE", "TIME"},
+                key,
+                "event DATE",
+            )
+        if type_node is not None:
+            self._preserve_children(
+                event,
+                type_node,
+                set(),
+                key,
+                "event TYPE",
+            )
         self.add(event)
         return key
 
@@ -1036,7 +1488,8 @@ class _GedcomMapper:
     def _urls(self, node: GedcomNode) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for tag, url_type in (("EMAIL", "E-mail"), ("WWW", "Web"), ("PHON", "Phone")):
-            for item in children(node, tag):
+            items = [node] if node.tag == tag else children(node, tag)
+            for item in items:
                 if item.value.strip():
                     result.append(
                         {
@@ -1081,16 +1534,7 @@ class _GedcomMapper:
         xref = node.xref or ""
         key = self.keys_by_xref.get(xref, _record_key("person", xref))
         private = self._private(node)
-        identifiers = IdentifierSet(gramps_id=None)
-        for tag, kind in (
-            ("REFN", "refn"),
-            ("RIN", "rin"),
-            ("_UID", "uid"),
-            ("AFN", "afn"),
-            ("RFN", "rfn"),
-        ):
-            for item in children(node, tag):
-                identifiers.add(kind, item.value)
+        identifiers = self._identifiers_from_node(node)
         name_nodes = children(node, "NAME")
         primary_name = (
             self._name_from_node(name_nodes[0])
@@ -1186,18 +1630,36 @@ class _GedcomMapper:
                     self.warn(f"Invalid FAMS value {item.value}", item, key)
             elif item.tag == "ADDR":
                 record.data["address_list"].append(self._address(item))
+                self._preserve_children(
+                    record,
+                    item,
+                    {"ADR1", "ADR2", "CITY", "STAE", "CTRY", "POST", "PHON"},
+                    key,
+                    "person ADDR",
+                )
             elif item.tag in {"PHON", "EMAIL", "WWW"}:
                 record.data["urls"].extend(self._urls(item))
             elif item.tag == "ASSO":
                 target = self.resolve_pointer(item, "person", key)
                 rela = child(item, "RELA")
-                rel = rela.value.strip() if rela is not None else "Associate"
+                role = child(item, "ROLE")
+                if rela is not None:
+                    rel = rela.value.strip()
+                elif role is not None:
+                    role_phrase = child(role, "PHRASE")
+                    rel = (
+                        role_phrase.value.strip()
+                        if role_phrase is not None and role_phrase.value.strip()
+                        else role.value.strip()
+                    )
+                else:
+                    rel = "Associate"
                 if target is not None:
                     record.refs["person_ref_list"].append(target)
                     record.data["person_ref_list"].append(
                         {"_class": "PersonRef", "rel": rel}
                     )
-                else:
+                elif item.pointer() is None:
                     record.data["attribute_list"].append(
                         self._attribute("ASSO", item.value)
                     )
@@ -1208,7 +1670,7 @@ class _GedcomMapper:
                     record.data["person_ref_list"].append(
                         {"_class": "PersonRef", "rel": "Alias"}
                     )
-                elif item.value.strip():
+                elif item.pointer() is None and item.value.strip():
                     alt = canonical_name(item.value)
                     alt["type"] = "Also Known As"
                     record.data["alternate_names"].append(alt)
@@ -1220,13 +1682,50 @@ class _GedcomMapper:
                     record.data["person_ref_list"].append(
                         {"_class": "PersonRef", "rel": rel}
                     )
-                else:
+                elif item.pointer() is None:
                     record.data["attribute_list"].append(
                         self._attribute(item.tag, item.value)
                     )
             elif item.tag in _LDS_TYPES:
                 continue
-            elif item.tag in {"NOTE", "SOUR", "OBJE"}:
+            elif item.tag in {"NOTE", "SNOTE", "SOUR", "OBJE"}:
+                continue
+            elif item.tag == "NAME":
+                for sub in item.children:
+                    if sub.tag in {"TRAN", "LANG"}:
+                        record.data["attribute_list"].append(
+                            self._attribute(
+                                sub.tag,
+                                self._structure_text(sub),
+                                private=self._private(sub),
+                            )
+                        )
+                        self.warn(
+                            f"Name {sub.tag} preserved as GEDCOM:{sub.tag}",
+                            sub,
+                            key,
+                        )
+                self._preserve_children(
+                    record,
+                    item,
+                    {
+                        "NPFX",
+                        "GIVN",
+                        "NICK",
+                        "SPFX",
+                        "SURN",
+                        "NSFX",
+                        "TYPE",
+                        "FONE",
+                        "ROMN",
+                        "TRAN",
+                        "LANG",
+                        "_PRIV",
+                        "RESN",
+                    },
+                    key,
+                    "name",
+                )
                 continue
             elif item.tag in {
                 "NAME",
@@ -1236,9 +1735,12 @@ class _GedcomMapper:
                 "REFN",
                 "RIN",
                 "_UID",
+                "UID",
+                "EXID",
                 "AFN",
                 "RFN",
                 "SUBM",
+                "SNOTE",
                 *_IGNORED_RECORD_TAGS,
             }:
                 # NAME and SEX are mapped above to primary/alternate names
@@ -1246,7 +1748,11 @@ class _GedcomMapper:
                 continue
             else:
                 record.data["attribute_list"].append(
-                    self._attribute(item.tag, item.value, private=self._private(item))
+                    self._attribute(
+                        item.tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
                 )
                 self.warn(f"Preserved unknown person tag {item.tag}", item, key)
         record.refs["citation_list"] = self.citation_refs(node, key)
@@ -1290,11 +1796,13 @@ class _GedcomMapper:
         xref = node.xref or ""
         key = self.keys_by_xref.get(xref, _record_key("family", xref))
         private = self._private(node)
+        identifiers = self._identifiers_from_node(node)
         record = CanonicalRecord(
             key=key,
             object_type="family",
             xref=xref,
             private=private,
+            identifiers=identifiers,
             data={
                 "type": {"_class": "FamilyType", "string": "Unknown"},
                 "private": private,
@@ -1351,15 +1859,28 @@ class _GedcomMapper:
                 record.data["event_ref_list"].append(
                     {"_class": "EventRef", "role": "Family"}
                 )
-            elif item.tag in {"NOTE", "SOUR", "OBJE"}:
+            elif item.tag in {"NOTE", "SNOTE", "SOUR", "OBJE"}:
                 continue
-            elif item.tag in {"RESN", "_PRIV", "REFN", "RIN", "_UID", "SUBM"}:
+            elif item.tag in {
+                "RESN",
+                "_PRIV",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "EXID",
+                "SUBM",
+            }:
                 continue
             elif item.tag in _IGNORED_RECORD_TAGS:
                 continue
             else:
                 record.data["attribute_list"].append(
-                    self._attribute(item.tag, item.value, private=self._private(item))
+                    self._attribute(
+                        item.tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
                 )
                 self.warn(f"Preserved unknown family tag {item.tag}", item, key)
         record.refs["citation_list"] = self.citation_refs(node, key)
@@ -1371,11 +1892,13 @@ class _GedcomMapper:
         xref = node.xref or ""
         key = self.keys_by_xref.get(xref, _record_key("source", xref))
         private = self._private(node)
+        identifiers = self._identifiers_from_node(node)
         record = CanonicalRecord(
             key=key,
             object_type="source",
             xref=xref,
             private=private,
+            identifiers=identifiers,
             data={
                 "title": "",
                 "author": "",
@@ -1397,12 +1920,20 @@ class _GedcomMapper:
         for item in node.children:
             if item.tag == "TITL":
                 record.data["title"] = item.value.strip()
+                self._preserve_child_translations(record, item, key, "Source title")
             elif item.tag == "AUTH":
                 record.data["author"] = item.value.strip()
+                self._preserve_child_translations(record, item, key, "Source author")
             elif item.tag == "PUBL":
                 record.data["pubinfo"] = item.value.strip()
+                self._preserve_child_translations(
+                    record, item, key, "Source publication"
+                )
             elif item.tag == "ABBR":
                 record.data["abbrev"] = item.value.strip()
+                self._preserve_child_translations(
+                    record, item, key, "Source abbreviation"
+                )
             elif item.tag == "REPO":
                 target = self.resolve_pointer(item, "repository", key)
                 caln = child(item, "CALN")
@@ -1413,17 +1944,32 @@ class _GedcomMapper:
                 if target is not None:
                     record.refs["reporef_list"].append(target)
                     record.data["reporef_list"].append(entry)
-                else:
+                elif item.pointer() is None:
                     self.warn(f"Undefined REPO pointer {item.value}", item, key)
-            elif item.tag in {"NOTE", "OBJE"}:
+                self._preserve_children(
+                    record, item, {"CALN"}, key, "source REPO"
+                )
+            elif item.tag in {"NOTE", "SNOTE", "OBJE"}:
                 continue
-            elif item.tag in {"RESN", "_PRIV", "REFN", "RIN", "_UID"}:
+            elif item.tag in {
+                "RESN",
+                "_PRIV",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "EXID",
+            }:
                 continue
             elif item.tag in _IGNORED_RECORD_TAGS:
                 continue
             else:
                 record.data["attribute_list"].append(
-                    self._attribute(item.tag, item.value, private=self._private(item))
+                    self._attribute(
+                        item.tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
                 )
                 self.warn(f"Preserved unknown source tag {item.tag}", item, key)
         record.refs["note_list"] = self.note_refs(node, key)
@@ -1434,12 +1980,50 @@ class _GedcomMapper:
         xref = node.xref or ""
         key = self.keys_by_xref.get(xref, _record_key("note", xref))
         private = self._private(node)
+        attributes: list[dict[str, Any]] = []
+        for item in node.children:
+            if item.tag in {"MIME", "LANG", "TRAN"}:
+                attributes.append(
+                    self._attribute(
+                        item.tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
+                )
+                self.warn(
+                    f"Note {item.tag} preserved as GEDCOM:{item.tag}",
+                    item,
+                    key,
+                )
+            elif item.tag in {"NOTE", "SNOTE", "SOUR"}:
+                continue
+            elif item.tag in {
+                "RESN",
+                "_PRIV",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "EXID",
+                *_IGNORED_RECORD_TAGS,
+            }:
+                continue
+            else:
+                attributes.append(
+                    self._attribute(
+                        item.tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
+                )
+                self.warn(f"Preserved unknown note tag {item.tag}", item, key)
         self.add(
             CanonicalRecord(
                 key=key,
                 object_type="note",
                 xref=xref,
                 private=private,
+                identifiers=self._identifiers_from_node(node),
                 data={
                     "text": {
                         "_class": "StyledText",
@@ -1452,8 +2036,13 @@ class _GedcomMapper:
                     },
                     "format": 0,
                     "private": private,
+                    "attribute_list": attributes,
                 },
-                refs={"tag_list": []},
+                refs={
+                    "tag_list": [],
+                    "note_list": self.note_refs(node, key),
+                    "citation_list": self.citation_refs(node, key),
+                },
             )
         )
 
@@ -1462,25 +2051,88 @@ class _GedcomMapper:
         key = self.keys_by_xref.get(xref, _record_key("media", xref))
         private = self._private(node)
         file_node = child(node, "FILE")
-        form_node = (
-            child(file_node, "FORM") if file_node is not None else None
-        ) or child(node, "FORM")
-        title_node = (
-            child(file_node, "TITL") if file_node is not None else None
-        ) or child(node, "TITL")
-        path = file_node.value.strip() if file_node is not None else node.value.strip()
-        mime = ""
-        if form_node is not None:
-            mime = mimetypes.guess_type(
-                f"file.{form_node.value.strip().lower()}"
-            )[0] or ""
-        if not mime:
-            mime = mimetypes.guess_type(path)[0] or ""
+        blob_node = child(node, "BLOB")
+        if file_node is None and blob_node is None:
+            self.warn("OBJE has no FILE; media path is empty", node, key)
+        if file_node is not None:
+            path = file_node.value
+            form_node = child(file_node, "FORM") or child(node, "FORM")
+            title_node = child(file_node, "TITL") or child(node, "TITL")
+            mime_node = child(file_node, "MIME") or child(node, "MIME")
+            crop_nodes = [*children(file_node, "CROP"), *children(node, "CROP")]
+            tran_nodes = [*children(file_node, "TRAN"), *children(node, "TRAN")]
+        else:
+            path = ""
+            form_node = child(node, "FORM")
+            title_node = child(node, "TITL")
+            mime_node = child(node, "MIME")
+            crop_nodes = children(node, "CROP")
+            tran_nodes = children(node, "TRAN")
+        form = form_node.value if form_node is not None else ""
+        mime = mime_for_media(path, form)
+        if not mime and mime_node is not None:
+            mime = mime_node.value.strip()
+        path_info = classify_media_path(path)
+        if path_info.suspicious:
+            self.warn(
+                "Media path contains control characters or traversal: "
+                f"{path_info.raw!r}",
+                node,
+                key,
+            )
+        attributes: list[dict[str, Any]] = []
+        if blob_node is not None:
+            self.warn(
+                "BLOB media content is not imported; metadata only.",
+                blob_node,
+                key,
+            )
+        for crop_node in crop_nodes:
+            attributes.append(
+                self._attribute(
+                    "CROP",
+                    self._structure_text(crop_node),
+                    private=self._private(crop_node),
+                )
+            )
+            self.warn(
+                "CROP units are not assumed; preserved as GEDCOM:CROP",
+                crop_node,
+                key,
+            )
+        for tran_node in tran_nodes:
+            attributes.append(
+                self._attribute(
+                    "TRAN",
+                    self._structure_text(tran_node),
+                    private=self._private(tran_node),
+                )
+            )
+            self.warn(
+                "Media translation preserved as GEDCOM:TRAN",
+                tran_node,
+                key,
+            )
+        record_warnings = []
+        if not self.options.media_files:
+            record_warnings.append(
+                "Media file contents are not imported; metadata only."
+            )
+        if blob_node is not None:
+            record_warnings.append(
+                "BLOB media content is not imported; metadata only."
+            )
+        note_refs = self.note_refs(node, key)
+        citation_refs = self.citation_refs(node, key)
+        if file_node is not None:
+            note_refs.extend(self.note_refs(file_node, key))
+            citation_refs.extend(self.citation_refs(file_node, key))
         record = CanonicalRecord(
             key=key,
             object_type="media",
             xref=xref,
             private=private,
+            identifiers=self._identifiers_from_node(node),
             data={
                 "desc": title_node.value.strip()
                 if title_node is not None
@@ -1489,19 +2141,51 @@ class _GedcomMapper:
                 "mime": mime,
                 "checksum": "",
                 "private": private,
-                "attribute_list": [],
+                "attribute_list": attributes,
                 "note_list": [],
                 "citation_list": [],
                 "tag_list": [],
             },
             refs={
-                "note_list": self.note_refs(node, key),
-                "citation_list": self.citation_refs(node, key),
+                "note_list": note_refs,
+                "citation_list": citation_refs,
             },
-            warnings=[]
-            if self.options.media_files
-            else ["Media file contents are not imported; metadata only."],
+            warnings=record_warnings,
         )
+        self._preserve_children(
+            record,
+            node,
+            {
+                "FILE",
+                "FORM",
+                "TITL",
+                "BLOB",
+                "MIME",
+                "CROP",
+                "TRAN",
+                "NOTE",
+                "SNOTE",
+                "SOUR",
+                "RESN",
+                "_PRIV",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "EXID",
+                *_IGNORED_RECORD_TAGS,
+            },
+            key,
+            "media",
+        )
+        if file_node is not None:
+            self._preserve_children(
+                record,
+                file_node,
+                {"FORM", "TITL", "MIME", "CROP", "TRAN", "NOTE", "SNOTE", "SOUR"},
+                key,
+                "media FILE",
+            )
         self.add(record)
 
     def map_repository(self, node: GedcomNode) -> None:
@@ -1515,6 +2199,7 @@ class _GedcomMapper:
             object_type="repository",
             xref=xref,
             private=private,
+            identifiers=self._identifiers_from_node(node),
             data={
                 "name": name_node.value.strip() if name_node else "",
                 "type": {
@@ -1534,15 +2219,34 @@ class _GedcomMapper:
         for item in node.children:
             if item.tag == "ADDR":
                 record.data["address_list"].append(self._address(item))
+                self._preserve_children(
+                    record,
+                    item,
+                    {"ADR1", "ADR2", "CITY", "STAE", "CTRY", "POST", "PHON"},
+                    key,
+                    "repository ADDR",
+                )
             elif item.tag in {"PHON", "EMAIL", "WWW"}:
                 record.data["urls"].extend(self._urls(item))
-            elif item.tag in {"NAME", "TYPE", "NOTE"}:
+            elif item.tag in {"NAME", "TYPE", "NOTE", "SNOTE"}:
                 continue
-            elif item.tag in {"RESN", "_PRIV"} or item.tag in _IGNORED_RECORD_TAGS:
+            elif item.tag in {
+                "RESN",
+                "_PRIV",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "EXID",
+            } or item.tag in _IGNORED_RECORD_TAGS:
                 continue
             else:
                 record.data.setdefault("attribute_list", []).append(
-                    self._attribute(item.tag, item.value, private=self._private(item))
+                    self._attribute(
+                        item.tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
                 )
                 self.warn(f"Preserved unknown repository tag {item.tag}", item, key)
         record.refs["note_list"] = self.note_refs(node, key)
@@ -1557,7 +2261,7 @@ class _GedcomMapper:
                 self.map_family(node)
             elif node.tag == "SOUR":
                 self.map_source(node)
-            elif node.tag == "NOTE":
+            elif node.tag in {"NOTE", "SNOTE"}:
                 self.map_note(node)
             elif node.tag == "OBJE":
                 self.map_media(node)
@@ -1704,6 +2408,13 @@ def from_gramps_objects(
                 }.get(attribute_type)
                 if kind is not None:
                     identifiers.add(kind, str(attribute.get("value") or ""))
+                elif attribute_type == "EXID":
+                    identifiers.add_exid(str(attribute.get("value") or ""))
+                elif attribute_type.startswith("EXID:"):
+                    identifiers.add_exid(
+                        str(attribute.get("value") or ""),
+                        attribute_type.split(":", 1)[1],
+                    )
             record = CanonicalRecord(
                 key=key,
                 object_type=object_type,
@@ -1943,6 +2654,56 @@ def _normalize_data_for_payload(object_type: str, data: dict[str, Any]) -> dict[
     return result
 
 
+def _identifier_attributes(record: CanonicalRecord) -> list[dict[str, Any]]:
+    """Represent canonical identifiers as Gramps attributes on write."""
+
+    existing = {
+        (
+            type_string(attribute.get("type")).strip().upper(),
+            str(attribute.get("value") or ""),
+        )
+        for attribute in record.data.get("attribute_list") or []
+        if isinstance(attribute, dict)
+    }
+    result: list[dict[str, Any]] = []
+
+    def add(attribute_type: str, value: str) -> None:
+        value = value.strip()
+        if not value:
+            return
+        keys = {(attribute_type.upper(), value)}
+        if attribute_type == "UID":
+            keys.add(("_UID", value))
+        if existing & keys:
+            return
+        existing.update(keys)
+        result.append(
+            {
+                "_class": "Attribute",
+                "type": attribute_type,
+                "value": value,
+            }
+        )
+
+    for attribute_type, values in (
+        ("REFN", record.identifiers.refn),
+        ("RIN", record.identifiers.rin),
+        ("UID", record.identifiers.uid),
+        ("AFN", record.identifiers.afn),
+        ("RFN", record.identifiers.rfn),
+    ):
+        for value in values:
+            add(attribute_type, value)
+    for index, value in enumerate(record.identifiers.exid):
+        type_ = (
+            record.identifiers.exid_types[index]
+            if index < len(record.identifiers.exid_types)
+            else ""
+        )
+        add(f"EXID:{type_}" if type_ else "EXID", value)
+    return result
+
+
 def build_gramps_payload(
     record: CanonicalRecord,
     *,
@@ -1953,6 +2714,12 @@ def build_gramps_payload(
 
     handle_map = handle_map or {}
     payload = _normalize_data_for_payload(record.object_type, record.data)
+    identifier_attributes = _identifier_attributes(record)
+    if identifier_attributes:
+        attributes = payload.get("attribute_list")
+        if not isinstance(attributes, list):
+            attributes = []
+        payload["attribute_list"] = [*attributes, *identifier_attributes]
     payload["_class"] = CLASS_NAMES[record.object_type]
     handle = handle_map.get(record.key) or record.handle
     if handle:

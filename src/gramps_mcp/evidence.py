@@ -3,13 +3,15 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date as date_class, datetime, timezone
-from typing import Annotated, Any, Iterable, Literal
+from functools import wraps
+from typing import Annotated, Any, Iterable, Literal, Sequence
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from .privacy import current_privacy_cache, privacy_cache_scope
 from .research_log import MARKER, parse_entry
 from .shared import OBJECT_PATHS, Handle, client
 
@@ -88,6 +90,234 @@ def _chunks(values: list[Any], size: int = BATCH_SIZE) -> Iterable[list[Any]]:
         yield values[index : index + size]
 
 
+def _is_thin_record(record: dict[str, Any]) -> bool:
+    """Return whether a list row is only an identity/privacy projection."""
+
+    return set(record).issubset({"handle", "gramps_id", "private", "_class"})
+
+
+def _budget_spend(budget: Any | None, amount: int = 1) -> bool:
+    """Spend privacy lookup budget when one is attached."""
+
+    return budget is None or bool(budget.spend(amount))
+
+
+async def _budgeted_await(budget: Any | None, awaitable: Any) -> Any:
+    """Await an evidence fetch within the privacy deadline."""
+
+    if budget is None:
+        return await awaitable
+    from .privacy_mode import _await_with_budget
+
+    return await _await_with_budget(budget, awaitable)
+
+
+class FetchBatcher:
+    """Batch object reads for one evidence/privacy operation.
+
+    List endpoints are queried with ``handles=`` in chunks of 100. Handles
+    absent from a list response are retried with individual GETs through
+    ``get_many_json`` (which deduplicates them), and successful records are
+    memoized for the lifetime of the batcher so overlapping bundles do not
+    refetch the same object.
+    """
+
+    def __init__(
+        self,
+        ctx: Context,
+        *,
+        use_cache: bool = True,
+        budget: Any | None = None,
+    ) -> None:
+        self.ctx = ctx
+        self.use_cache = use_cache
+        self.budget = budget
+        self.raw: dict[str, dict[str, dict[str, Any]]] = {}
+        self._keyed: dict[tuple[str, tuple[str, ...]], dict[str, dict[str, Any]]] = {}
+        self._missing: dict[tuple[str, tuple[str, ...]], set[str]] = {}
+        self._shared = current_privacy_cache()
+
+    def records(self, object_type: str) -> dict[str, dict[str, Any]]:
+        return self.raw.setdefault(object_type, {})
+
+    async def fetch(
+        self,
+        object_type: str,
+        handles: Iterable[Any],
+        cap: int,
+        *,
+        keys: Sequence[str] | None = None,
+    ) -> tuple[list[dict[str, Any]], bool, list[str]]:
+        """Return records, truncation/incompleteness, and missing handles."""
+
+        ordered = _dedupe(
+            handle for handle in handles if isinstance(handle, str) and handle
+        )
+        truncated = len(ordered) > cap
+        requested = ordered[:cap]
+        key_tuple = tuple(keys or ())
+        cache_key = (object_type, key_tuple)
+        cache = (
+            self.records(object_type)
+            if not key_tuple
+            else self._keyed.setdefault(cache_key, {})
+        )
+        shared = self._shared
+        shared_records = (
+            shared.records.setdefault(object_type, {})
+            if shared is not None and not key_tuple
+            else None
+        )
+        if shared_records is not None:
+            for handle in requested:
+                if handle in shared_records and handle not in cache:
+                    cache[handle] = shared_records[handle]
+        known_missing = self._missing.setdefault(cache_key, set())
+        if shared is not None and not key_tuple:
+            known_missing.update(shared.missing_records.get(object_type, set()))
+        pending = [
+            handle
+            for handle in requested
+            if handle not in cache and handle not in known_missing
+        ]
+        for chunk in _chunks(pending, 100):
+            if not _budget_spend(self.budget):
+                truncated = True
+                break
+            await self._fetch_chunk(object_type, chunk, key_tuple, cache)
+            known_missing.update(handle for handle in chunk if handle not in cache)
+        if shared_records is not None and shared is not None:
+            for handle in requested:
+                if handle in cache:
+                    shared_records[handle] = cache[handle]
+            shared.missing_records.setdefault(object_type, set()).update(known_missing)
+        items = [cache[handle] for handle in requested if handle in cache]
+        missing = [handle for handle in requested if handle not in cache]
+        return items, truncated or bool(missing), missing
+
+    async def _fetch_chunk(
+        self,
+        object_type: str,
+        chunk: list[str],
+        keys: tuple[str, ...],
+        cache: dict[str, dict[str, Any]],
+    ) -> None:
+        if not chunk:
+            return
+        params: dict[str, Any] = {
+            "handles": ",".join(chunk),
+            "page": 1,
+            "pagesize": len(chunk),
+            "strip": "true",
+        }
+        if keys:
+            params["keys"] = ",".join(keys)
+        batch: list[Any] | None = None
+        try:
+            try:
+                payload = await _budgeted_await(
+                    self.budget,
+                    client(self.ctx).get_list(
+                        f"/api/{OBJECT_PATHS[object_type]}/",
+                        params=params,
+                        use_cache=self.use_cache,
+                    ),
+                )
+            except TypeError:
+                payload = await _budgeted_await(
+                    self.budget,
+                    client(self.ctx).get_list(
+                        f"/api/{OBJECT_PATHS[object_type]}/",
+                        params=params,
+                    ),
+                )
+            raw_items = payload.get("items")
+            batch = raw_items if isinstance(raw_items, list) else []
+        except Exception:
+            batch = None
+        returned: set[str] = set()
+        if batch is not None:
+            for item in batch:
+                if not isinstance(item, dict):
+                    continue
+                handle = item.get("handle")
+                if isinstance(handle, str) and handle:
+                    if not keys and _is_thin_record(item):
+                        # Some API-compatible servers return only the
+                        # requested handle/private projection for list calls
+                        # even when no ``keys`` were requested. Treat those
+                        # as absent so the full record is fetched directly.
+                        continue
+                    cache[handle] = item
+                    returned.add(handle)
+        absent = [handle for handle in chunk if handle not in returned]
+        if not absent:
+            return
+        requests = [
+            (
+                f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}",
+                {
+                    "strip": "true",
+                    **({"keys": ",".join(keys)} if keys else {}),
+                },
+            )
+            for handle in absent
+        ]
+        results: list[Any] = []
+        if not _budget_spend(self.budget, len(absent)):
+            return
+        if hasattr(client(self.ctx), "get_many_json"):
+            try:
+                try:
+                    results = await _budgeted_await(
+                        self.budget,
+                        client(self.ctx).get_many_json(
+                            requests, use_cache=self.use_cache
+                        ),
+                    )
+                except TypeError:
+                    results = await _budgeted_await(
+                        self.budget,
+                        client(self.ctx).get_many_json(requests),
+                    )
+            except Exception:
+                results = []
+        else:  # pragma: no cover - compatibility with minimal test doubles
+            for path, request_params in requests:
+                if not _budget_spend(self.budget):
+                    break
+                try:
+                    try:
+                        data = await _budgeted_await(
+                            self.budget,
+                            client(self.ctx).get_json(
+                                path,
+                                params=request_params,
+                                use_cache=self.use_cache,
+                            ),
+                        )
+                    except TypeError:
+                        data = await _budgeted_await(
+                            self.budget,
+                            client(self.ctx).get_json(
+                                path, params=request_params
+                            ),
+                        )
+                    results.append(type("Result", (), {"ok": True, "data": data})())
+                except Exception:
+                    results.append(type("Result", (), {"ok": False, "data": None})())
+        for handle, result in zip(absent, results):
+            if not getattr(result, "ok", False):
+                continue
+            item = getattr(result, "data", None)
+            if isinstance(item, dict):
+                cache[handle] = item
+
+    def merge_raw(self, target: dict[str, dict[str, dict[str, Any]]]) -> None:
+        for object_type, records in self.raw.items():
+            target.setdefault(object_type, {}).update(records)
+
+
 def _is_latin_combining_mark(char: str) -> bool:
     codepoint = ord(char)
     return (
@@ -124,9 +354,9 @@ def _norm(value: Any) -> str:
             continue
         if char.isalnum():
             chars.append(char)
-            latin_base = (
-                char.isascii() and char.isalpha()
-            ) or unicodedata.name(char, "").startswith("LATIN")
+            latin_base = (char.isascii() and char.isalpha()) or unicodedata.name(
+                char, ""
+            ).startswith("LATIN")
         else:
             chars.append(" ")
             latin_base = False
@@ -296,13 +526,7 @@ def _julian_to_ordinal(year: int, month: int, day: int) -> int | None:
         a = (14 - month) // 12
         y = year + 4800 - a
         m = month + 12 * a - 3
-        jdn = (
-            day
-            + (153 * m + 2) // 5
-            + 365 * y
-            + y // 4
-            - 32083
-        )
+        jdn = day + (153 * m + 2) // 5 + 365 * y + y // 4 - 32083
         # JDN to Gregorian calendar conversion.
         a = jdn + 32044
         b = (4 * a + 3) // 146097
@@ -318,9 +542,7 @@ def _julian_to_ordinal(year: int, month: int, day: int) -> int | None:
         return None
 
 
-def _calendar_to_ordinal(
-    year: int, month: int, day: int, calendar: int
-) -> int | None:
+def _calendar_to_ordinal(year: int, month: int, day: int, calendar: int) -> int | None:
     if year < 1 or year > 9999:
         return None
     if calendar == CALENDAR_GREGORIAN:
@@ -433,13 +655,9 @@ def _parse_text_component(value: str) -> tuple[int, int, int] | None:
         tokens = tokens[1:]
     if len(tokens) == 2:
         if tokens[0] in _MONTH_NAMES and re.fullmatch(r"\d{4}", tokens[1]):
-            return _validated_component(
-                0, _MONTH_NAMES[tokens[0]], int(tokens[1])
-            )
+            return _validated_component(0, _MONTH_NAMES[tokens[0]], int(tokens[1]))
         if tokens[1] in _MONTH_NAMES and re.fullmatch(r"\d{4}", tokens[0]):
-            return _validated_component(
-                0, _MONTH_NAMES[tokens[1]], int(tokens[0])
-            )
+            return _validated_component(0, _MONTH_NAMES[tokens[1]], int(tokens[0]))
         return None
     if len(tokens) == 3:
         if tokens[1] in _MONTH_NAMES:
@@ -509,9 +727,7 @@ _ABOUT_RE = re.compile(
 _BEFORE_RE = re.compile(
     r"^\s*(before|bef|prior(?:\s+to)?)\b\.?\s+(.+?)\s*$", re.IGNORECASE
 )
-_AFTER_RE = re.compile(
-    r"^\s*(after|aft)\b\.?\s+(.+?)\s*$", re.IGNORECASE
-)
+_AFTER_RE = re.compile(r"^\s*(after|aft)\b\.?\s+(.+?)\s*$", re.IGNORECASE)
 _YEAR_RANGE_RE = re.compile(r"^\s*(\d{4})\s*[-–/]\s*(\d{4})\s*$")
 
 
@@ -591,9 +807,7 @@ def _parse_text_date(value: Any) -> dict[str, Any] | None:
 
     modifier = DATE_MOD_NONE
     modifier_match = (
-        _ABOUT_RE.match(raw)
-        or _BEFORE_RE.match(raw)
-        or _AFTER_RE.match(raw)
+        _ABOUT_RE.match(raw) or _BEFORE_RE.match(raw) or _AFTER_RE.match(raw)
     )
     if modifier_match is not None:
         keyword = modifier_match.group(1).casefold()
@@ -622,9 +836,7 @@ def _parse_text_date(value: Any) -> dict[str, Any] | None:
     component = _parse_text_component(raw)
     if component is None:
         return None
-    return _text_date_dict(
-        component, modifier=modifier, quality=quality, text=original
-    )
+    return _text_date_dict(component, modifier=modifier, quality=quality, text=original)
 
 
 def _date_interval(date: dict[str, Any] | None) -> tuple[int, int] | None:
@@ -894,10 +1106,7 @@ def _places_same(
             and left_long is not None
             and right_lat is not None
             and right_long is not None
-            and (
-                abs(left_lat - right_lat) > 1e-6
-                or abs(left_long - right_long) > 1e-6
-            )
+            and (abs(left_lat - right_lat) > 1e-6 or abs(left_long - right_long) > 1e-6)
         ):
             return False
         return None
@@ -916,18 +1125,30 @@ def _places_same(
 
     left_tokens = left_norm.split()
     right_tokens = right_norm.split()
-    if left_tokens == right_tokens[: len(left_tokens)] or right_tokens == left_tokens[
-        : len(right_tokens)
-    ]:
+    if (
+        left_tokens == right_tokens[: len(left_tokens)]
+        or right_tokens == left_tokens[: len(right_tokens)]
+    ):
         return True
     return False
 
 
 async def _fetch_one(
-    ctx: Context, object_type: str, handle: str
+    ctx: Context,
+    object_type: str,
+    handle: str,
+    *,
+    budget: Any | None = None,
 ) -> dict[str, Any]:
+    if not _budget_spend(budget):
+        raise ToolError(
+            f"Privacy lookup budget exhausted before reading {object_type}."
+        )
     path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
-    payload = await client(ctx).get_json(path, params={"strip": "true"})
+    payload = await _budgeted_await(
+        budget,
+        client(ctx).get_json(path, params={"strip": "true"}),
+    )
     if not isinstance(payload, dict):
         raise ToolError(f"Could not read {object_type} {handle}")
     return payload
@@ -947,32 +1168,155 @@ async def _fetch_many(
     distinguish a complete fetch from missing/dangling references.
     """
 
-    ordered = _dedupe(
-        handle for handle in handles if isinstance(handle, str) and handle
+    return await FetchBatcher(ctx).fetch(object_type, handles, cap)
+
+
+def _nested_handles(value: Any, field_name: str) -> list[str]:
+    """Collect string handles stored under ``field_name`` recursively."""
+
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == field_name:
+                entries = item if isinstance(item, list) else [item]
+                found.extend(
+                    entry for entry in entries if isinstance(entry, str) and entry
+                )
+            else:
+                found.extend(_nested_handles(item, field_name))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_nested_handles(item, field_name))
+    return found
+
+
+async def prefetch_person_evidence(
+    batcher: FetchBatcher,
+    handles: Iterable[Any],
+    *,
+    include_family: bool,
+    include_notes: bool,
+    include_media: bool,
+    max_citations: int,
+    family_handles: Iterable[Any] = (),
+) -> None:
+    """Prefetch the union of person-bundle references in batched calls.
+
+    Family group sheets call this once for all members so per-member bundle
+    construction is served from the shared batcher cache instead of issuing
+    one list request per member and reference type.
+    """
+
+    people, _truncated, _missing = await batcher.fetch(
+        "person", handles, max(len(_dedupe(handles)), 1)
     )
-    truncated = len(ordered) > cap
-    requested = ordered[:cap]
-    items: list[dict[str, Any]] = []
-    for chunk in _chunks(requested):
-        payload = await client(ctx).get_list(
-            f"/api/{OBJECT_PATHS[object_type]}/",
-            params={
-                "handles": ",".join(chunk),
-                "page": 1,
-                "pagesize": len(chunk),
-                "strip": "true",
-            },
+    families: list[dict[str, Any]] = []
+    requested_families = _dedupe(
+        handle for handle in family_handles if isinstance(handle, str) and handle
+    )
+    if include_family:
+        requested_families = _dedupe(
+            [
+                *requested_families,
+                *(
+                    handle
+                    for person in people
+                    for handle in [
+                        *(person.get("family_list") or []),
+                        *(person.get("parent_family_list") or []),
+                    ]
+                    if isinstance(handle, str) and handle
+                ),
+            ]
         )
-        batch = payload.get("items")
-        if isinstance(batch, list):
-            items.extend(item for item in batch if isinstance(item, dict))
-    returned = {
-        str(item["handle"])
-        for item in items
-        if isinstance(item.get("handle"), str)
-    }
-    missing = [handle for handle in requested if handle not in returned]
-    return items, truncated or bool(missing), missing
+    if requested_families:
+        families, _family_truncated, _family_missing = await batcher.fetch(
+            "family",
+            requested_families,
+            max(len(requested_families), 1),
+        )
+
+    event_handles = _dedupe(
+        [
+            *(
+                ref
+                for person in people
+                for ref in _ref_handles(person.get("event_ref_list"))
+            ),
+            *(
+                ref
+                for family in families
+                for ref in _ref_handles(family.get("event_ref_list"))
+            ),
+        ]
+    )
+    events, _events_truncated, _events_missing = await batcher.fetch(
+        "event", event_handles, max(len(event_handles), 1)
+    )
+
+    place_handles = _dedupe(
+        [
+            *(event.get("place") for event in events if event.get("place")),
+            *(
+                lds.get("place")
+                for person in people
+                for lds in person.get("lds_ord_list") or []
+                if isinstance(lds, dict) and lds.get("place")
+            ),
+        ]
+    )
+    places, _places_truncated, _places_missing = await batcher.fetch(
+        "place", place_handles, max(len(place_handles), 1)
+    )
+
+    citation_handles = _dedupe(
+        handle
+        for record in [*people, *families, *events, *places]
+        for handle in _nested_handles(record, "citation_list")
+    )
+    citations, _citations_truncated, _citations_missing = await batcher.fetch(
+        "citation",
+        citation_handles,
+        max(min(len(citation_handles), max_citations), 1),
+    )
+    source_handles = _dedupe(
+        citation.get("source_handle")
+        for citation in citations
+        if isinstance(citation.get("source_handle"), str)
+        and citation.get("source_handle")
+    )
+    sources, _sources_truncated, _sources_missing = await batcher.fetch(
+        "source", source_handles, max(len(source_handles), 1)
+    )
+
+    if include_notes:
+        note_handles = _dedupe(
+            handle
+            for record in [
+                *people,
+                *families,
+                *events,
+                *places,
+                *citations,
+                *sources,
+            ]
+            for handle in _nested_handles(record, "note_list")
+        )
+        await batcher.fetch("note", note_handles, max(len(note_handles), 1))
+    if include_media:
+        media_handles = _dedupe(
+            handle
+            for record in [
+                *people,
+                *families,
+                *events,
+                *places,
+                *citations,
+                *sources,
+            ]
+            for handle in _ref_handles(record.get("media_list"))
+        )
+        await batcher.fetch("media", media_handles, max(len(media_handles), 1))
 
 
 def _source_summary(source: dict[str, Any]) -> dict[str, Any]:
@@ -1042,9 +1386,7 @@ def _add_spec(
     inherited_citation_handles: Iterable[Any] = (),
 ) -> None:
     direct = _dedupe(
-        handle
-        for handle in citation_handles
-        if isinstance(handle, str) and handle
+        handle for handle in citation_handles if isinstance(handle, str) and handle
     )
     inherited = _dedupe(
         handle
@@ -1144,14 +1486,12 @@ def _finalize_facts(
         direct_missing = [
             handle
             for handle in direct_handles
-            if handle not in citation_map
-            and handle not in truncated_citation_handles
+            if handle not in citation_map and handle not in truncated_citation_handles
         ]
         inherited_missing = [
             handle
             for handle in inherited_handles
-            if handle not in citation_map
-            and handle not in truncated_citation_handles
+            if handle not in citation_map and handle not in truncated_citation_handles
         ]
         direct_truncated = any(
             handle in truncated_citation_handles for handle in direct_handles
@@ -1181,15 +1521,11 @@ def _finalize_facts(
         inherited_confidences: list[int] = []
         for citation in status_citations:
             raw_confidence = citation.get("confidence")
-            if isinstance(raw_confidence, int) and not isinstance(
-                raw_confidence, bool
-            ):
+            if isinstance(raw_confidence, int) and not isinstance(raw_confidence, bool):
                 confidences.append(raw_confidence)
         for citation in inherited_citations:
             raw_confidence = citation.get("confidence")
-            if isinstance(raw_confidence, int) and not isinstance(
-                raw_confidence, bool
-            ):
+            if isinstance(raw_confidence, int) and not isinstance(raw_confidence, bool):
                 inherited_confidences.append(raw_confidence)
         confidence = max(confidences) if confidences else None
         inherited_confidence = (
@@ -1215,9 +1551,7 @@ def _finalize_facts(
                 "related": spec["related"],
                 "requires_citation": requires_citation,
                 "evidence_status": evidence_status,
-                "citation_handles": _dedupe(
-                    [*direct_handles, *inherited_handles]
-                ),
+                "citation_handles": _dedupe([*direct_handles, *inherited_handles]),
                 "direct_citation_handles": direct_handles,
                 "inherited_citation_handles": inherited_handles,
                 "citation_count": len(status_citations),
@@ -1242,9 +1576,7 @@ def _finalize_facts(
     return facts, list(citation_map.values()), citation_map
 
 
-def _event_value(
-    event: dict[str, Any], place_map: dict[str, dict[str, Any]]
-) -> str:
+def _event_value(event: dict[str, Any], place_map: dict[str, dict[str, Any]]) -> str:
     bits: list[str] = []
     date_text = _date_display(event.get("date"))
     if date_text:
@@ -1286,9 +1618,7 @@ def _annotate_event_place_facts(
         event = event_map.get(fact_key[len("event:") :])
         if event is None:
             continue
-        status = _place_status(
-            event.get("place"), place_map, truncated_place_handles
-        )
+        status = _place_status(event.get("place"), place_map, truncated_place_handles)
         fact["place_status"] = status
         fact["place_complete"] = status in {"none", "fetched"}
 
@@ -1307,9 +1637,7 @@ def _event_info(
     date = event.get("date") if isinstance(event.get("date"), dict) else None
     place_handle = event.get("place")
     place = place_map.get(place_handle) if place_handle else None
-    place_status = _place_status(
-        place_handle, place_map, truncated_place_handles
-    )
+    place_status = _place_status(place_handle, place_map, truncated_place_handles)
     direct = _dedupe(
         handle
         for handle in (
@@ -1365,8 +1693,23 @@ async def _person_bundle(
     max_citations: int,
     include_inherited: bool = False,
     event_types: frozenset[str] | None = None,
+    batcher: FetchBatcher | None = None,
+    raw_out: dict[str, dict[str, dict[str, Any]]] | None = None,
+    budget: Any | None = None,
 ) -> dict[str, Any]:
-    person = await _fetch_one(ctx, "person", handle)
+    if batcher is None:
+        person = await _fetch_one(ctx, "person", handle, budget=budget)
+        batcher = FetchBatcher(ctx, budget=budget)
+        batcher.records("person")[handle] = person
+    else:
+        if budget is not None and batcher.budget is None:
+            batcher.budget = budget
+        person_items, _person_truncated, _person_missing = await batcher.fetch(
+            "person", [handle], 1
+        )
+        if not person_items:
+            raise ToolError(f"Could not read person {handle}")
+        person = person_items[0]
     truncated = False
     missing: dict[str, list[str]] = {}
 
@@ -1375,26 +1718,20 @@ async def _person_bundle(
         for ref in person.get("event_ref_list") or []
         if isinstance(ref, dict) and ref.get("ref")
     )
-    family_handles = (
-        _dedupe(person.get("family_list") or []) if include_family else []
-    )
+    family_handles = _dedupe(person.get("family_list") or []) if include_family else []
     parent_family_handles = (
         _dedupe(person.get("parent_family_list") or []) if include_family else []
     )
 
-    families, families_truncated, families_missing = await _fetch_many(
-        ctx, "family", family_handles, MAX_FAMILIES
+    families, families_truncated, families_missing = await batcher.fetch(
+        "family", family_handles, MAX_FAMILIES
     )
     (
         parent_families,
         parent_families_truncated,
         parent_families_missing,
-    ) = await _fetch_many(
-        ctx, "family", parent_family_handles, MAX_FAMILIES
-    )
-    missing["family"] = _dedupe(
-        [*families_missing, *parent_families_missing]
-    )
+    ) = await batcher.fetch("family", parent_family_handles, MAX_FAMILIES)
+    missing["family"] = _dedupe([*families_missing, *parent_families_missing])
     truncated = (
         truncated
         or families_truncated
@@ -1407,8 +1744,8 @@ async def _person_bundle(
     for family in families:
         family_event_handles.extend(_ref_handles(family.get("event_ref_list")))
     event_handles = _dedupe([*own_event_handles, *family_event_handles])
-    events, events_truncated, events_missing = await _fetch_many(
-        ctx, "event", event_handles, MAX_EVENTS
+    events, events_truncated, events_missing = await batcher.fetch(
+        "event", event_handles, MAX_EVENTS
     )
     missing["event"] = events_missing
     truncated = truncated or events_truncated or bool(events_missing)
@@ -1438,8 +1775,8 @@ async def _person_bundle(
         handle for handle in place_handles if isinstance(handle, str) and handle
     )
     truncated_place_handles = frozenset(ordered_place_handles[MAX_PLACES:])
-    places, places_truncated, places_missing = await _fetch_many(
-        ctx, "place", ordered_place_handles, MAX_PLACES
+    places, places_truncated, places_missing = await batcher.fetch(
+        "place", ordered_place_handles, MAX_PLACES
     )
     missing["place"] = places_missing
     missing_place_handles = frozenset(places_missing)
@@ -1638,9 +1975,7 @@ async def _person_bundle(
         child_citations: list[str] = []
         for ref in matching_refs:
             child_citations.extend(ref.get("citation_list") or [])
-        parents = _dedupe(
-            [family.get("father_handle"), family.get("mother_handle")]
-        )
+        parents = _dedupe([family.get("father_handle"), family.get("mother_handle")])
         _add_spec(
             specs,
             index,
@@ -1713,8 +2048,8 @@ async def _person_bundle(
             *spec["_inherited_citation_handles"],
         ]
     )
-    citations, citations_truncated, citations_missing = await _fetch_many(
-        ctx, "citation", citation_handles, max_citations
+    citations, citations_truncated, citations_missing = await batcher.fetch(
+        "citation", citation_handles, max_citations
     )
     missing["citation"] = citations_missing
     truncated = truncated or citations_truncated or bool(citations_missing)
@@ -1726,8 +2061,8 @@ async def _person_bundle(
         and citation.get("source_handle")
     )
     truncated_source_handles = frozenset(source_handles[MAX_SOURCES:])
-    sources, sources_truncated, sources_missing = await _fetch_many(
-        ctx, "source", source_handles, MAX_SOURCES
+    sources, sources_truncated, sources_missing = await batcher.fetch(
+        "source", source_handles, MAX_SOURCES
     )
     missing["source"] = sources_missing
     truncated = truncated or sources_truncated or bool(sources_missing)
@@ -1793,14 +2128,14 @@ async def _person_bundle(
     notes: list[dict[str, Any]] = []
     media: list[dict[str, Any]] = []
     if include_notes:
-        notes, notes_truncated, notes_missing = await _fetch_many(
-            ctx, "note", note_handles, MAX_NOTES
+        notes, notes_truncated, notes_missing = await batcher.fetch(
+            "note", note_handles, MAX_NOTES
         )
         missing["note"] = notes_missing
         truncated = truncated or notes_truncated or bool(notes_missing)
     if include_media:
-        media, media_truncated, media_missing = await _fetch_many(
-            ctx, "media", media_handles, MAX_MEDIA
+        media, media_truncated, media_missing = await batcher.fetch(
+            "media", media_handles, MAX_MEDIA
         )
         missing["media"] = media_missing
         truncated = truncated or media_truncated or bool(media_missing)
@@ -1814,8 +2149,7 @@ async def _person_bundle(
         include_inherited=include_inherited,
     )
     event_info_by_key = {
-        info["fact_key"]: info
-        for info in [*event_infos, *family_event_infos]
+        info["fact_key"]: info for info in [*event_infos, *family_event_infos]
     }
     for fact in facts:
         fact_event_info = event_info_by_key.get(str(fact.get("fact_key")))
@@ -1830,6 +2164,8 @@ async def _person_bundle(
     own_events_complete = all(
         event_handle in all_event_map for event_handle in own_event_handles
     )
+    if raw_out is not None:
+        batcher.merge_raw(raw_out)
     return {
         "person": person,
         "person_summary": person_summary,
@@ -1895,8 +2231,23 @@ async def _family_bundle(
     *,
     max_citations: int,
     include_inherited: bool = False,
+    batcher: FetchBatcher | None = None,
+    raw_out: dict[str, dict[str, dict[str, Any]]] | None = None,
+    budget: Any | None = None,
 ) -> dict[str, Any]:
-    family = await _fetch_one(ctx, "family", handle)
+    if batcher is None:
+        family = await _fetch_one(ctx, "family", handle, budget=budget)
+        batcher = FetchBatcher(ctx, budget=budget)
+        batcher.records("family")[handle] = family
+    else:
+        if budget is not None and batcher.budget is None:
+            batcher.budget = budget
+        family_items, _family_truncated, _family_missing = await batcher.fetch(
+            "family", [handle], 1
+        )
+        if not family_items:
+            raise ToolError(f"Could not read family {handle}")
+        family = family_items[0]
     truncated = False
     missing: dict[str, list[str]] = {}
     family_citations = family.get("citation_list") or []
@@ -1905,8 +2256,8 @@ async def _family_bundle(
         for ref in family.get("event_ref_list") or []
         if isinstance(ref, dict) and ref.get("ref")
     )
-    events, events_truncated, events_missing = await _fetch_many(
-        ctx, "event", event_handles, MAX_EVENTS
+    events, events_truncated, events_missing = await batcher.fetch(
+        "event", event_handles, MAX_EVENTS
     )
     missing["event"] = events_missing
     truncated = truncated or events_truncated or bool(events_missing)
@@ -1915,8 +2266,8 @@ async def _family_bundle(
         handle for handle in place_handles if isinstance(handle, str) and handle
     )
     truncated_place_handles = frozenset(ordered_place_handles[MAX_PLACES:])
-    places, places_truncated, places_missing = await _fetch_many(
-        ctx, "place", ordered_place_handles, MAX_PLACES
+    places, places_truncated, places_missing = await batcher.fetch(
+        "place", ordered_place_handles, MAX_PLACES
     )
     missing["place"] = places_missing
     truncated = truncated or places_truncated or bool(places_missing)
@@ -2027,8 +2378,8 @@ async def _family_bundle(
             *spec["_inherited_citation_handles"],
         ]
     )
-    citations, citations_truncated, citations_missing = await _fetch_many(
-        ctx, "citation", citation_handles, max_citations
+    citations, citations_truncated, citations_missing = await batcher.fetch(
+        "citation", citation_handles, max_citations
     )
     missing["citation"] = citations_missing
     truncated = truncated or citations_truncated or bool(citations_missing)
@@ -2040,8 +2391,8 @@ async def _family_bundle(
         and citation.get("source_handle")
     )
     truncated_source_handles = frozenset(source_handles[MAX_SOURCES:])
-    sources, sources_truncated, sources_missing = await _fetch_many(
-        ctx, "source", source_handles, MAX_SOURCES
+    sources, sources_truncated, sources_missing = await batcher.fetch(
+        "source", source_handles, MAX_SOURCES
     )
     missing["source"] = sources_missing
     truncated = truncated or sources_truncated or bool(sources_missing)
@@ -2058,19 +2409,14 @@ async def _family_bundle(
         truncated_source_handles,
         include_inherited=include_inherited,
     )
-    _annotate_event_place_facts(
-        facts, event_map, place_map, truncated_place_handles
-    )
+    _annotate_event_place_facts(facts, event_map, place_map, truncated_place_handles)
     event_infos = [
         _event_info(
             event_map[event_handle],
             place_map,
             event_map[event_handle].get("citation_list") or [],
             family_handle=handle,
-            direct_citation_handles=event_map[event_handle].get(
-                "citation_list"
-            )
-            or [],
+            direct_citation_handles=event_map[event_handle].get("citation_list") or [],
             inherited_citation_handles=family_citations,
             truncated_place_handles=truncated_place_handles,
             missing_place_handles=frozenset(places_missing),
@@ -2078,6 +2424,8 @@ async def _family_bundle(
         for event_handle in event_handles
         if event_handle in event_map
     ]
+    if raw_out is not None:
+        batcher.merge_raw(raw_out)
     return {
         "object": family,
         "object_summary": {
@@ -2104,18 +2452,31 @@ async def _event_bundle(
     *,
     max_citations: int,
     include_inherited: bool = False,
+    batcher: FetchBatcher | None = None,
+    raw_out: dict[str, dict[str, dict[str, Any]]] | None = None,
+    budget: Any | None = None,
 ) -> dict[str, Any]:
-    event = await _fetch_one(ctx, "event", handle)
+    if batcher is None:
+        event = await _fetch_one(ctx, "event", handle, budget=budget)
+        batcher = FetchBatcher(ctx, budget=budget)
+        batcher.records("event")[handle] = event
+    else:
+        if budget is not None and batcher.budget is None:
+            batcher.budget = budget
+        event_items, _event_truncated, _event_missing = await batcher.fetch(
+            "event", [handle], 1
+        )
+        if not event_items:
+            raise ToolError(f"Could not read event {handle}")
+        event = event_items[0]
     truncated = False
     missing: dict[str, list[str]] = {}
     place_map: dict[str, dict[str, Any]] = {}
-    ordered_place_handles = _dedupe(
-        [event["place"]] if event.get("place") else []
-    )
+    ordered_place_handles = _dedupe([event["place"]] if event.get("place") else [])
     truncated_place_handles = frozenset(ordered_place_handles[MAX_PLACES:])
     if event.get("place"):
-        places, places_truncated, places_missing = await _fetch_many(
-            ctx, "place", ordered_place_handles, MAX_PLACES
+        places, places_truncated, places_missing = await batcher.fetch(
+            "place", ordered_place_handles, MAX_PLACES
         )
         missing["place"] = places_missing
         truncated = truncated or places_truncated or bool(places_missing)
@@ -2173,8 +2534,8 @@ async def _event_bundle(
             *spec["_inherited_citation_handles"],
         ]
     )
-    citations, citations_truncated, citations_missing = await _fetch_many(
-        ctx, "citation", citation_handles, max_citations
+    citations, citations_truncated, citations_missing = await batcher.fetch(
+        "citation", citation_handles, max_citations
     )
     missing["citation"] = citations_missing
     truncated = truncated or citations_truncated or bool(citations_missing)
@@ -2186,8 +2547,8 @@ async def _event_bundle(
         and citation.get("source_handle")
     )
     truncated_source_handles = frozenset(source_handles[MAX_SOURCES:])
-    sources, sources_truncated, sources_missing = await _fetch_many(
-        ctx, "source", source_handles, MAX_SOURCES
+    sources, sources_truncated, sources_missing = await batcher.fetch(
+        "source", source_handles, MAX_SOURCES
     )
     missing["source"] = sources_missing
     truncated = truncated or sources_truncated or bool(sources_missing)
@@ -2205,9 +2566,13 @@ async def _event_bundle(
         include_inherited=include_inherited,
     )
     _annotate_event_place_facts(
-        facts, {str(event.get("handle")): event}, place_map,
+        facts,
+        {str(event.get("handle")): event},
+        place_map,
         truncated_place_handles,
     )
+    if raw_out is not None:
+        batcher.merge_raw(raw_out)
     return {
         "object": event,
         "object_summary": {
@@ -2229,8 +2594,23 @@ async def _place_bundle(
     *,
     max_citations: int,
     include_inherited: bool = False,
+    batcher: FetchBatcher | None = None,
+    raw_out: dict[str, dict[str, dict[str, Any]]] | None = None,
+    budget: Any | None = None,
 ) -> dict[str, Any]:
-    place = await _fetch_one(ctx, "place", handle)
+    if batcher is None:
+        place = await _fetch_one(ctx, "place", handle, budget=budget)
+        batcher = FetchBatcher(ctx, budget=budget)
+        batcher.records("place")[handle] = place
+    else:
+        if budget is not None and batcher.budget is None:
+            batcher.budget = budget
+        place_items, _place_truncated, _place_missing = await batcher.fetch(
+            "place", [handle], 1
+        )
+        if not place_items:
+            raise ToolError(f"Could not read place {handle}")
+        place = place_items[0]
     specs: list[dict[str, Any]] = []
     index: dict[str, int] = {}
     _add_spec(
@@ -2267,8 +2647,8 @@ async def _place_bundle(
         ]
     )
     missing: dict[str, list[str]] = {}
-    citations, citations_truncated, citations_missing = await _fetch_many(
-        ctx, "citation", citation_handles, max_citations
+    citations, citations_truncated, citations_missing = await batcher.fetch(
+        "citation", citation_handles, max_citations
     )
     missing["citation"] = citations_missing
     truncated_citation_handles = set(citation_handles[max_citations:])
@@ -2279,8 +2659,8 @@ async def _place_bundle(
         and citation.get("source_handle")
     )
     truncated_source_handles = frozenset(source_handles[MAX_SOURCES:])
-    sources, sources_truncated, sources_missing = await _fetch_many(
-        ctx, "source", source_handles, MAX_SOURCES
+    sources, sources_truncated, sources_missing = await batcher.fetch(
+        "source", source_handles, MAX_SOURCES
     )
     missing["source"] = sources_missing
     source_map: dict[str, dict[str, Any]] = {
@@ -2316,6 +2696,18 @@ async def _place_bundle(
     }
 
 
+def _privacy_cached(func):
+    """Run a public evidence operation inside one shared privacy cache."""
+
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        with privacy_cache_scope():
+            return await func(*args, **kwargs)
+
+    return wrapper
+
+
+@_privacy_cached
 async def gramps_get_person_evidence(
     ctx: Context,
     handle: Handle,
@@ -2402,12 +2794,8 @@ def _filter_fact_evidence(
             {
                 **citation,
                 "attached_to": sorted(attached.get(handle, set())),
-                "attached_to_direct": sorted(
-                    attached_direct.get(handle, set())
-                ),
-                "attached_to_inherited": sorted(
-                    attached_inherited.get(handle, set())
-                ),
+                "attached_to_direct": sorted(attached_direct.get(handle, set())),
+                "attached_to_inherited": sorted(attached_inherited.get(handle, set())),
             }
         )
     filtered_facts: list[dict[str, Any]] = []
@@ -2420,9 +2808,7 @@ def _filter_fact_evidence(
                 copies.append(
                     {
                         **citation,
-                        "attached_to": sorted(
-                            attached.get(str(handle), set())
-                        ),
+                        "attached_to": sorted(attached.get(str(handle), set())),
                         "attached_to_direct": sorted(
                             attached_direct.get(str(handle), set())
                         ),
@@ -2444,6 +2830,7 @@ def _filter_fact_evidence(
     return filtered_facts, filtered_citations, filtered_sources
 
 
+@_privacy_cached
 async def gramps_get_fact_evidence(
     ctx: Context,
     object_type: EvidenceObjectType,
@@ -2559,7 +2946,9 @@ def _conflict_assertions(
     return assertions
 
 
-def _ordered_infos(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> list[dict[str, Any]]:
+def _ordered_infos(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+) -> list[dict[str, Any]]:
     seen: set[str] = set()
     ordered: list[dict[str, Any]] = []
     for left, right in pairs:
@@ -2613,9 +3002,7 @@ def _conflicts_for_group(
             (left, right)
             for index, left in enumerate(with_dates)
             for right in with_dates[index + 1 :]
-            if _dates_compatible(
-                left.get("date"), right.get("date"), tolerance_days
-            )
+            if _dates_compatible(left.get("date"), right.get("date"), tolerance_days)
             is False
         ]
         if date_pairs:
@@ -2625,23 +3012,15 @@ def _conflicts_for_group(
                 {
                     "conflict_key": f"{conflict_key}:date",
                     "scope": scope,
-                    **(
-                        {"family_handle": family_handle}
-                        if family_handle
-                        else {}
-                    ),
+                    **({"family_handle": family_handle} if family_handle else {}),
                     "event_type": event_type,
                     "dimension": "date",
-                    "reason": (
-                        f"Conflicting {event_type} dates: {', '.join(values)}"
-                    ),
+                    "reason": (f"Conflicting {event_type} dates: {', '.join(values)}"),
                     "severity": "conflict",
                     "certainty": "different",
                     "fact_keys": [info["fact_key"] for info in involved],
                     "distinct_values": values,
-                    "conflicting_pairs": _pair_payload(
-                        date_pairs, "date_value"
-                    ),
+                    "conflicting_pairs": _pair_payload(date_pairs, "date_value"),
                     "assertions": _conflict_assertions(
                         involved,
                         citation_map,
@@ -2650,9 +3029,7 @@ def _conflicts_for_group(
                     ),
                 }
             )
-        place_data_complete = all(
-            info.get("place_complete", True) for info in group
-        )
+        place_data_complete = all(info.get("place_complete", True) for info in group)
         with_places = (
             [info for info in group if info.get("place_value")]
             if place_data_complete
@@ -2683,11 +3060,7 @@ def _conflicts_for_group(
                 {
                     "conflict_key": f"{conflict_key}:place",
                     "scope": scope,
-                    **(
-                        {"family_handle": family_handle}
-                        if family_handle
-                        else {}
-                    ),
+                    **({"family_handle": family_handle} if family_handle else {}),
                     "event_type": event_type,
                     "dimension": "place",
                     "reason": (
@@ -2699,12 +3072,8 @@ def _conflicts_for_group(
                     "certainty": "different" if certain else "unknown",
                     "fact_keys": [info["fact_key"] for info in involved],
                     "distinct_values": values,
-                    "conflicting_pairs": _pair_payload(
-                        place_pairs, "place_value"
-                    ),
-                    "ambiguous_pairs": _pair_payload(
-                        ambiguous_pairs, "place_value"
-                    ),
+                    "conflicting_pairs": _pair_payload(place_pairs, "place_value"),
+                    "ambiguous_pairs": _pair_payload(ambiguous_pairs, "place_value"),
                     "assertions": _conflict_assertions(
                         involved,
                         citation_map,
@@ -2716,6 +3085,7 @@ def _conflicts_for_group(
     return conflicts
 
 
+@_privacy_cached
 async def gramps_find_evidence_conflicts(
     ctx: Context,
     handle: Handle,
@@ -2865,9 +3235,7 @@ async def _related_note_handles(
         events, events_truncated, events_missing = await _fetch_many(
             ctx, "event", event_handles, MAX_EVENTS
         )
-        missing["event"] = _dedupe(
-            [*missing.get("event", []), *events_missing]
-        )
+        missing["event"] = _dedupe([*missing.get("event", []), *events_missing])
         truncated = truncated or events_truncated or bool(events_missing)
         for event in events:
             add(
@@ -2879,18 +3247,12 @@ async def _related_note_handles(
         if include_family:
             own_family_handles = _dedupe(obj.get("family_list") or [])
             parent_family_handles = _dedupe(obj.get("parent_family_list") or [])
-            family_handles = _dedupe(
-                [*own_family_handles, *parent_family_handles]
-            )
+            family_handles = _dedupe([*own_family_handles, *parent_family_handles])
             families, families_truncated, families_missing = await _fetch_many(
                 ctx, "family", family_handles, MAX_FAMILIES
             )
-            missing["family"] = _dedupe(
-                [*missing.get("family", []), *families_missing]
-            )
-            truncated = (
-                truncated or families_truncated or bool(families_missing)
-            )
+            missing["family"] = _dedupe([*missing.get("family", []), *families_missing])
+            truncated = truncated or families_truncated or bool(families_missing)
             family_event_handles: list[str] = []
             for family in families:
                 family_handle = family.get("handle")
@@ -2927,18 +3289,16 @@ async def _related_note_handles(
                     )
                     if ref.get("ref"):
                         family_event_handles.append(ref["ref"])
-            family_events, family_events_truncated, family_events_missing = (
-                await _fetch_many(
-                    ctx, "event", family_event_handles, MAX_EVENTS
-                )
-            )
+            (
+                family_events,
+                family_events_truncated,
+                family_events_missing,
+            ) = await _fetch_many(ctx, "event", family_event_handles, MAX_EVENTS)
             missing["event"] = _dedupe(
                 [*missing.get("event", []), *family_events_missing]
             )
             truncated = (
-                truncated
-                or family_events_truncated
-                or bool(family_events_missing)
+                truncated or family_events_truncated or bool(family_events_missing)
             )
             for event in family_events:
                 add(
@@ -2977,9 +3337,7 @@ async def _related_note_handles(
         events, events_truncated, events_missing = await _fetch_many(
             ctx, "event", event_handles, MAX_EVENTS
         )
-        missing["event"] = _dedupe(
-            [*missing.get("event", []), *events_missing]
-        )
+        missing["event"] = _dedupe([*missing.get("event", []), *events_missing])
         truncated = truncated or events_truncated or bool(events_missing)
         for event in events:
             add(
@@ -3051,19 +3409,15 @@ async def _collect_research_entries(
     related_truncated = False
     related_missing: dict[str, list[str]] = {}
     if include_related:
-        related, related_truncated, related_missing = (
-            await _related_note_handles(
-                ctx,
-                object_type,
-                obj,
-                person_handle=handle,
-                include_family=include_family,
-            )
+        related, related_truncated, related_missing = await _related_note_handles(
+            ctx,
+            object_type,
+            obj,
+            person_handle=handle,
+            include_family=include_family,
         )
         for note_handle, origin_type, origin_handle, origin_gramps_id in related:
-            add_note(
-                note_handle, origin_type, origin_handle, origin_gramps_id
-            )
+            add_note(note_handle, origin_type, origin_handle, origin_gramps_id)
     note_handles = list(note_origins)
     notes, notes_truncated, notes_missing = await _fetch_many(
         ctx, "note", note_handles, MAX_NOTES
@@ -3115,14 +3469,12 @@ async def _collect_research_entries(
         "notes_scanned": len(notes),
         "missing_handles": missing_handles,
         "truncated": (
-            notes_truncated
-            or related_truncated
-            or missing_any
-            or total > limit
+            notes_truncated or related_truncated or missing_any or total > limit
         ),
     }
 
 
+@_privacy_cached
 async def gramps_get_research_log(
     ctx: Context,
     object_type: ResearchLogObjectType,
@@ -3158,6 +3510,7 @@ async def gramps_get_research_log(
     }
 
 
+@_privacy_cached
 async def gramps_list_research_logs(
     ctx: Context,
     page: Annotated[int, Field(ge=1, le=10000)] = 1,
@@ -3192,9 +3545,7 @@ async def gramps_list_research_logs(
             )
         except Exception:
             return [], False
-        backlinks = (
-            payload.get("backlinks") if isinstance(payload, dict) else None
-        )
+        backlinks = payload.get("backlinks") if isinstance(payload, dict) else None
         if not isinstance(backlinks, dict):
             return [], False
         origins: list[dict[str, Any]] = []
@@ -3330,20 +3681,15 @@ def _research_gaps(
                 "incomplete_event_data",
                 "info",
                 message=(
-                    "Event data was incomplete; missing-event checks were "
-                    "skipped"
+                    "Event data was incomplete; missing-event checks were skipped"
                 ),
             )
         )
     else:
         if not births:
-            gaps.append(
-                _gap("missing_birth", "high", message="No birth event")
-            )
+            gaps.append(_gap("missing_birth", "high", message="No birth event"))
         if not deaths and living is not True:
-            gaps.append(
-                _gap("missing_death", "low", message="No death event")
-            )
+            gaps.append(_gap("missing_death", "low", message="No death event"))
     if check_parents:
         if not parent_data_complete:
             gaps.append(
@@ -3351,15 +3697,12 @@ def _research_gaps(
                     "incomplete_parent_data",
                     "info",
                     message=(
-                        "Parent data was incomplete; missing-parent checks "
-                        "were skipped"
+                        "Parent data was incomplete; missing-parent checks were skipped"
                     ),
                 )
             )
         elif not person.get("parent_family_list"):
-            gaps.append(
-                _gap("missing_parents", "medium", message="No parent family")
-            )
+            gaps.append(_gap("missing_parents", "medium", message="No parent family"))
     for info in births:
         if not info.get("date_value"):
             gaps.append(
@@ -3446,8 +3789,7 @@ def _research_gaps(
                     "citation_without_source",
                     "medium",
                     message=(
-                        "Citation without a source: "
-                        f"{citation.get('citation_handle')}"
+                        f"Citation without a source: {citation.get('citation_handle')}"
                     ),
                 )
             )
@@ -3478,9 +3820,7 @@ def _research_gaps(
                 _gap(
                     "no_research_log",
                     "info",
-                    message=(
-                        "Research log entries could not be fully read"
-                    ),
+                    message=("Research log entries could not be fully read"),
                     certainty="unknown",
                 )
             )
@@ -3496,9 +3836,7 @@ def _research_gaps(
 
 async def _living_estimate(ctx: Context, handle: str) -> bool | None:
     try:
-        payload = await client(ctx).get_json(
-            f"/api/living/{quote(handle, safe='')}"
-        )
+        payload = await client(ctx).get_json(f"/api/living/{quote(handle, safe='')}")
     except Exception:
         return None
     if isinstance(payload, dict) and isinstance(payload.get("living"), bool):
@@ -3604,9 +3942,7 @@ async def _build_proof_summary(
         research["entries"],
         include_research_log=include_research_log,
         events_complete=bundle["events_complete"],
-        research_log_complete=(
-            not research["truncated"] and not research["malformed"]
-        ),
+        research_log_complete=(not research["truncated"] and not research["malformed"]),
     )
     bundle_missing = bundle.get("missing", {})
     research_missing = research.get("missing_handles", {})
@@ -3646,6 +3982,7 @@ async def _build_proof_summary(
     }
 
 
+@_privacy_cached
 async def gramps_get_proof_summary(
     ctx: Context,
     handle: Handle,
@@ -3679,6 +4016,30 @@ async def gramps_get_proof_summary(
         include_family=include_family,
         include_inherited=include_inherited,
         include_research_log=include_research_log,
+    )
+
+
+@_privacy_cached
+async def filter_bundle_for_server_privacy(
+    ctx: Context,
+    bundle: dict[str, Any],
+    policy: Any,
+    *,
+    include_family: bool = True,
+    strict: bool = False,
+    budget: Any | None = None,
+) -> dict[str, Any]:
+    """Apply the shared bundle-level privacy filter to evidence output."""
+
+    from .privacy_bundles import filter_bundle_for_privacy
+
+    return await filter_bundle_for_privacy(
+        ctx,
+        bundle,
+        policy,
+        include_family=include_family,
+        strict=strict,
+        budget=budget,
     )
 
 

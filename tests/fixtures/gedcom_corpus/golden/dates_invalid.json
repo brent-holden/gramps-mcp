@@ -1,0 +1,223 @@
+{
+  "citations": [],
+  "events": [
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          0,
+          0,
+          1900,
+          false
+        ],
+        "modifier": 3,
+        "quality": 1,
+        "text": "turn of the century"
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Invalid 4"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "text": "0 JAN 0"
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Invalid 6"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "text": "13 ABC 2000"
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Invalid 5"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "text": "31 FEB 1900"
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Invalid 1"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "text": "BET 1 JAN 1900"
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Invalid 2"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "text": "unknown"
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Invalid 3"
+    }
+  ],
+  "families": [],
+  "media": [],
+  "notes": [],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              0,
+              0,
+              1900,
+              false
+            ],
+            "modifier": 3,
+            "quality": 1,
+            "text": "turn of the century"
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Invalid 4"
+        },
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "text": "0 JAN 0"
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Invalid 6"
+        },
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "text": "13 ABC 2000"
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Invalid 5"
+        },
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "text": "31 FEB 1900"
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Invalid 1"
+        },
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "text": "BET 1 JAN 1900"
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Invalid 2"
+        },
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "text": "unknown"
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Invalid 3"
+        }
+      ],
+      "families": [],
+      "gender": 2,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "Invalid",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Dates"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [],
+  "repositories": [],
+  "sources": []
+}

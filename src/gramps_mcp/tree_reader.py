@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Literal
 from urllib.parse import quote
 
+from .client import iter_list_pages
+from .evidence import _is_thin_record
 from .shared import OBJECT_PATHS, client as context_client
 from .tree_model import Issue, TreeSnapshot, from_gramps_objects
 
@@ -98,9 +100,7 @@ async def read_transaction_bounds(
     return min(ids), max(ids)
 
 
-async def _list_page(
-    client: Any, path: str, params: dict[str, Any]
-) -> dict[str, Any]:
+async def _list_page(client: Any, path: str, params: dict[str, Any]) -> dict[str, Any]:
     if hasattr(client, "get_list"):
         return await client.get_list(path, params=params, use_cache=False)
     payload = await client.get_json(path, params=params, use_cache=False)
@@ -120,28 +120,43 @@ async def _read_all_type(
     client = _resolve_client(gramps)
     path = f"/api/{OBJECT_PATHS[object_type]}/"
     items: list[dict[str, Any]] = []
-    page = 1
-    truncated = False
-    while True:
-        payload = await _list_page(
-            client,
-            path,
-            {
-                "page": page,
-                "pagesize": 100,
-                "strip": "true",
-            },
-        )
+    if not hasattr(client, "get_list"):
+        page = 1
+        while True:
+            payload = await _list_page(
+                client,
+                path,
+                {
+                    "page": page,
+                    "pagesize": 100,
+                    "strip": "true",
+                },
+            )
+            page_items = payload.get("items", [])
+            if not isinstance(page_items, list):
+                page_items = []
+            items.extend(item for item in page_items if isinstance(item, dict))
+            if len(items) >= max_objects:
+                return items[:max_objects], True
+            if len(page_items) < 100:
+                break
+            page += 1
+        return items, False
+
+    async for payload in iter_list_pages(
+        client,
+        path,
+        params={"strip": "true"},
+        page_size=100,
+        use_cache=False,
+    ):
         page_items = payload.get("items", [])
         if not isinstance(page_items, list):
             page_items = []
         items.extend(item for item in page_items if isinstance(item, dict))
         if len(items) >= max_objects:
             return items[:max_objects], True
-        if len(page_items) < 100:
-            break
-        page += 1
-    return items, truncated
+    return items, False
 
 
 async def _people_for_rule(
@@ -287,28 +302,69 @@ async def _fetch_handles(
     handles: Iterable[str],
 ) -> list[dict[str, Any]]:
     client = _resolve_client(gramps)
-    requests = [
-        (f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}", None)
-        for handle in handles
-    ]
-    if not requests:
+    ordered = list(
+        dict.fromkeys(
+            handle for handle in handles if isinstance(handle, str) and handle
+        )
+    )
+    if not ordered:
         return []
-    if hasattr(client, "get_many_json"):
-        results = await client.get_many_json(requests)
-        return [
-            result.data
-            for result in results
-            if getattr(result, "ok", False) and isinstance(result.data, dict)
-        ]
-    fetched: list[dict[str, Any]] = []
-    for path, _ in requests:
+    path = f"/api/{OBJECT_PATHS[object_type]}/"
+    fetched: dict[str, dict[str, Any]] = {}
+
+    async def fetch_individual(missing: list[str]) -> None:
+        if not missing:
+            return
+        requests = [(f"{path}{quote(handle, safe='')}", None) for handle in missing]
+        if hasattr(client, "get_many_json"):
+            results = await client.get_many_json(requests, use_cache=False)
+            for handle, result in zip(missing, results):
+                if getattr(result, "ok", False) and isinstance(result.data, dict):
+                    fetched[handle] = result.data
+            return
+        for handle, (request_path, _) in zip(missing, requests):
+            try:
+                payload = await client.get_json(request_path, use_cache=False)
+            except Exception:
+                continue
+            if isinstance(payload, dict):
+                fetched[handle] = payload
+
+    for start in range(0, len(ordered), 100):
+        chunk = ordered[start : start + 100]
+        items: list[Any] | None = None
         try:
-            payload = await client.get_json(path, use_cache=False)
+            payload = await _list_page(
+                client,
+                path,
+                {
+                    "handles": ",".join(chunk),
+                    "page": 1,
+                    "pagesize": len(chunk),
+                    "strip": "true",
+                },
+            )
+            raw_items = payload.get("items")
+            items = raw_items if isinstance(raw_items, list) else []
         except Exception:
+            items = None
+        if items is None:
+            await fetch_individual(chunk)
             continue
-        if isinstance(payload, dict):
-            fetched.append(payload)
-    return fetched
+        returned: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            handle = item.get("handle")
+            if isinstance(handle, str) and handle:
+                if _is_thin_record(item):
+                    # A list projection is not a full tree record; fetch
+                    # the complete object before using it in a snapshot.
+                    continue
+                fetched[handle] = item
+                returned.add(handle)
+        await fetch_individual([handle for handle in chunk if handle not in returned])
+    return [fetched[handle] for handle in ordered if handle in fetched]
 
 
 async def _read_scoped(
@@ -449,12 +505,17 @@ async def read_etags(
             if etag:
                 etags[handle] = etag
 
-    tasks = [
-        fetch(object_type, handle)
-        for object_type, handles in handles_by_type.items()
-        if object_type in OBJECT_PATHS
-        for handle in handles
-    ]
+    seen: set[tuple[str, str]] = set()
+    tasks = []
+    for object_type, handles in handles_by_type.items():
+        if object_type not in OBJECT_PATHS:
+            continue
+        for handle in handles:
+            key = (object_type, handle)
+            if key in seen:
+                continue
+            seen.add(key)
+            tasks.append(fetch(object_type, handle))
     if tasks:
         await asyncio.gather(*tasks)
     return etags

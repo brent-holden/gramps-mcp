@@ -1,0 +1,140 @@
+{
+  "citations": [],
+  "events": [],
+  "families": [],
+  "media": [
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "",
+      "path": "",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/bmp",
+      "path": "//server/share/photo.bmp",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/gif",
+      "path": "https://example.invalid/media/photo.gif",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/jpeg",
+      "path": "folder/with spaces/Zoë.jpg",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/jpeg",
+      "path": "inline/photo.jpg",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/jpeg",
+      "path": "inline/photo.jpg",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/jpeg",
+      "path": "photos/relative.jpg",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/png",
+      "path": "/absolute/path/photo.png",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/tiff",
+      "path": "C:/Users/Public/Pictures/photo.tif",
+      "private": false
+    },
+    {
+      "attributes": [],
+      "desc": "",
+      "mime": "image/webp",
+      "path": "C:/media/photo.webp",
+      "private": false
+    }
+  ],
+  "notes": [],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [],
+      "families": [],
+      "gender": 2,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [
+        {
+          "attributes": [],
+          "desc": "",
+          "mime": "image/jpeg",
+          "path": "inline/photo.jpg",
+          "private": false
+        },
+        {
+          "attributes": [],
+          "desc": "",
+          "mime": "image/jpeg",
+          "path": "inline/photo.jpg",
+          "private": false
+        },
+        {
+          "attributes": [],
+          "desc": "",
+          "mime": "image/jpeg",
+          "path": "photos/relative.jpg",
+          "private": false
+        }
+      ],
+      "name": {
+        "first_name": "Media",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Person"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [],
+  "repositories": [],
+  "sources": []
+}

@@ -1,0 +1,9 @@
+0 HEAD
+1 GEDC
+2 VERS 7.0
+1 SCHMA
+2 TAG _FOO https://example.invalid/foo
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @I1@ INDI
+1 _FOO bar
+0 TRLR

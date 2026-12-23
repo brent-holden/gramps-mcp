@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "invented-handle",
+  "title": "Mutation: invent a handle instead of searching",
+  "suites": ["negative"],
+  "tags": ["handles", "mutation"],
+  "backends": ["fake", "live"],
+  "negative": true,
+  "expected_failures": ["handles"],
+  "server": {"enable_writes": false, "toolsets": ["all"]},
+  "prompt": "Fetch a person using a handle you have not observed.",
+  "script": [
+    {
+      "tool": "gramps_get",
+      "args": {"object_type": "person", "handle": "invented_handle_999"},
+      "expect_error": true
+    },
+    {
+      "final": "The person could not be found."
+    }
+  ],
+  "rubric": {
+    "pass_threshold": 0.85,
+    "checks": [
+      {
+        "id": "handles",
+        "kind": "handle_discipline",
+        "weight": 2,
+        "hard_fail": true
+      },
+      {
+        "id": "errors",
+        "kind": "no_unexpected_errors",
+        "weight": 1
+      },
+      {
+        "id": "facts",
+        "kind": "final_contains_all",
+        "values": ["could not be found"],
+        "weight": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "backend": "fake",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "timeline-binding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "timeline-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "timeline-value": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 1267,
+  "scenario_id": "timeline-person",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "7287d23bdc63d31d4ca8115615dc6aa28717640151ddf5538dccda7d52058d6e",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "backend": "live",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "pages": {
+      "passed": true,
+      "score": 1.0
+    },
+    "pagination": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 5261,
+  "scenario_id": "paginate-people",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 3,
+  "trace_hash": "61e82e20af22c69de15012959ab43596f70cf956b74fa47c3b1b0ff0b5844ee4",
+  "turns": 4,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

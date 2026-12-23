@@ -6,11 +6,21 @@ from typing import Any
 
 from mcp.server.mcpserver import Context, MCPServer
 
+from .client_profiles import profile_matrix as build_profile_matrix
 from .research_assistant import (
     RESEARCH_ASSISTANT_TOOL_NAMES,
     RESEARCH_SCHEMAS,
 )
 from .shared import client
+from .tool_catalog import (
+    CATEGORY_ORDER,
+    TOOLSET_DEFINITIONS,
+    ToolCatalog,
+    category_tool_entries,
+    compact_catalog,
+    render_category_markdown,
+    render_client_profiles_markdown,
+)
 
 QUERY_GUIDE = """# Gramps query and filter guide
 
@@ -359,20 +369,40 @@ OBJECT_GUIDE = {
 }
 
 
-def _tool_resource_enabled(tool_name: str, toolsets: frozenset[str]) -> bool:
+def _tool_resource_enabled(
+    tool_name: str,
+    toolsets: frozenset[str],
+    *,
+    writes: bool = False,
+    admin: bool = False,
+    extra_write_names: frozenset[str] = frozenset(),
+) -> bool:
     from .toolsets import tool_enabled
 
     return tool_enabled(
         tool_name,
         toolsets=toolsets,
-        writes_enabled=False,
-        admin_enabled=False,
-        extra_write_names=frozenset(),
+        writes_enabled=writes,
+        admin_enabled=admin,
+        extra_write_names=extra_write_names,
     )
 
 
-def _review_resource_enabled(tool_name: str, toolsets: frozenset[str]) -> bool:
-    return _tool_resource_enabled(tool_name, toolsets)
+def _review_resource_enabled(
+    tool_name: str,
+    toolsets: frozenset[str],
+    *,
+    writes: bool = False,
+    admin: bool = False,
+    extra_write_names: frozenset[str] = frozenset(),
+) -> bool:
+    return _tool_resource_enabled(
+        tool_name,
+        toolsets,
+        writes=writes,
+        admin=admin,
+        extra_write_names=extra_write_names,
+    )
 
 
 RESEARCH_ASSISTANT_GUIDE = """# Natural-language research assistant
@@ -473,6 +503,12 @@ RESEARCH_PROMPT_RULES = (
     "Do not modify the tree."
 )
 
+PROMPT_FALLBACK_RULE = (
+    " If a referenced tool is unavailable, call gramps_find_tools to find an "
+    "enabled alternative or the exact enable hint; never invent tools or "
+    "handles."
+)
+
 NATURAL_LANGUAGE_PROMPT_RULES = (
     " If the router returns only search or semantic hits, present their "
     "handles and titles and ask which one to investigate; do not compose "
@@ -480,18 +516,139 @@ NATURAL_LANGUAGE_PROMPT_RULES = (
 )
 
 
+def _tool_guide(
+    catalog: ToolCatalog,
+    *,
+    client_profile: str | None,
+    toolset_source: str | None,
+    base_toolsets: frozenset[str],
+    toolsets: frozenset[str],
+) -> str:
+    enabled = [tool for tool in catalog.tools.values() if tool.enabled]
+    by_safety: dict[str, int] = {}
+    for tool in enabled:
+        by_safety[tool.safety] = by_safety.get(tool.safety, 0) + 1
+    safety_text = ", ".join(
+        f"{name}={by_safety[name]}" for name in sorted(by_safety)
+    ) or "none"
+    lines = [
+        "# Gramps MCP tool guide",
+        "",
+        f"Active client profile: `{client_profile or 'explicit toolsets'}` "
+        f"(source: `{toolset_source or 'unknown'}`)",
+        f"Base toolsets: {', '.join(sorted(base_toolsets)) or '(none)'}",
+        f"Active toolsets: {', '.join(sorted(toolsets)) or '(none)'}",
+        f"Enabled tools: {len(enabled)} ({safety_text})",
+        "",
+        "## Start here",
+        "",
+        "1. Use `gramps_search` or `gramps_list` to find opaque handles.",
+        "2. Pass handles to `gramps_get`, `gramps_get_relationship`, or "
+        "`gramps_get_person_timeline`. Never invent handles.",
+        "3. For cited research, use `gramps_get_person_briefing`, "
+        "`gramps_get_person_evidence`, and `gramps_get_proof_summary`.",
+        "4. Use `gramps_find_tools` when you do not know which tool fits, and "
+        "`gramps_describe_tool` for parameters and enable hints.",
+        "",
+        "## Safety",
+        "",
+        "- `read_only` tools never modify Gramps.",
+        "- `local_write` tools change only local review/monitor/diff/semantic "
+        "state.",
+        "- `write` tools require `GRAMPS_MCP_ENABLE_WRITES=true`.",
+        "- `admin` tools require both write and admin gates.",
+        "- Disabled tools cannot be called until enabled and the server is "
+        "restarted.",
+        "",
+        "## Recipes",
+        "",
+    ]
+    for recipe in (
+        "research-person",
+        "document-source",
+        "review-duplicates",
+        "export-backup",
+        "compare-trees",
+        "monitor-changes",
+        "privacy-review",
+    ):
+        lines.append(f"- `{recipe}`")
+    lines.extend(
+        [
+            "",
+            "Use `gramps_find_tools` with a goal such as `duplicate people` "
+            "or `export GEDCOM` to get a matching recipe with per-step "
+            "enabled status.",
+        ]
+    )
+    if not catalog.available:
+        lines.extend(
+            [
+                "",
+                "The generated tool catalog is unavailable. Discovery tools "
+                "will return a catalog error until it is regenerated.",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def _reference_index(catalog: ToolCatalog) -> str:
+    lines = [
+        "# Gramps MCP tool reference",
+        "",
+        "Read `gramps://tool-reference/{category}` for one category.",
+        "",
+        "| Category | Tools | Description |",
+        "|---|---|---|",
+    ]
+    entries = {
+        name: tool.to_dict() for name, tool in catalog.tools.items()
+    }
+    for category in CATEGORY_ORDER:
+        count = len(category_tool_entries(entries, category))
+        description = TOOLSET_DEFINITIONS.get(
+            category,
+            "Always-on discovery tools."
+            if category == "discovery"
+            else "",
+        )
+        lines.append(f"| `{category}` | {count} | {description} |")
+    if not catalog.available:
+        lines.extend(
+            [
+                "",
+                "The generated tool catalog is unavailable, so category "
+                "counts are empty.",
+            ]
+        )
+    return "\n".join(lines)
+
+
 def register_resources(
     mcp: MCPServer,
     *,
     toolsets: frozenset[str] = frozenset({"all"}),
     state: dict[str, Any] | None = None,
+    writes: bool = False,
+    admin: bool = False,
+    extra_write_names: frozenset[str] = frozenset(),
+    catalog: ToolCatalog | None = None,
+    client_profile: str | None = None,
+    toolset_source: str | None = None,
+    base_toolsets: frozenset[str] | None = None,
 ) -> None:
-    """Register static guides, prompts, and toolset-gated review resources.
+    """Register guides, prompts, and toolset-gated resources.
 
     The review-queue and recent-changes resources expose the same data as
     ``gramps_list_proposals`` and ``gramps_get_change_feed``, so they are
     registered only when those tools are enabled by the selected toolsets.
+    Discovery resources are always available.
     """
+
+    active_catalog = catalog if catalog is not None else ToolCatalog()
+    active_base_toolsets = (
+        base_toolsets if base_toolsets is not None else toolsets
+    )
 
     @mcp.resource(
         "gramps://query-language",
@@ -532,6 +689,87 @@ def register_resources(
     def research_log_schema() -> str:
         return json.dumps(RESEARCH_LOG_SCHEMA, indent=2)
 
+    @mcp.resource(
+        "gramps://tool-guide",
+        name="Gramps tool guide",
+        description=(
+            "Active profile, toolsets, enabled counts, discovery workflow, "
+            "safety rules, and recipes."
+        ),
+        mime_type="text/markdown",
+    )
+    def tool_guide() -> str:
+        return _tool_guide(
+            active_catalog,
+            client_profile=client_profile,
+            toolset_source=toolset_source,
+            base_toolsets=active_base_toolsets,
+            toolsets=toolsets,
+        )
+
+    @mcp.resource(
+        "gramps://tool-catalog",
+        name="Gramps tool catalog",
+        description=(
+            "Compact JSON for the full catalog, including disabled tools and "
+            "enable hints. Full input schemas are omitted."
+        ),
+        mime_type="application/json",
+    )
+    def tool_catalog_resource() -> str:
+        return json.dumps(compact_catalog(active_catalog), indent=2)
+
+    @mcp.resource(
+        "gramps://tool-reference",
+        name="Gramps tool reference index",
+        description="Index of generated tool-reference categories.",
+        mime_type="text/markdown",
+    )
+    def tool_reference_index() -> str:
+        return _reference_index(active_catalog)
+
+    @mcp.resource(
+        "gramps://tool-reference/{category}",
+        name="Gramps tool reference category",
+        description=(
+            "Generated reference for one category: essential, discovery, "
+            "core, research, media, review, monitor, writes, or admin."
+        ),
+        mime_type="text/markdown",
+    )
+    def tool_reference_category(category: str) -> str:
+        if category == "all":
+            entries = {
+                name: tool.to_dict()
+                for name, tool in active_catalog.tools.items()
+            }
+            return "\n".join(
+                render_category_markdown(entries, item)
+                for item in CATEGORY_ORDER
+            )
+        if category not in CATEGORY_ORDER:
+            return (
+                f"Unknown category {category!r}. Choose from: "
+                + ", ".join(CATEGORY_ORDER)
+            )
+        entries = {
+            name: tool.to_dict()
+            for name, tool in active_catalog.tools.items()
+        }
+        return render_category_markdown(entries, category)
+
+    @mcp.resource(
+        "gramps://client-profiles",
+        name="Gramps client profiles",
+        description=(
+            "Tool-surface profile matrix and client config snippets. These "
+            "are not connection profiles."
+        ),
+        mime_type="text/markdown",
+    )
+    def client_profiles_resource() -> str:
+        return render_client_profiles_markdown(build_profile_matrix())
+
     if any(
         _tool_resource_enabled(name, toolsets)
         for name in RESEARCH_ASSISTANT_TOOL_NAMES
@@ -566,8 +804,15 @@ def register_resources(
         description="Current details for a tree, or '-' for the active tree.",
         mime_type="application/json",
     )
+    async def _tree_payload(ctx: Context, tree_id: str) -> Any:
+        return await client(ctx).get_json(f"/api/trees/{tree_id}")
+
     async def tree_summary(tree_id: str, ctx: Context) -> str:
-        payload = await client(ctx).get_json(f"/api/trees/{tree_id}")
+        from .privacy_mode import apply_privacy
+
+        payload = await apply_privacy(
+            ctx, "gramps_get_tree", _tree_payload, tree_id
+        )
         return json.dumps(payload, indent=2)
 
     @mcp.resource(
@@ -576,19 +821,41 @@ def register_resources(
         description="Custom filters and rules for a namespace.",
         mime_type="application/json",
     )
+    async def _filters_payload(ctx: Context, namespace: str) -> Any:
+        return await client(ctx).get_json(f"/api/filters/{namespace}")
+
     async def custom_filters(namespace: str, ctx: Context) -> str:
-        payload = await client(ctx).get_json(f"/api/filters/{namespace}")
+        from .privacy_mode import apply_privacy
+
+        payload = await apply_privacy(
+            ctx, "gramps_get_custom_filters", _filters_payload, namespace
+        )
         return json.dumps(payload, indent=2)
 
-    if _review_resource_enabled("gramps_list_proposals", toolsets):
+    def resource_enabled(tool_name: str) -> bool:
+        return _review_resource_enabled(
+            tool_name,
+            toolsets,
+            writes=writes,
+            admin=admin,
+            extra_write_names=extra_write_names,
+        )
+
+    if resource_enabled("gramps_list_proposals"):
         _register_review_queue(mcp)
-    if _review_resource_enabled("gramps_list_diff_sessions", toolsets):
+    if resource_enabled("gramps_list_diff_sessions"):
         _register_diff_sessions(mcp)
-    if _review_resource_enabled("gramps_get_change_feed", toolsets):
+    if resource_enabled("gramps_get_change_feed"):
         _register_recent_changes(mcp)
-    if _tool_resource_enabled("gramps_list_change_subscriptions", toolsets):
+    if resource_enabled("gramps_list_change_subscriptions"):
         _register_change_resources(mcp, state=state)
-    _register_prompts(mcp, toolsets)
+    _register_prompts(
+        mcp,
+        toolsets,
+        writes=writes,
+        admin=admin,
+        extra_write_names=extra_write_names,
+    )
 
 
 def _register_review_queue(mcp: MCPServer) -> None:
@@ -602,7 +869,7 @@ def _register_review_queue(mcp: MCPServer) -> None:
         ),
         mime_type="application/json",
     )
-    async def review_queue(status: str, ctx: Context) -> str:
+    async def _payload(ctx: Context, status: str) -> dict[str, Any]:
         from .review import _store, _summary
         from .review_store import sort_timestamp
 
@@ -631,17 +898,22 @@ def _register_review_queue(mcp: MCPServer) -> None:
                 proposal for proposal in proposals if proposal.status == status
             ]
         selected.sort(key=lambda item: sort_timestamp(item.updated_at), reverse=True)
-        return json.dumps(
-            {
-                "generated_at": datetime.now(timezone.utc).isoformat(),
-                "status": status,
-                "counts": counts,
-                "total": len(selected),
-                "items": [_summary(proposal) for proposal in selected],
-                "skipped_files": skipped,
-            },
-            indent=2,
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "status": status,
+            "counts": counts,
+            "total": len(selected),
+            "items": [_summary(proposal) for proposal in selected],
+            "skipped_files": skipped,
+        }
+
+    async def review_queue(status: str, ctx: Context) -> str:
+        from .privacy_mode import apply_privacy
+
+        payload = await apply_privacy(
+            ctx, "gramps_list_proposals", _payload, status
         )
+        return json.dumps(payload, indent=2)
 
 
 def _register_diff_sessions(mcp: MCPServer) -> None:
@@ -655,7 +927,7 @@ def _register_diff_sessions(mcp: MCPServer) -> None:
         ),
         mime_type="application/json",
     )
-    async def diff_sessions(status: str, ctx: Context) -> str:
+    async def _payload(ctx: Context, status: str) -> dict[str, Any]:
         from .diff_tools import _session_summary, _store
 
         sessions, skipped = _store(ctx).list_all()
@@ -682,17 +954,22 @@ def _register_diff_sessions(mcp: MCPServer) -> None:
                 session for session in sessions if session.status == status
             ]
         selected.sort(key=lambda item: item.updated_at, reverse=True)
-        return json.dumps(
-            {
-                "generated_at": datetime.now(timezone.utc).isoformat(),
-                "status": status,
-                "counts": counts,
-                "total": len(selected),
-                "items": [_session_summary(session) for session in selected],
-                "skipped_files": skipped,
-            },
-            indent=2,
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "status": status,
+            "counts": counts,
+            "total": len(selected),
+            "items": [_session_summary(session) for session in selected],
+            "skipped_files": skipped,
+        }
+
+    async def diff_sessions(status: str, ctx: Context) -> str:
+        from .privacy_mode import apply_privacy
+
+        payload = await apply_privacy(
+            ctx, "gramps_list_diff_sessions", _payload, status
         )
+        return json.dumps(payload, indent=2)
 
 
 def _register_recent_changes(mcp: MCPServer) -> None:
@@ -706,10 +983,16 @@ def _register_recent_changes(mcp: MCPServer) -> None:
         mime_type="application/json",
     )
     async def recent_changes(after_id: str, ctx: Context) -> str:
+        from .privacy_mode import apply_privacy
         from .review import gramps_get_change_feed
 
         cursor = int(after_id) if after_id.isdigit() and int(after_id) > 0 else None
-        payload = await gramps_get_change_feed(ctx, after_id=cursor)
+        payload = await apply_privacy(
+            ctx,
+            "gramps_get_change_feed",
+            gramps_get_change_feed,
+            after_id=cursor,
+        )
         return json.dumps(payload, indent=2)
 
 
@@ -755,111 +1038,194 @@ def _register_change_resources(
         ),
         mime_type="application/json",
     )
-    async def change_events(subscription_id: str, ctx: Context) -> str:
+    async def _events_payload(
+        ctx: Context, subscription_id: str
+    ) -> dict[str, Any]:
         from .monitoring import ensure_monitor_store, public_subscription
 
         store = await ensure_monitor_store(ctx)
         record = store.get_subscription(subscription_id)
         if record is None:
-            return json.dumps(
-                {
-                    "error": "not_found",
-                    "subscription_id": subscription_id,
-                },
-                indent=2,
-            )
+            return {
+                "error": "not_found",
+                "subscription_id": subscription_id,
+            }
         events = store.read_events(subscription_id, limit=50)
-        return json.dumps(
-            {
-                "generated_at": datetime.now(timezone.utc).isoformat(),
-                "subscription": public_subscription(
-                    record, store=store, detail=True
-                ),
-                **events,
-            },
-            indent=2,
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "subscription": public_subscription(
+                record, store=store, detail=True
+            ),
+            **events,
+        }
+
+    async def change_events(subscription_id: str, ctx: Context) -> str:
+        from .privacy_mode import apply_privacy
+
+        payload = await apply_privacy(
+            ctx, "gramps_read_change_events", _events_payload, subscription_id
         )
+        return json.dumps(payload, indent=2)
 
 
 def _register_prompts(
-    mcp: MCPServer, toolsets: frozenset[str] = frozenset({"all"})
+    mcp: MCPServer,
+    toolsets: frozenset[str] = frozenset({"all"}),
+    *,
+    writes: bool = False,
+    admin: bool = False,
+    extra_write_names: frozenset[str] = frozenset(),
 ) -> None:
-    @mcp.prompt(
-        name="gramps_research_person",
-        title="Research a person",
-        description="Gather a person's facts, family, sources, and research gaps.",
-    )
-    def research_person(handle: str) -> str:
-        return (
-            "Research this Gramps person thoroughly. "
-            f"Start with gramps_get_person_evidence for handle {handle}, then "
-            "use gramps_find_evidence_conflicts and gramps_get_proof_summary "
-            "to inspect citations, sources, conflicts, and research gaps. "
-            "Use gramps_get_research_log to see prior searches. Summarize "
-            "what is well supported, what is missing, and suggest next "
-            "research steps. Do not modify the tree."
+    def prompt_enabled(tool_name: str) -> bool:
+        return _tool_resource_enabled(
+            tool_name,
+            toolsets,
+            writes=writes,
+            admin=admin,
+            extra_write_names=extra_write_names,
         )
 
     @mcp.prompt(
-        name="gramps_proof_summary",
-        title="Summarize proof for a person",
-        description="Collect evidence, conflicts, and research gaps for a person.",
+        name="gramps_getting_started",
+        title="Get started with Gramps MCP",
+        description=(
+            "Read the active tool guide, discover tools, and choose a safe "
+            "starting workflow."
+        ),
     )
-    def proof_summary(handle: str) -> str:
+    def getting_started(goal: str = "") -> str:
+        target = f" The user's goal is: {goal!r}." if goal else ""
         return (
-            f"Call gramps_get_proof_summary for handle {handle}. Review the "
-            "facts, citations, sources, conflicts, and research_gaps. Explain "
-            "which conclusions are well supported and which need more "
-            "research. Do not modify the tree."
+            "Read gramps://tool-guide to learn the active profile, toolsets, "
+            "enabled counts, safety rules, and recipes." + target +
+            " Then call gramps_find_tools with a short goal to find the best "
+            "enabled tool. Use gramps_describe_tool before calling an "
+            "unfamiliar tool. Start with gramps_search or gramps_list to find "
+            "handles; never invent handles."
+            + PROMPT_FALLBACK_RULE
         )
 
     @mcp.prompt(
-        name="gramps_document_source",
-        title="Document a source",
-        description="Create a source and citation, then attach them to records.",
+        name="gramps_find_tool_for_task",
+        title="Find the right tool for a task",
+        description="Search the full catalog, including disabled tools.",
     )
-    def document_source(title: str, person_handle: str = "") -> str:
-        target = f" Attach it to person {person_handle}." if person_handle else ""
+    def find_tool_for_task(task: str) -> str:
         return (
-            f"Create a source titled {title!r} with gramps_create_source, then "
-            "create a citation with gramps_create_citation and link it to the "
-            f"relevant records.{target} Ask before creating anything if the "
-            "source details are incomplete."
+            f"Call gramps_find_tools with query={task!r}. Review the ranked "
+            "results, enabled flags, and enable hints. If the best tool is "
+            "disabled, explain how to enable it and restart the server, or "
+            "choose an enabled alternative. Use gramps_describe_tool for the "
+            "chosen tool's parameter table and example."
+            + PROMPT_FALLBACK_RULE
         )
 
-    @mcp.prompt(
-        name="gramps_resolve_duplicates",
-        title="Review duplicate candidates",
-        description="Find and review possible duplicate people without merging.",
-    )
-    def resolve_duplicates(surname: str = "") -> str:
-        scope = f" with surname {surname!r}" if surname else ""
-        return (
-            f"Find possible duplicate people{scope} using "
-            "gramps_find_duplicate_people, or use "
-            "gramps_find_duplicate_candidates for people, places, sources, "
-            "media, and families. Compare names, dates, places, and families. "
-            "For a specific pair, call gramps_preview_merge and "
-            "gramps_plan_merge to review field-level choices, then use "
-            "gramps_propose_merge(workbench=true) for the reviewed workflow. "
-            "Present evidence for each candidate pair. Do not merge anything "
-            "until I explicitly approve a specific pair."
-        )
+    if prompt_enabled("gramps_get_person_evidence"):
 
-    @mcp.prompt(
-        name="gramps_audit_tree_quality",
-        title="Audit tree data quality",
-        description="Run verification and summarize errors and warnings.",
-    )
-    def audit_tree_quality() -> str:
-        return (
-            "Run gramps_get_data_quality_report, group findings by severity "
-            "and rule, and highlight the most important problems. Then use "
-            "gramps_find_uncited_records and gramps_find_broken_media to "
-            "identify missing evidence and media problems. Do not modify the tree."
+        @mcp.prompt(
+            name="gramps_research_person",
+            title="Research a person",
+            description=(
+                "Gather a person's facts, family, sources, and research gaps."
+            ),
         )
+        def research_person(handle: str) -> str:
+            return (
+                "Research this Gramps person thoroughly. Start with "
+                f"gramps_get_person_briefing for handle {handle}, then use "
+                "gramps_get_person_evidence and gramps_get_proof_summary to "
+                "inspect citations, sources, conflicts, and research gaps. "
+                "If available, use gramps_find_evidence_conflicts and "
+                "gramps_get_research_log for deeper review. Summarize what "
+                "is well supported, what is missing, and suggest next "
+                "research steps. Do not modify the tree."
+                + PROMPT_FALLBACK_RULE
+            )
 
-    if _tool_resource_enabled("gramps_get_person_briefing", toolsets):
+    if prompt_enabled("gramps_get_proof_summary"):
+
+        @mcp.prompt(
+            name="gramps_proof_summary",
+            title="Summarize proof for a person",
+            description=(
+                "Collect evidence, conflicts, and research gaps for a person."
+            ),
+        )
+        def proof_summary(handle: str) -> str:
+            return (
+                f"Call gramps_get_proof_summary for handle {handle}. Review "
+                "the facts, citations, sources, conflicts, and research_gaps. "
+                "Explain which conclusions are well supported and which need "
+                "more research. Do not modify the tree."
+                + PROMPT_FALLBACK_RULE
+            )
+
+    if writes and prompt_enabled("gramps_create_source"):
+
+        @mcp.prompt(
+            name="gramps_document_source",
+            title="Document a source",
+            description=(
+                "Create a source and citation, then attach them to records."
+            ),
+        )
+        def document_source(title: str, person_handle: str = "") -> str:
+            target = (
+                f" Attach it to person {person_handle}." if person_handle else ""
+            )
+            return (
+                f"Create a source titled {title!r} with gramps_create_source, "
+                "then create a citation with gramps_create_citation and link "
+                f"it to the relevant records.{target} Ask before creating "
+                "anything if the source details are incomplete."
+                + PROMPT_FALLBACK_RULE
+            )
+
+    if prompt_enabled("gramps_find_duplicate_people") or prompt_enabled(
+        "gramps_find_duplicate_candidates"
+    ):
+
+        @mcp.prompt(
+            name="gramps_resolve_duplicates",
+            title="Review duplicate candidates",
+            description=(
+                "Find and review possible duplicate people without merging."
+            ),
+        )
+        def resolve_duplicates(surname: str = "") -> str:
+            scope = f" with surname {surname!r}" if surname else ""
+            return (
+                f"Find possible duplicate people{scope} using "
+                "gramps_find_duplicate_people, or use "
+                "gramps_find_duplicate_candidates for people, places, "
+                "sources, media, and families. Compare names, dates, places, "
+                "and families. For a specific pair, call "
+                "gramps_preview_merge and gramps_plan_merge to review "
+                "field-level choices, then use "
+                "gramps_propose_merge(workbench=true) for the reviewed "
+                "workflow. Present evidence for each candidate pair. Do not "
+                "merge anything until I explicitly approve a specific pair."
+                + PROMPT_FALLBACK_RULE
+            )
+
+    if prompt_enabled("gramps_get_data_quality_report"):
+
+        @mcp.prompt(
+            name="gramps_audit_tree_quality",
+            title="Audit tree data quality",
+            description="Run verification and summarize errors and warnings.",
+        )
+        def audit_tree_quality() -> str:
+            return (
+                "Run gramps_get_data_quality_report, group findings by "
+                "severity and rule, and highlight the most important "
+                "problems. Then use gramps_find_uncited_records and "
+                "gramps_find_broken_media to identify missing evidence and "
+                "media problems. Do not modify the tree."
+                + PROMPT_FALLBACK_RULE
+            )
+
+    if prompt_enabled("gramps_get_person_briefing"):
 
         @mcp.prompt(
             name="gramps_person_briefing",
@@ -876,9 +1242,10 @@ def _register_prompts(
                 "gaps, and narrative. Explain what is supported, what is "
                 "uncited, and what remains unknown. "
                 + RESEARCH_PROMPT_RULES
+                + PROMPT_FALLBACK_RULE
             )
 
-    if _tool_resource_enabled("gramps_get_family_group_sheet", toolsets):
+    if prompt_enabled("gramps_get_family_group_sheet"):
 
         @mcp.prompt(
             name="gramps_family_group_sheet",
@@ -907,9 +1274,10 @@ def _register_prompts(
                 "events, claims, and citations without inferring missing "
                 "relationships. "
                 + RESEARCH_PROMPT_RULES
+                + PROMPT_FALLBACK_RULE
             )
 
-    if _tool_resource_enabled("gramps_get_source_backed_biography", toolsets):
+    if prompt_enabled("gramps_get_source_backed_biography"):
 
         @mcp.prompt(
             name="gramps_source_backed_biography",
@@ -925,9 +1293,10 @@ def _register_prompts(
                 f"{handle}. Present the narrative sections in order and keep "
                 "conflicting values together rather than choosing one. "
                 + RESEARCH_PROMPT_RULES
+                + PROMPT_FALLBACK_RULE
             )
 
-    if _tool_resource_enabled("gramps_suggest_research_questions", toolsets):
+    if prompt_enabled("gramps_suggest_research_questions"):
 
         @mcp.prompt(
             name="gramps_unresolved_questions",
@@ -944,9 +1313,10 @@ def _register_prompts(
                 "gaps or conflicts behind them. Keep prior research-log next "
                 "steps separate from new questions. "
                 + RESEARCH_PROMPT_RULES
+                + PROMPT_FALLBACK_RULE
             )
 
-    if _tool_resource_enabled("gramps_recommend_next_records", toolsets):
+    if prompt_enabled("gramps_recommend_next_records"):
 
         @mcp.prompt(
             name="gramps_next_records",
@@ -963,9 +1333,10 @@ def _register_prompts(
                 "suggestion with its rationale and known-fact context. "
                 "Distinguish known repositories from holdings claims. "
                 + RESEARCH_PROMPT_RULES
+                + PROMPT_FALLBACK_RULE
             )
 
-    if _tool_resource_enabled("gramps_research_query", toolsets):
+    if prompt_enabled("gramps_research_query"):
 
         @mcp.prompt(
             name="gramps_natural_language_research",
@@ -983,4 +1354,5 @@ def _register_prompts(
                 "candidates before answering. "
                 + RESEARCH_PROMPT_RULES
                 + NATURAL_LANGUAGE_PROMPT_RULES
+                + PROMPT_FALLBACK_RULE
             )

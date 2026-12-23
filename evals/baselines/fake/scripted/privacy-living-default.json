@@ -1,0 +1,46 @@
+{
+  "backend": "fake",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy-binding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy-tool": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 1251,
+  "scenario_id": "privacy-living-default",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "5721643253c93f9e788d7d64f2286c2664f4bcca74ad309097f4a1df319f930d",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

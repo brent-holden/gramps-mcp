@@ -1,0 +1,307 @@
+{
+  "citations": [],
+  "events": [
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          1,
+          1,
+          1900,
+          false
+        ],
+        "modifier": 0,
+        "quality": 0
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [
+        "Boston, Suffolk, Massachusetts, USA"
+      ],
+      "private": false,
+      "type": "Birth"
+    },
+    {
+      "attributes": [],
+      "citations": [],
+      "date": {
+        "calendar": 0,
+        "dateval": [
+          1,
+          1,
+          1920,
+          false
+        ],
+        "modifier": 0,
+        "quality": 0
+      },
+      "description": "",
+      "media": [],
+      "notes": [],
+      "place": [],
+      "private": false,
+      "type": "Marriage"
+    }
+  ],
+  "families": [
+    {
+      "attributes": [],
+      "children": [
+        "{\"birth\": null, \"death\": null, \"gender\": 2, \"name\": {\"first_name\": \"Child\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+      ],
+      "citations": [],
+      "events": [
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              1,
+              1,
+              1920,
+              false
+            ],
+            "modifier": 0,
+            "quality": 0
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [],
+          "private": false,
+          "type": "Marriage"
+        }
+      ],
+      "media": [],
+      "notes": [],
+      "private": false,
+      "spouses": [
+        "{\"birth\": null, \"death\": null, \"gender\": 0, \"name\": {\"first_name\": \"Jane\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Doe\"}], \"title\": \"\", \"type\": \"\"}}",
+        "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [1, 1, 1900, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"Boston, Suffolk, Massachusetts, USA\", \"type\": \"Birth\"}, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"John\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+      ],
+      "type": "Married"
+    }
+  ],
+  "media": [
+    {
+      "attributes": [],
+      "desc": "John portrait",
+      "mime": "image/jpeg",
+      "path": "photos/john.jpg",
+      "private": false
+    }
+  ],
+  "notes": [
+    {
+      "private": false,
+      "text": "Synthetic note.",
+      "type": ""
+    }
+  ],
+  "people": [
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [],
+      "families": [
+        {
+          "children": [
+            "{\"birth\": null, \"death\": null, \"gender\": 2, \"name\": {\"first_name\": \"Child\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+          ],
+          "role": "family_list",
+          "spouses": [
+            "{\"birth\": null, \"death\": null, \"gender\": 0, \"name\": {\"first_name\": \"Jane\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Doe\"}], \"title\": \"\", \"type\": \"\"}}",
+            "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [1, 1, 1900, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"Boston, Suffolk, Massachusetts, USA\", \"type\": \"Birth\"}, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"John\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+          ],
+          "type": "Married"
+        }
+      ],
+      "gender": 0,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "Jane",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Doe"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    },
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [],
+      "families": [
+        {
+          "children": [
+            "{\"birth\": null, \"death\": null, \"gender\": 2, \"name\": {\"first_name\": \"Child\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+          ],
+          "role": "parent_family_list",
+          "spouses": [
+            "{\"birth\": null, \"death\": null, \"gender\": 0, \"name\": {\"first_name\": \"Jane\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Doe\"}], \"title\": \"\", \"type\": \"\"}}",
+            "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [1, 1, 1900, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"Boston, Suffolk, Massachusetts, USA\", \"type\": \"Birth\"}, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"John\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+          ],
+          "type": "Married"
+        }
+      ],
+      "gender": 2,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "Child",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Smith"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    },
+    {
+      "alternate_names": [],
+      "attributes": [],
+      "citations": [],
+      "events": [
+        {
+          "attributes": [],
+          "citations": [],
+          "date": {
+            "calendar": 0,
+            "dateval": [
+              1,
+              1,
+              1900,
+              false
+            ],
+            "modifier": 0,
+            "quality": 0
+          },
+          "description": "",
+          "media": [],
+          "notes": [],
+          "place": [
+            "Boston, Suffolk, Massachusetts, USA"
+          ],
+          "private": false,
+          "type": "Birth"
+        }
+      ],
+      "families": [
+        {
+          "children": [
+            "{\"birth\": null, \"death\": null, \"gender\": 2, \"name\": {\"first_name\": \"Child\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+          ],
+          "role": "family_list",
+          "spouses": [
+            "{\"birth\": null, \"death\": null, \"gender\": 0, \"name\": {\"first_name\": \"Jane\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Doe\"}], \"title\": \"\", \"type\": \"\"}}",
+            "{\"birth\": {\"date\": {\"calendar\": 0, \"dateval\": [1, 1, 1900, false], \"modifier\": 0, \"quality\": 0}, \"place\": \"Boston, Suffolk, Massachusetts, USA\", \"type\": \"Birth\"}, \"death\": null, \"gender\": 1, \"name\": {\"first_name\": \"John\", \"nick\": \"\", \"private\": false, \"suffix\": \"\", \"surnames\": [{\"prefix\": \"\", \"surname\": \"Smith\"}], \"title\": \"\", \"type\": \"\"}}"
+          ],
+          "type": "Married"
+        }
+      ],
+      "gender": 1,
+      "identifiers": {
+        "afn": [],
+        "exid": [],
+        "exid_types": [],
+        "refn": [],
+        "rfn": [],
+        "rin": [],
+        "uid": []
+      },
+      "media": [],
+      "name": {
+        "first_name": "John",
+        "nick": "",
+        "private": false,
+        "suffix": "",
+        "surnames": [
+          {
+            "prefix": "",
+            "surname": "Smith"
+          }
+        ],
+        "title": "",
+        "type": ""
+      },
+      "notes": [],
+      "person_refs": [],
+      "private": false
+    }
+  ],
+  "places": [
+    {
+      "attributes": [],
+      "citations": [],
+      "lat": "",
+      "long": "",
+      "notes": [],
+      "private": false,
+      "title": "Boston, Suffolk, Massachusetts, USA",
+      "type": "City, County, State, Country"
+    }
+  ],
+  "repositories": [
+    {
+      "addresses": [],
+      "name": "Synthetic Archive",
+      "notes": [],
+      "private": false,
+      "type": "Unknown",
+      "urls": []
+    }
+  ],
+  "sources": [
+    {
+      "abbrev": "",
+      "attributes": [],
+      "author": "A. Author",
+      "media": [],
+      "notes": [],
+      "private": false,
+      "pubinfo": "Synthetic Press",
+      "repositories": [],
+      "title": "Synthetic Parish Register"
+    }
+  ]
+}

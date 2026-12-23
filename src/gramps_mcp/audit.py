@@ -12,6 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
 
 from .shared import settings
+from .write_journal import idempotency_key_hash
 
 _SAFE_ARGUMENTS = {
     "object_type",
@@ -110,7 +111,15 @@ def _safe_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
-def record(ctx: Any, tool: str, arguments: dict[str, Any], outcome: str) -> None:
+def record(
+    ctx: Any,
+    tool: str,
+    arguments: dict[str, Any],
+    outcome: str,
+    *,
+    write_batch_id: str | None = None,
+    idempotency_key_hash_value: str | None = None,
+) -> None:
     """Append a redacted audit event when an audit log is configured."""
 
     try:
@@ -127,6 +136,10 @@ def record(ctx: Any, tool: str, arguments: dict[str, Any], outcome: str) -> None
             "arguments": _safe_arguments(arguments),
             "outcome": outcome,
         }
+        if write_batch_id:
+            event["write_batch_id"] = write_batch_id
+        if idempotency_key_hash_value:
+            event["idempotency_key_hash"] = idempotency_key_hash_value
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(event, separators=(",", ":")) + "\n")
@@ -182,15 +195,34 @@ def audit_tool(func):
         # elicitation, so the audit trail matches what actually ran.
         arguments = kwargs_for_log
         arguments.pop("ctx", None)
+        key_hash_value = None
+        raw_key = kwargs.get("idempotency_key")
+        if isinstance(raw_key, str) and raw_key:
+            try:
+                key_hash_value = idempotency_key_hash(
+                    func.__name__, raw_key
+                )
+            except ValueError:
+                key_hash_value = None
         try:
             result = await func(*args, **kwargs)
         except Exception as exc:
             if ctx is not None:
-                record(ctx, func.__name__, arguments, f"error:{type(exc).__name__}")
+                record(
+                    ctx,
+                    func.__name__,
+                    arguments,
+                    f"error:{type(exc).__name__}",
+                    idempotency_key_hash_value=key_hash_value,
+                )
             raise
         if ctx is not None:
             outcome = "ok"
+            write_batch_id = None
             if isinstance(result, dict):
+                batch_id = result.get("write_batch_id")
+                if isinstance(batch_id, str):
+                    write_batch_id = batch_id
                 operation = result.get("operation")
                 if operation in {"merge_failed", "aborted"}:
                     outcome = cast(str, operation)
@@ -202,7 +234,14 @@ def audit_tool(func):
                     "conflict",
                 }:
                     outcome = cast(str, proposal["status"])
-            record(ctx, func.__name__, arguments, outcome)
+            record(
+                ctx,
+                func.__name__,
+                arguments,
+                outcome,
+                write_batch_id=write_batch_id,
+                idempotency_key_hash_value=key_hash_value,
+            )
         return result
 
     return wrapper

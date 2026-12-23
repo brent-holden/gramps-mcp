@@ -159,11 +159,11 @@ class Tree:
         page = int(request.url.params.get("page", "1"))
         pagesize = int(request.url.params.get("pagesize", "200"))
         start = (page - 1) * pagesize
-        page_items = items[start : start + pagesize]
+        page_items = items[start : start + pagesize]  # type: ignore[index]
         return httpx.Response(
             200,
             json=page_items,
-            headers={"X-Total-Count": str(len(items))},
+            headers={"X-Total-Count": str(len(items))},  # type: ignore[arg-type]
         )
 
 
@@ -174,7 +174,14 @@ def connect(monkeypatch, handler, *, toolsets=None):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=False, toolsets=toolsets))
+    return Client(
+        build_server(
+            enable_writes=False,
+            toolsets=(
+                frozenset({"all"}) if toolsets is None else toolsets
+            ),
+        )
+    )
 
 
 def install_embeddings(monkeypatch, handler):
@@ -1402,9 +1409,12 @@ async def test_mid_run_failure_rolls_back_documents_and_marks_status(
     failure = {"enabled": False, "people_calls": 0}
 
     def failing_handler(request: httpx.Request) -> httpx.Response:
-        if failure["enabled"] and request.url.path == "/api/people/":
+        # Incremental refresh is a single listing scan, so fail on the
+        # events page (after notes/sources/citations/people) to exercise a
+        # mid-run rollback of already-written documents.
+        if failure["enabled"] and request.url.path == "/api/events/":
             failure["people_calls"] += 1
-            if failure["people_calls"] >= 2:
+            if failure["people_calls"] >= 1:
                 raise RuntimeError("boom")
         return original_handler(request)
 

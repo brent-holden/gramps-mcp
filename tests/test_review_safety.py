@@ -800,7 +800,11 @@ async def test_force_is_refused_for_replace_updates(review_env, monkeypatch):
 def test_apply_and_direct_merge_are_destructive(review_env):
     tools = {
         tool.name: tool
-        for tool in anyio.run(build_server(enable_writes=True).list_tools)
+        for tool in anyio.run(
+            build_server(
+                enable_writes=True, toolsets=frozenset({"all"})
+            ).list_tools
+        )
     }
     for name in ("gramps_apply_proposal", "gramps_merge_objects"):
         annotations = tools[name].annotations
@@ -954,6 +958,21 @@ async def test_audit_logs_confirm_after_elicitation(
         token = token_response(request)
         if token:
             return token
+        if request.method == "GET" and request.url.path in {
+            "/api/notes/p1",
+            "/api/notes/p2",
+        }:
+            handle = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(
+                200,
+                json={
+                    "_class": "Note",
+                    "handle": handle,
+                    "gramps_id": f"N-{handle}",
+                    "text": {"_class": "StyledText", "string": "note"},
+                },
+                headers={"ETag": f'"{handle}-v1"'},
+            )
         if request.method == "POST" and request.url.path.endswith("/merge/p2"):
             return httpx.Response(200, json=[])
         return httpx.Response(404, json={})
@@ -969,7 +988,7 @@ async def test_audit_logs_confirm_after_elicitation(
         return mcp_types.ElicitResult(action="accept", content={"confirm": True})
 
     async with Client(
-        build_server(enable_writes=True),
+        build_server(enable_writes=True, toolsets=frozenset({"all"})),
         elicitation_callback=accept,
         mode="legacy",
     ) as client:

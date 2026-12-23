@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "gramps-mcp",
   "display_name": "Gramps Web MCP",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Read, query, analyze, and optionally edit a Gramps Web family tree.",
   "long_description": "A Model Context Protocol server for Gramps Web with broad API coverage: search, structured queries, relationships, timelines, DNA, reports, exports, media, and opt-in write tools. Includes a field-level merge workbench with duplicate discovery, dry-run plans, ETag/fingerprint safety, and undo planning. Read-only by default.",
   "author": {
@@ -20,7 +20,12 @@
     "entry_point": "src/gramps_mcp/server.py",
     "mcp_config": {
       "command": "uv",
-      "args": ["run", "--directory", "${__dirname}", "gramps-mcp"],
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "gramps-mcp"
+      ],
       "env": {
         "GRAMPS_API_URL": "${user_config.api_url}",
         "GRAMPS_USERNAME": "${user_config.username}",
@@ -28,9 +33,20 @@
         "GRAMPS_ACCESS_TOKEN": "${user_config.access_token}",
         "GRAMPS_MCP_ENABLE_WRITES": "${user_config.enable_writes}",
         "GRAMPS_MCP_ENABLE_ADMIN": "${user_config.enable_admin}",
+        "GRAMPS_MCP_PRIVACY_MODE": "${user_config.privacy_mode}",
+        "GRAMPS_MCP_PRIVACY_INCLUDE_PRIVATE": "${user_config.privacy_include_private}",
+        "GRAMPS_MCP_PRIVACY_LIVING": "${user_config.privacy_living}",
+        "GRAMPS_MCP_PRIVACY_YEARS_AFTER_DEATH": "${user_config.privacy_years_after_death}",
+        "GRAMPS_MCP_PRIVACY_TOOL_MODES": "${user_config.privacy_tool_modes}",
+        "GRAMPS_MCP_PRIVACY_MAX_LOOKUPS": "${user_config.privacy_max_lookups}",
+        "GRAMPS_MCP_PRIVACY_TIMEOUT": "${user_config.privacy_timeout}",
+        "GRAMPS_MCP_PRIVACY_AUDIT_LOG": "${user_config.privacy_audit_log}",
         "GRAMPS_MCP_TOOLSETS": "${user_config.toolsets}",
+        "GRAMPS_MCP_CLIENT_PROFILE": "${user_config.client_profile}",
         "GRAMPS_MCP_REVIEW_DIR": "${user_config.review_dir}",
         "GRAMPS_MCP_REVIEW_ACTOR": "${user_config.review_actor}",
+        "GRAMPS_MCP_JOURNAL_DIR": "${user_config.journal_dir}",
+        "GRAMPS_MCP_WRITE_AUTO_BACKUP": "${user_config.auto_backup}",
         "GRAMPS_MCP_DATA_DIR": "${user_config.data_dir}",
         "GRAMPS_MCP_EMBEDDING_API_URL": "${user_config.embedding_api_url}",
         "GRAMPS_MCP_EMBEDDING_MODEL": "${user_config.embedding_model}",
@@ -80,11 +96,74 @@
       "default": false,
       "required": false
     },
+    "privacy_mode": {
+      "type": "string",
+      "title": "Server-wide privacy mode",
+      "description": "off, warn (observation only), redact, or strict (fail closed). Default off.",
+      "default": "off",
+      "required": false
+    },
+    "privacy_include_private": {
+      "type": "boolean",
+      "title": "Include private records in privacy policy",
+      "description": "Server policy floor for private records. Redact/strict clamp per-call policies to this value.",
+      "default": false,
+      "required": false
+    },
+    "privacy_living": {
+      "type": "string",
+      "title": "Living-person policy",
+      "description": "include_all, full_name_only, last_name_only, initials, replace_complete_name, or exclude_all.",
+      "default": "exclude_all",
+      "required": false
+    },
+    "privacy_years_after_death": {
+      "type": "number",
+      "title": "Post-death privacy years",
+      "description": "Treat people as living for this many years after death (0-100).",
+      "default": 0,
+      "required": false
+    },
+    "privacy_tool_modes": {
+      "type": "string",
+      "title": "Per-tool privacy overrides",
+      "description": "Comma-separated tool=mode pairs, e.g. gramps_get=warn,gramps_download_backup=off.",
+      "default": "",
+      "required": false
+    },
+    "privacy_max_lookups": {
+      "type": "number",
+      "title": "Privacy lookup budget",
+      "description": "Maximum privacy lookups per guarded call.",
+      "default": 100,
+      "required": false
+    },
+    "privacy_timeout": {
+      "type": "number",
+      "title": "Privacy lookup timeout",
+      "description": "Wall-clock seconds for privacy analysis per guarded call.",
+      "default": 10,
+      "required": false
+    },
+    "privacy_audit_log": {
+      "type": "string",
+      "title": "Privacy audit log",
+      "description": "Optional path for mode-0600 JSONL privacy audit records (counts only, no identifiers).",
+      "default": "",
+      "required": false
+    },
     "toolsets": {
       "type": "string",
       "title": "Toolsets",
-      "description": "Comma-delimited tool categories: all, core, research, media, writes, review, admin.",
-      "default": "all",
+      "description": "Optional comma-delimited categories: all, essential, core, research, media, writes, review, monitor, admin. Leave blank to use the client profile.",
+      "default": "",
+      "required": false
+    },
+    "client_profile": {
+      "type": "string",
+      "title": "Client profile",
+      "description": "Tool-surface profile used when Toolsets is blank: claude-desktop, generic, claude-code, hermes, or legacy.",
+      "default": "claude-desktop",
       "required": false
     },
     "review_dir": {
@@ -99,6 +178,20 @@
       "title": "Review actor label",
       "description": "Local label recorded on proposals and decisions. Not an authenticated identity.",
       "default": "local",
+      "required": false
+    },
+    "journal_dir": {
+      "type": "directory",
+      "title": "Write journal directory",
+      "description": "Local directory for write-ahead batches, snapshots, and idempotency records. Contains full historical records; keep it private.",
+      "default": "${HOME}/.local/state/gramps-mcp/journal",
+      "required": false
+    },
+    "auto_backup": {
+      "type": "string",
+      "title": "Automatic pre-write backups",
+      "description": "off, destructive, or all. Requires administrative tools; best-effort behavior is controlled by GRAMPS_MCP_WRITE_AUTO_BACKUP_BEST_EFFORT.",
+      "default": "off",
       "required": false
     },
     "data_dir": {
@@ -130,10 +223,19 @@
   },
   "tools_generated": true,
   "prompts_generated": true,
-  "keywords": ["gramps", "genealogy", "family-tree", "mcp"],
+  "keywords": [
+    "gramps",
+    "genealogy",
+    "family-tree",
+    "mcp"
+  ],
   "license": "AGPL-3.0-or-later",
   "compatibility": {
-    "platforms": ["darwin", "linux", "win32"],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ],
     "runtimes": {
       "python": ">=3.11"
     }

@@ -1,0 +1,46 @@
+{
+  "backend": "live",
+  "checks": {
+    "citations": {
+      "passed": true,
+      "score": 1.0
+    },
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "evidence-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "sources": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f38820d7af46d2e8ab0612c6b7087c8ab3d5ebf3",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 11494,
+  "scenario_id": "evidence-birth-citations",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "5a014d5b41de5318359da08c204ad9488056866f855a4ea99556b86099abb5ff",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

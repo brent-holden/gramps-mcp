@@ -67,7 +67,13 @@ def connect(monkeypatch, handler, *, writes: bool = False, admin: bool = False):
         return real_client(settings, transport=httpx.MockTransport(handler))
 
     monkeypatch.setattr(server_module, "GrampsClient", factory)
-    return Client(build_server(enable_writes=writes, enable_admin=admin))
+    return Client(
+        build_server(
+            enable_writes=writes,
+            enable_admin=admin,
+            toolsets=frozenset({"all"}),
+        )
+    )
 
 
 def make_proposal(tmp_path: Path, **overrides) -> Proposal:
@@ -95,7 +101,9 @@ def test_review_tools_available_read_only(review_env):
     tools = {
         tool.name: tool
         for tool in anyio.run(
-            build_server(enable_writes=False).list_tools
+            build_server(
+                enable_writes=False, toolsets=frozenset({"all"})
+            ).list_tools
         )
     }
     for name in REVIEW_READ_TOOL_NAMES | REVIEW_LOCAL_WRITE_TOOL_NAMES:

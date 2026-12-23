@@ -26,12 +26,136 @@ EXPECTED_NAME = "gramps-web-mcp"
 EXPECTED_SCRIPTS = {
     "gramps-mcp": "gramps_mcp.server:main",
     "gramps-mcp-doctor": "gramps_mcp.doctor:run_doctor",
+    "gramps-mcp-tool-docs": "gramps_mcp.tool_docs:main",
 }
+REQUIRED_WHEEL_FILES = ("gramps_mcp/tool_manifest.json",)
 GHCR_IMAGE = "ghcr.io/brent-holden/gramps-mcp"
+GITHUB_TAG_URL = (
+    "https://github.com/brent-holden/gramps-mcp/archive/refs/tags/v{version}.tar.gz"
+)
 
 
 def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def formula_source_errors(formula: str, version: str) -> list[str]:
+    """Check the formula version, source URL, and SHA.
+
+    The pre-release formula may point at the GitHub tag tarball (which keeps
+    ``brew audit`` happy before PyPI exists). After publishing,
+    ``refresh-formula.py`` replaces it with the PyPI sdist URL, either the
+    short ``.../gramps_web_mcp-X.Y.Z.tar.gz`` form or a full
+    ``files.pythonhosted.org`` URL.
+    """
+
+    errors: list[str] = []
+    formula_version = re.search(r'^\s*version\s+"([^"]+)"', formula, re.MULTILINE)
+    if formula_version is None or formula_version.group(1) != version:
+        found = formula_version.group(1) if formula_version else None
+        errors.append(
+            f"Formula/gramps-web-mcp.rb version must be {version!r}, got {found!r}"
+        )
+
+    url_match = re.search(r'^\s*url\s+"([^"]+)"', formula, re.MULTILINE)
+    url = url_match.group(1) if url_match else None
+    pypi_sdist = f"gramps_web_mcp-{version}.tar.gz"
+    github_url = GITHUB_TAG_URL.format(version=version)
+    if url is None:
+        errors.append("Formula/gramps-web-mcp.rb must have a url")
+    elif pypi_sdist not in url and url != github_url:
+        errors.append(
+            "Formula/gramps-web-mcp.rb url must reference "
+            f"{pypi_sdist} (PyPI) or {github_url} (GitHub tag), got {url!r}"
+        )
+
+    formula_sha = re.search(r'^\s*sha256\s+"([^"]+)"', formula, re.MULTILINE)
+    sha_value = formula_sha.group(1) if formula_sha else None
+    if (
+        sha_value is None
+        or re.fullmatch(r"[0-9a-f]{64}", sha_value) is None
+        or sha_value == "0" * 64
+    ):
+        errors.append(
+            "Formula/gramps-web-mcp.rb must have a 64-character lowercase hex "
+            "sha256 (an all-zero placeholder is not allowed)"
+        )
+    return errors
+
+
+def wheel_errors(wheel: Path, version: str) -> list[str]:
+    """Inspect a built wheel's METADATA and console entry points."""
+
+    errors: list[str] = []
+
+    def check(condition: bool, message: str) -> None:
+        if not condition:
+            errors.append(message)
+
+    try:
+        with zipfile.ZipFile(wheel) as archive:
+            names = archive.namelist()
+            for required in REQUIRED_WHEEL_FILES:
+                check(
+                    required in names,
+                    f"{wheel}: missing required package data {required!r}",
+                )
+            metadata_names = [
+                name for name in names if name.endswith(".dist-info/METADATA")
+            ]
+            check(
+                len(metadata_names) == 1,
+                f"{wheel}: expected one .dist-info/METADATA, "
+                f"found {len(metadata_names)}",
+            )
+            if len(metadata_names) == 1:
+                metadata = BytesParser(policy=policy.default).parsebytes(
+                    archive.read(metadata_names[0])
+                )
+                check(
+                    metadata.get("Name") == EXPECTED_NAME,
+                    f"{wheel}: METADATA Name must be {EXPECTED_NAME!r}, "
+                    f"got {metadata.get('Name')!r}",
+                )
+                check(
+                    metadata.get("Version") == version,
+                    f"{wheel}: METADATA Version must be {version!r}, "
+                    f"got {metadata.get('Version')!r}",
+                )
+
+            entry_names = [
+                name
+                for name in names
+                if name.endswith(".dist-info/entry_points.txt")
+            ]
+            check(
+                len(entry_names) == 1,
+                f"{wheel}: expected one .dist-info/entry_points.txt, "
+                f"found {len(entry_names)}",
+            )
+            if len(entry_names) == 1:
+                entry_points = configparser.ConfigParser()
+                entry_points.optionxform = str  # type: ignore[assignment]
+                entry_points.read_string(
+                    archive.read(entry_names[0]).decode("utf-8")
+                )
+                check(
+                    entry_points.has_section("console_scripts"),
+                    f"{wheel}: entry_points.txt has no [console_scripts]",
+                )
+                if entry_points.has_section("console_scripts"):
+                    for command, target in EXPECTED_SCRIPTS.items():
+                        actual = entry_points.get(
+                            "console_scripts", command, fallback=None
+                        )
+                        check(
+                            actual == target,
+                            f"{wheel}: console script {command!r} must be "
+                            f"{target!r}, got {actual!r}",
+                        )
+    except (OSError, zipfile.BadZipFile) as exc:
+        errors.append(f"cannot inspect wheel {wheel}: {exc}")
+    return errors
 
 
 def main() -> int:
@@ -79,6 +203,16 @@ def main() -> int:
             f"pyproject.toml project.scripts[{command!r}] must be {target!r}, "
             f"got {scripts.get(command)!r}",
         )
+    package_data = (
+        pyproject.get("tool", {})
+        .get("setuptools", {})
+        .get("package-data", {})
+    )
+    check(
+        "tool_manifest.json" in package_data.get("gramps_mcp", []),
+        "pyproject.toml [tool.setuptools.package-data] must include "
+        "gramps_mcp/tool_manifest.json",
+    )
 
     init_path = ROOT / "src/gramps_mcp/__init__.py"
     try:
@@ -133,28 +267,7 @@ def main() -> int:
     except OSError as exc:
         errors.append(f"cannot read {formula_path.relative_to(ROOT)}: {exc}")
         formula = ""
-    formula_version = re.search(
-        r'^\s*version\s+"([^"]+)"', formula, re.MULTILINE
-    )
-    check(
-        formula_version is not None and formula_version.group(1) == version,
-        f"Formula/gramps-web-mcp.rb version must be {version!r}, "
-        f"got {formula_version.group(1) if formula_version else None!r}",
-    )
-    check(
-        f"gramps_web_mcp-{version}.tar.gz" in formula,
-        f"Formula/gramps-web-mcp.rb must reference "
-        f"gramps_web_mcp-{version}.tar.gz",
-    )
-    formula_sha = re.search(
-        r'^\s*sha256\s+"([^"]+)"', formula, re.MULTILINE
-    )
-    check(
-        formula_sha is not None
-        and re.fullmatch(r"[0-9a-f]{64}", formula_sha.group(1)) is not None,
-        "Formula/gramps-web-mcp.rb must have a 64-character lowercase hex "
-        "sha256",
-    )
+    errors.extend(formula_source_errors(formula, version))
 
     for relative in (
         "deploy/nomad/gramps-mcp.nomad.hcl",
@@ -196,64 +309,7 @@ def main() -> int:
         wheel_paths.extend(Path(match) for match in matches)
 
     for wheel in wheel_paths:
-        try:
-            with zipfile.ZipFile(wheel) as archive:
-                names = archive.namelist()
-                metadata_names = [
-                    name for name in names if name.endswith(".dist-info/METADATA")
-                ]
-                check(
-                    len(metadata_names) == 1,
-                    f"{wheel}: expected one .dist-info/METADATA, "
-                    f"found {len(metadata_names)}",
-                )
-                if len(metadata_names) == 1:
-                    metadata = BytesParser(policy=policy.default).parsebytes(
-                        archive.read(metadata_names[0])
-                    )
-                    check(
-                        metadata.get("Name") == EXPECTED_NAME,
-                        f"{wheel}: METADATA Name must be {EXPECTED_NAME!r}, "
-                        f"got {metadata.get('Name')!r}",
-                    )
-                    check(
-                        metadata.get("Version") == version,
-                        f"{wheel}: METADATA Version must be {version!r}, "
-                        f"got {metadata.get('Version')!r}",
-                    )
-
-                entry_names = [
-                    name
-                    for name in names
-                    if name.endswith(".dist-info/entry_points.txt")
-                ]
-                check(
-                    len(entry_names) == 1,
-                    f"{wheel}: expected one .dist-info/entry_points.txt, "
-                    f"found {len(entry_names)}",
-                )
-                if len(entry_names) == 1:
-                    entry_points = configparser.ConfigParser()
-                    entry_points.optionxform = str  # type: ignore[method-assign]
-                    entry_points.read_string(
-                        archive.read(entry_names[0]).decode("utf-8")
-                    )
-                    check(
-                        entry_points.has_section("console_scripts"),
-                        f"{wheel}: entry_points.txt has no [console_scripts]",
-                    )
-                    if entry_points.has_section("console_scripts"):
-                        for command, target in EXPECTED_SCRIPTS.items():
-                            actual = entry_points.get(
-                                "console_scripts", command, fallback=None
-                            )
-                            check(
-                                actual == target,
-                                f"{wheel}: console script {command!r} must be "
-                                f"{target!r}, got {actual!r}",
-                            )
-        except (OSError, zipfile.BadZipFile) as exc:
-            errors.append(f"cannot inspect wheel {wheel}: {exc}")
+        errors.extend(wheel_errors(wheel, version))
 
     if errors:
         print("Packaging checks failed:", file=sys.stderr)
