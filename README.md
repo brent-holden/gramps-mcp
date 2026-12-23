@@ -5,17 +5,17 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 access to a family tree: search, query, relationships, timelines, ancestors,
 descendants, reports, DNA matches, change history, exports, backups, media
 processing, and more. The server covers the Gramps Web API broadly, including
-76 read/analysis tools and 56 write tools, plus the local review
-workflow's 9 read-only tools and 1 write tool (85 read + 57 write = 142
+79 read/analysis tools and 56 write tools, plus the local review
+workflow's 9 read-only tools and 1 write tool (88 read + 57 write = 145
 total). Write tools are **disabled by default**.
 
 ## Why this server?
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **76 read + 56 opt-in write = 132**, plus 9 review read + 1 review write = 142 total | 16 documented tools |
+| Tools | **79 read + 56 opt-in write = 135**, plus 9 review read + 1 review write = 145 total | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
-| Search and retrieval | Full-text search, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
+| Search and retrieval | Full-text search, local lexical/semantic/hybrid index, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
 | Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
 | Writes | Create/update all 10 types, guided workflows, merge, bulk edit/delete, bookmarks, custom filters, imports, backups, media processing, tree administration; **off by default** | Create/update for 9 types |
 | Safety | Read-only default, explicit write gate, delete/undo confirmation, media-root confinement, output limits | JWT auth, environment config, Pydantic validation |
@@ -174,7 +174,7 @@ mcp_servers:
     timeout: 30
 ```
 
-Verify with `hermes mcp test gramps`; Hermes should report **85 tools** with
+Verify with `hermes mcp test gramps`; Hermes should report **88 tools** with
 the read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
@@ -306,12 +306,16 @@ For Hermes Agent, follow hermes/README.md instead of the Claude Desktop steps.
 | `gramps_comment_proposal` | Add a local comment to a proposal |
 | `gramps_approve_proposal` | Mark a proposal approved for application |
 | `gramps_reject_proposal` | Reject a proposal |
+| `gramps_semantic_index` | Build or refresh the local lexical/semantic index |
+| `gramps_semantic_search` | Search the local index with lexical, semantic, or hybrid ranking |
+| `gramps_semantic_index_status` | Report index location, size, counts, freshness, and embeddings |
 
 The `gramps_propose_*`, comment, approve, and reject tools are local workflow
 actions: they work with the read-only server but are annotated as writes
 because they change local review state, not the Gramps tree.
-
-All read tools are annotated read-only and idempotent.
+`gramps_semantic_index` is also a local write: it updates an index file on
+the MCP server and never modifies the Gramps tree. Read tools that do not
+change local state are annotated read-only and idempotent.
 
 ### Write tools (opt-in)
 
@@ -479,6 +483,34 @@ multi-user authorization system. Actor names are labels, not authenticated
 identities. Anyone who can call a write-enabled server can apply proposals or
 use the direct write tools. Approval is a workflow marker, not a security
 boundary.
+
+## Local semantic search
+
+`gramps_semantic_index` builds a private SQLite index of notes, sources,
+citations, people, events, and places. It never writes to Gramps. The index
+lives in `GRAMPS_MCP_DATA_DIR` (default `~/.local/share/gramps-mcp`) with a
+filename derived from the Gramps API URL, so separate trees do not collide.
+Files are mode `0600` and directories mode `0700`.
+
+Lexical search works without any additional service and uses SQLite FTS5, with
+a `LIKE` fallback when FTS5 is unavailable. Optional semantic/hybrid ranking
+uses an OpenAI-compatible embeddings endpoint:
+
+```dotenv
+GRAMPS_MCP_EMBEDDING_API_URL=https://embeddings.example.com/v1
+GRAMPS_MCP_EMBEDDING_MODEL=text-embedding-3-small
+GRAMPS_MCP_EMBEDDING_API_KEY=your-key
+```
+
+Then run `gramps_semantic_index` once, and use
+`gramps_semantic_search(query="...", mode="hybrid")`. Results include Gramps
+handles and citation handles for follow-up with `gramps_get` and the evidence
+tools. `gramps_semantic_index_status` reports freshness, counts, size, and
+whether the index matches the configured embedding model. Changing the model
+marks old embeddings stale and re-embeds the corpus on the next refresh.
+
+The index is available in the `core`, `research`, and `all` toolsets. Limits
+for objects, characters, and embeddings are configurable; see `.env.example`.
 
 ## API coverage
 

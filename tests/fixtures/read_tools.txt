@@ -52,8 +52,8 @@ gramps_get_recent_changes
 gramps_get_relationship
 gramps_get_relationship_paths
 gramps_get_report
-gramps_get_research_log
 gramps_get_researcher
+gramps_get_research_log
 gramps_get_server_metadata
 gramps_get_task
 gramps_get_transaction
@@ -80,6 +80,9 @@ gramps_query
 gramps_query_people
 gramps_reject_proposal
 gramps_search
+gramps_semantic_index
+gramps_semantic_index_status
+gramps_semantic_search
 gramps_translate
 gramps_verify_tree
 gramps_wait_for_task

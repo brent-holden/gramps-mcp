@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .semantic import SEMANTIC_TOOL_NAMES
 from .shared import CLASS_NAMES
 
 BASE_WRITE_TOOL_NAMES = {
@@ -75,7 +76,7 @@ CORE_TOOL_NAMES = {
     "gramps_get_report",
     "gramps_list_reports",
     "gramps_get_capabilities",
-}
+} | SEMANTIC_TOOL_NAMES
 
 MEDIA_MARKERS = (
     "media",
@@ -126,6 +127,8 @@ def tool_enabled(
     if "all" in toolsets:
         return True
     categories = {category_for(tool_name, extra_write_names)}
+    if tool_name in SEMANTIC_TOOL_NAMES:
+        categories.add("research")
     if is_write:
         categories.add("writes")
         if tool_name in ADMIN_TOOL_NAMES:

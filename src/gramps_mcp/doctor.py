@@ -53,6 +53,11 @@ async def _check() -> dict[str, Any]:
         "audit_log": str(settings.audit_log) if settings.audit_log else None,
         "review_dir": str(settings.review_dir),
         "review_actor": settings.review_actor,
+        "semantic_index_path": str(settings.semantic_index_path),
+        "semantic_index_exists": settings.semantic_index_path.is_file(),
+        "embeddings_configured": settings.embeddings_configured,
+        "embedding_model": settings.embedding_model,
+        "embedding_config_warning": settings.embedding_config_warning,
     }
 
 

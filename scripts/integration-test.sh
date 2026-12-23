@@ -10,10 +10,11 @@ COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.integration.yml}"
 USERNAME="integration-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
 PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 REVIEW_DIR="$(mktemp -d)"
+SEMANTIC_DIR="$(mktemp -d)"
 
 cleanup() {
   "${COMPOSE[@]}" -f "$COMPOSE_FILE" down -v >/dev/null 2>&1 || true
-  rm -rf "$REVIEW_DIR"
+  rm -rf "$REVIEW_DIR" "$SEMANTIC_DIR"
 }
 trap cleanup EXIT
 
@@ -50,6 +51,8 @@ export GRAMPS_MCP_ENABLE_ADMIN=true
 export GRAMPS_MCP_LOG_LEVEL=WARNING
 export GRAMPS_MCP_REVIEW_DIR="$REVIEW_DIR"
 export GRAMPS_MCP_REVIEW_ACTOR=integration-test
+export GRAMPS_MCP_DATA_DIR="$SEMANTIC_DIR"
+export GRAMPS_MCP_SEMANTIC_INDEX_PATH="$SEMANTIC_DIR/semantic.sqlite3"
 
 "$PYTHON" - <<'PY'
 import os

@@ -5,8 +5,15 @@ services:
       - .env
     ports:
       - "127.0.0.1:8000:8000"
+    environment:
+      GRAMPS_MCP_DATA_DIR: /data
     volumes:
       # Optional: only needed for file upload/import tools.
       - ./media:/media:ro
       - ./imports:/imports:ro
+      # Persistent local semantic index.
+      - gramps-mcp-data:/data
     restart: unless-stopped
+
+volumes:
+  gramps-mcp-data:

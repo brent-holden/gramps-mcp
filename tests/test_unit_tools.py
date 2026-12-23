@@ -100,7 +100,9 @@ async def test_read_tools_are_annotated_read_only(gramps_env, monkeypatch):
         tools = await client.list_tools()
         assert tools.tools
         for tool in tools.tools:
-            if tool.name in REVIEW_LOCAL_WRITE_TOOL_NAMES:
+            if tool.name in REVIEW_LOCAL_WRITE_TOOL_NAMES | {
+                "gramps_semantic_index"
+            }:
                 assert tool.annotations.read_only_hint is False
                 assert tool.annotations.destructive_hint is False
             else:

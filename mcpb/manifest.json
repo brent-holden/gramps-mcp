@@ -30,7 +30,11 @@
         "GRAMPS_MCP_ENABLE_ADMIN": "${user_config.enable_admin}",
         "GRAMPS_MCP_TOOLSETS": "${user_config.toolsets}",
         "GRAMPS_MCP_REVIEW_DIR": "${user_config.review_dir}",
-        "GRAMPS_MCP_REVIEW_ACTOR": "${user_config.review_actor}"
+        "GRAMPS_MCP_REVIEW_ACTOR": "${user_config.review_actor}",
+        "GRAMPS_MCP_DATA_DIR": "${user_config.data_dir}",
+        "GRAMPS_MCP_EMBEDDING_API_URL": "${user_config.embedding_api_url}",
+        "GRAMPS_MCP_EMBEDDING_MODEL": "${user_config.embedding_model}",
+        "GRAMPS_MCP_EMBEDDING_API_KEY": "${user_config.embedding_api_key}"
       }
     }
   },
@@ -95,6 +99,32 @@
       "title": "Review actor label",
       "description": "Local label recorded on proposals and decisions. Not an authenticated identity.",
       "default": "local",
+      "required": false
+    },
+    "data_dir": {
+      "type": "directory",
+      "title": "Local data directory",
+      "description": "Directory for the private semantic search index.",
+      "default": "${HOME}/.local/share/gramps-mcp",
+      "required": false
+    },
+    "embedding_api_url": {
+      "type": "string",
+      "title": "Embedding API URL",
+      "description": "Optional OpenAI-compatible base URL for semantic search, e.g. https://host/v1.",
+      "required": false
+    },
+    "embedding_model": {
+      "type": "string",
+      "title": "Embedding model",
+      "description": "Embedding model name. Required when an embedding API URL is set.",
+      "required": false
+    },
+    "embedding_api_key": {
+      "type": "string",
+      "title": "Embedding API key",
+      "description": "Optional bearer token for the embedding endpoint.",
+      "sensitive": true,
       "required": false
     }
   },

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -14,6 +16,40 @@ def _env_bool(name: str, default: bool = False) -> bool:
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer") from exc
+    return max(minimum, min(value, maximum))
+
+
+def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    return max(minimum, min(value, maximum))
+
+
+def _default_data_dir() -> Path:
+    if os.name == "nt":
+        base = Path(
+            os.environ.get("LOCALAPPDATA", "~/AppData/Local")
+        ).expanduser()
+    else:
+        base = Path(
+            os.environ.get("XDG_DATA_HOME", "~/.local/share")
+        ).expanduser()
+    return base / "gramps-mcp"
 
 
 def _load_env_file() -> Path:
@@ -88,6 +124,23 @@ class Settings:
     http_resource_url: str = "http://127.0.0.1:8000"
     review_dir: Path = Path("~/.local/state/gramps-mcp/reviews")
     review_actor: str = "local"
+    data_dir: Path = field(default_factory=_default_data_dir)
+    semantic_index_path: Path = field(
+        default_factory=lambda: _default_data_dir() / "semantic.sqlite3"
+    )
+    embedding_api_url: str | None = None
+    embedding_model: str | None = None
+    embedding_api_key: str | None = field(default=None, repr=False)
+    embedding_config_warning: str | None = None
+    embedding_timeout: float = 60.0
+    embedding_batch_size: int = 32
+    semantic_page_size: int = 200
+    semantic_max_objects_per_type: int = 25_000
+    semantic_max_objects: int = 100_000
+    semantic_max_chars_per_object: int = 20_000
+    semantic_max_index_chars: int = 64_000_000
+    semantic_max_embeddings: int = 20_000
+    semantic_embedding_chars: int = 6_000
 
     @property
     def has_credentials(self) -> bool:
@@ -96,6 +149,10 @@ class Settings:
             or self.refresh_token
             or (self.username and self.password)
         )
+
+    @property
+    def embeddings_configured(self) -> bool:
+        return bool(self.embedding_api_url and self.embedding_model)
 
 
 def load_settings() -> Settings:
@@ -140,6 +197,42 @@ def load_settings() -> Settings:
         or "local"
     )
 
+    data_dir_value = os.environ.get("GRAMPS_MCP_DATA_DIR")
+    data_dir = (
+        Path(data_dir_value).expanduser()
+        if data_dir_value
+        else _default_data_dir()
+    )
+    index_path_value = os.environ.get("GRAMPS_MCP_SEMANTIC_INDEX_PATH")
+    if index_path_value:
+        semantic_index_path = Path(index_path_value).expanduser()
+    else:
+        digest = hashlib.sha256(api_url.encode("utf-8")).hexdigest()[:16]
+        semantic_index_path = data_dir / f"semantic-{digest}.sqlite3"
+
+    embedding_url = os.environ.get("GRAMPS_MCP_EMBEDDING_API_URL")
+    embedding_url = embedding_url.strip().rstrip("/") if embedding_url else None
+    if embedding_url:
+        parsed = urlsplit(embedding_url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError(
+                "GRAMPS_MCP_EMBEDDING_API_URL must be an http(s) URL without "
+                "embedded credentials"
+            )
+    embedding_model = os.environ.get("GRAMPS_MCP_EMBEDDING_MODEL")
+    embedding_model = embedding_model.strip() if embedding_model else None
+    embedding_warning = None
+    if bool(embedding_url) != bool(embedding_model):
+        embedding_warning = (
+            "Semantic embeddings are disabled: set both "
+            "GRAMPS_MCP_EMBEDDING_API_URL and GRAMPS_MCP_EMBEDDING_MODEL."
+        )
+
     settings = Settings(
         api_url=api_url,
         username=os.environ.get("GRAMPS_USERNAME"),
@@ -168,6 +261,39 @@ def load_settings() -> Settings:
         http_resource_url=http_resource,
         review_dir=review_dir,
         review_actor=review_actor,
+        data_dir=data_dir,
+        semantic_index_path=semantic_index_path,
+        embedding_api_url=embedding_url,
+        embedding_model=embedding_model,
+        embedding_api_key=os.environ.get("GRAMPS_MCP_EMBEDDING_API_KEY") or None,
+        embedding_config_warning=embedding_warning,
+        embedding_timeout=_env_float(
+            "GRAMPS_MCP_EMBEDDING_TIMEOUT", 60.0, 1.0, 600.0
+        ),
+        embedding_batch_size=_env_int(
+            "GRAMPS_MCP_EMBEDDING_BATCH_SIZE", 32, 1, 256
+        ),
+        semantic_page_size=_env_int(
+            "GRAMPS_MCP_SEMANTIC_PAGE_SIZE", 200, 10, 1000
+        ),
+        semantic_max_objects_per_type=_env_int(
+            "GRAMPS_MCP_SEMANTIC_MAX_OBJECTS_PER_TYPE", 25_000, 1, 1_000_000
+        ),
+        semantic_max_objects=_env_int(
+            "GRAMPS_MCP_SEMANTIC_MAX_OBJECTS", 100_000, 1, 5_000_000
+        ),
+        semantic_max_chars_per_object=_env_int(
+            "GRAMPS_MCP_SEMANTIC_MAX_CHARS_PER_OBJECT", 20_000, 100, 1_000_000
+        ),
+        semantic_max_index_chars=_env_int(
+            "GRAMPS_MCP_SEMANTIC_MAX_INDEX_CHARS", 64_000_000, 1_000, 2_000_000_000
+        ),
+        semantic_max_embeddings=_env_int(
+            "GRAMPS_MCP_SEMANTIC_MAX_EMBEDDINGS", 20_000, 0, 1_000_000
+        ),
+        semantic_embedding_chars=_env_int(
+            "GRAMPS_MCP_SEMANTIC_EMBEDDING_CHARS", 6_000, 100, 100_000
+        ),
     )
     if not settings.has_credentials:
         raise ValueError(

@@ -24,6 +24,8 @@ from .extras_write import EXTRA_WRITE_TOOL_NAMES
 from .quality import QUALITY_TITLES, QUALITY_TOOLS
 from .resources import register_resources
 from .review import register_review_tools
+from .semantic import SEMANTIC_TITLES, SEMANTIC_TOOLS
+from .shared import LOCAL_INDEX
 from .formatting import summarize_items, summarize_object
 from .extras_write import register_extra_write_tools
 from .config import load_settings, writes_enabled
@@ -927,6 +929,12 @@ READ_TOOLS = [
 READ_TOOLS.extend(EXTRA_READ_TOOLS)
 READ_TOOLS.extend(QUALITY_TOOLS)
 READ_TOOLS.extend(EVIDENCE_TOOLS)
+READ_TOOLS.extend(SEMANTIC_TOOLS)
+READ_TOOL_TITLES.update(SEMANTIC_TITLES)
+
+
+def _read_tool_annotations(name: str):
+    return LOCAL_INDEX if name == "gramps_semantic_index" else READ_ONLY
 
 
 def register_read_tools(mcp: MCPServer) -> None:
@@ -935,7 +943,7 @@ def register_read_tools(mcp: MCPServer) -> None:
             name=func.__name__,
             title=READ_TOOL_TITLES[func.__name__],
             description=func.__doc__,
-            annotations=READ_ONLY,
+            annotations=_read_tool_annotations(func.__name__),
         )(tool_errors(func))
 
 
@@ -1006,7 +1014,7 @@ def build_server(
                 name=func.__name__,
                 title=READ_TOOL_TITLES[func.__name__],
                 description=func.__doc__,
-                annotations=READ_ONLY,
+                annotations=_read_tool_annotations(func.__name__),
             )(tool_errors(func))
     register_resources(server)
     register_review_tools(

@@ -100,6 +100,39 @@ async def _find_handle(client, object_type: str, name: str) -> str:
 
 
 @pytest.mark.anyio
+async def test_semantic_index_and_search(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv(
+        "GRAMPS_MCP_SEMANTIC_INDEX_PATH", str(tmp_path / "semantic.sqlite3")
+    )
+    async with Client(build_server(enable_writes=False)) as client:
+        indexed = await client.call_tool(
+            "gramps_semantic_index", {"full": True}
+        )
+        assert indexed.is_error is False
+        payload = indexed.structured_content
+        assert payload["complete"] is True
+        assert payload["total_documents"] >= 1
+        assert payload["counts_by_type"]["person"] >= 1
+
+        search = await client.call_tool(
+            "gramps_semantic_search",
+            {"query": "Parish Register", "mode": "lexical", "limit": 5},
+        )
+        assert search.is_error is False
+        assert search.structured_content["count"] >= 1
+        assert any(
+            item["object_type"] == "source"
+            for item in search.structured_content["results"]
+        )
+
+        status = await client.call_tool("gramps_semantic_index_status", {})
+        assert status.is_error is False
+        assert status.structured_content["exists"] is True
+        assert status.structured_content["total_documents"] >= 1
+
+
+@pytest.mark.anyio
 async def test_evidence_workflows():
     async with Client(build_server(enable_writes=False)) as client:
         handle = await _find_handle(client, "person", "Evidence Person")

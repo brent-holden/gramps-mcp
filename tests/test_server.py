@@ -43,7 +43,7 @@ async def test_tools_are_deterministic_and_read_only(client):
         | REVIEW_READ_TOOL_NAMES
         | REVIEW_LOCAL_WRITE_TOOL_NAMES
     )
-    local_writes = REVIEW_LOCAL_WRITE_TOOL_NAMES
+    local_writes = REVIEW_LOCAL_WRITE_TOOL_NAMES | {"gramps_semantic_index"}
     for tool in first.tools:
         assert tool.input_schema["type"] == "object"
         assert tool.annotations.read_only_hint is (tool.name not in local_writes)
