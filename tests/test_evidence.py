@@ -582,6 +582,7 @@ def test_date_and_place_compatibility_helpers():
     assert _dates_compatible(no_sortval, no_sortval_nearby, 2)
 
     span = {
+        "modifier": 4,
         "dateval": [1, 5, 1900, False, 31, 5, 1900, False],
         "sortval": 100,
     }
@@ -591,10 +592,15 @@ def test_date_and_place_compatibility_helpers():
         {"text": "about 1900"}, {"dateval": [1, 1, 1900, False]}, 0
     )
     assert not _dates_compatible({"text": "1901"}, {"text": "1902"}, 0)
-    assert _dates_compatible({"text": "Boston, 1900"}, {"text": "boston 1900"}, 0)
+    assert (
+        _dates_compatible(
+            {"text": "Boston, 1900"}, {"text": "boston 1900"}, 0
+        )
+        is None
+    )
 
     assert _places_same("pl1", "Boston", "pl1", "Elsewhere")
-    assert _places_same("pl1", "Boston", "pl2", "boston,")
+    assert _places_same("pl1", "Boston", "pl2", "boston,") is None
     assert not _places_same("pl1", "Boston", "pl2", "Cambridge")
 
 
@@ -626,7 +632,7 @@ async def test_person_evidence_aggregates_facts_and_citations(gramps_env, monkey
         "event:e_death",
         "family:f1",
         "event:e_marr",
-        "child:p_child",
+        "child:f1:p_child",
         "parent_family:f2",
         "association:0",
         "media:0",
@@ -642,9 +648,13 @@ async def test_person_evidence_aggregates_facts_and_citations(gramps_env, monkey
     assert birth1["citations"][0]["attached_to"] == ["event:e_birth1"]
 
     assert facts["event:e_birth2"]["source_handles"] == ["s2"]
-    assert facts["event:e_marr"]["citation_count"] == 2
-    assert facts["child:p_child"]["citation_count"] == 2
-    assert facts["parent_family:f2"]["citation_count"] == 2
+    assert facts["event:e_marr"]["citation_count"] == 1
+    assert facts["event:e_marr"]["direct_citation_count"] == 1
+    assert facts["event:e_marr"]["inherited_citation_count"] == 1
+    assert facts["child:f1:p_child"]["citation_count"] == 1
+    assert facts["child:f1:p_child"]["inherited_citation_count"] == 1
+    assert facts["parent_family:f2"]["citation_count"] == 1
+    assert facts["parent_family:f2"]["inherited_citation_count"] == 1
     assert facts["gender"]["evidence_status"] == "not_applicable"
     assert facts["address:0"]["evidence_status"] == "uncited"
 

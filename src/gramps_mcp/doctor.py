@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import json
 from typing import Any
 
@@ -7,23 +8,91 @@ import anyio
 
 from . import __version__
 from .client import GrampsClient
-from .config import load_settings
+from .compatibility import (
+    LATEST_TESTED_API_VERSION,
+    MINIMUM_API_VERSION,
+    TESTED_API_VERSIONS,
+    is_compatible,
+    version_status,
+    version_tuple,
+)
+from .config import Settings, load_settings
+from .profiles import ConnectionProfile, ProfileRegistry, load_profile_registry
+from .telemetry import otel_dependencies_available
 from .server import build_server
 
-TESTED_API_VERSION = "3.27.2"
-MINIMUM_API_VERSION = (3, 27)
+TESTED_API_VERSION = LATEST_TESTED_API_VERSION
 
 
 def _version_tuple(value: str | None) -> tuple[int, ...]:
-    parts = []
-    for piece in (value or "").split("."):
-        digits = "".join(ch for ch in piece if ch.isdigit())
-        parts.append(int(digits or 0))
-    return tuple(parts)
+    """Backward-compatible alias for the shared version parser."""
+
+    return version_tuple(value)
 
 
-async def _check() -> dict[str, Any]:
-    settings = load_settings()
+def _telemetry_installed() -> bool:
+    return otel_dependencies_available()
+
+
+def _diff_status(settings: Settings) -> dict[str, Any]:
+    """Return local diff-session directory status without creating it."""
+
+    directory = settings.diff_dir
+    status: dict[str, Any] = {
+        "directory": str(directory),
+        "exists": False,
+        "sessions": 0,
+        "allow_deletions": settings.diff_allow_deletions,
+        "allowed_profiles": list(settings.diff_allowed_profiles),
+        "max_records": settings.diff_max_records,
+        "max_changes": settings.diff_max_changes,
+        "max_apply_changes": settings.diff_max_apply_changes,
+    }
+    try:
+        if directory.is_dir():
+            status["exists"] = True
+            status["sessions"] = sum(
+                1
+                for child in directory.iterdir()
+                if child.is_dir() and child.name.startswith("diff_")
+            )
+    except OSError:
+        pass
+    return status
+
+
+def _warnings_for(settings: Settings, status: str) -> list[str]:
+    warnings: list[str] = []
+    if status == "newer":
+        warnings.append(
+            "The Gramps Web API is newer than the latest tested version "
+            f"({LATEST_TESTED_API_VERSION}); some behavior may differ."
+        )
+    elif status == "untested":
+        warnings.append(
+            "The Gramps Web API version is supported but is not one of the "
+            f"tested versions ({', '.join(TESTED_API_VERSIONS)})."
+        )
+    elif status == "unsupported":
+        warnings.append(
+            "The Gramps Web API is older than the minimum supported version "
+            f"{'.'.join(str(part) for part in MINIMUM_API_VERSION)}."
+        )
+    if settings.otel_enabled and not _telemetry_installed():
+        warnings.append(
+            "OpenTelemetry is enabled but the SDK is not installed; "
+            "install gramps-web-mcp[otel]."
+        )
+    return warnings
+
+
+async def _check_profile(
+    profile: ConnectionProfile | None,
+    tool_count: int,
+    registry: ProfileRegistry,
+) -> dict[str, Any]:
+    settings = load_settings(profile=profile.name if profile else None)
+    diff_status = _diff_status(settings)
     client = GrampsClient(settings)
     try:
         metadata = await client.get_json(
@@ -31,28 +100,57 @@ async def _check() -> dict[str, Any]:
         )
     finally:
         await client.aclose()
-    server = build_server()
-    tools = await server.list_tools()
     api_version = (metadata.get("gramps_webapi") or {}).get("version")
+    status = version_status(api_version)
+    warnings = _warnings_for(settings, status)
+    if registry.permission_warning:
+        warnings.append(registry.permission_warning)
     return {
         "ok": True,
         "server_version": __version__,
+        "profile": settings.profile_name,
+        "available_profiles": list(settings.available_profiles),
         "api_url": settings.api_url,
         "api_version": api_version,
         "tested_api_version": TESTED_API_VERSION,
-        "version_match": api_version == TESTED_API_VERSION,
-        "compatible": _version_tuple(api_version) >= MINIMUM_API_VERSION,
+        "tested_api_versions": list(TESTED_API_VERSIONS),
+        "version_status": status,
+        "version_match": api_version in TESTED_API_VERSIONS,
+        "compatible": is_compatible(api_version),
+        "warnings": warnings,
         "gramps_version": (metadata.get("gramps") or {}).get("version"),
         "writes_enabled": settings.enable_writes,
         "admin_enabled": settings.enable_admin,
         "toolsets": sorted(settings.toolsets),
-        "tools": len(tools),
+        "tools": tool_count,
+        "http_auth": {
+            "mode": settings.http_auth_mode,
+            "required_scopes": list(settings.http_required_scopes),
+        },
+        "cache": {
+            "enabled": settings.cache_enabled,
+            "ttl": settings.cache_ttl,
+            "max_entries": settings.cache_max_entries,
+            "max_entry_bytes": settings.cache_max_entry_bytes,
+            "max_bytes": settings.cache_max_bytes,
+        },
+        "telemetry": {
+            "enabled": settings.otel_enabled,
+            "service_name": settings.otel_service_name,
+            "installed": _telemetry_installed(),
+        },
+        "profile_file": str(registry.source) if registry.source else None,
+        "profile_permission_warning": registry.permission_warning,
         "media_root": str(settings.media_root) if settings.media_root else None,
         "import_root": str(settings.import_root) if settings.import_root else None,
         "download_dir": str(settings.download_dir) if settings.download_dir else None,
         "audit_log": str(settings.audit_log) if settings.audit_log else None,
         "review_dir": str(settings.review_dir),
         "review_actor": settings.review_actor,
+        "diff_dir": str(settings.diff_dir),
+        "diff_dir_exists": diff_status["exists"],
+        "diff_sessions": diff_status["sessions"],
+        "diff": diff_status,
         "semantic_index_path": str(settings.semantic_index_path),
         "semantic_index_exists": settings.semantic_index_path.is_file(),
         "embeddings_configured": settings.embeddings_configured,
@@ -61,11 +159,65 @@ async def _check() -> dict[str, Any]:
     }
 
 
-def run_doctor() -> int:
+async def _check(
+    profile: str | None = None,
+    all_profiles: bool = False,
+) -> dict[str, Any]:
+    registry = load_profile_registry()
+    server = build_server()
+    tools = await server.list_tools()
+    tool_count = len(tools)
+
+    if all_profiles:
+        if not registry.profiles:
+            raise ValueError(
+                f"No connection profiles are configured in {registry.source}."
+            )
+        results: dict[str, Any] = {}
+        for name in registry.names:
+            try:
+                results[name] = await _check_profile(
+                    registry.profiles[name], tool_count, registry
+                )
+            except Exception as exc:
+                results[name] = {
+                    "ok": False,
+                    "profile": name,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+        return {
+            "ok": all(item.get("ok") for item in results.values()),
+            "server_version": __version__,
+            "profile_file": str(registry.source),
+            "permission_warning": registry.permission_warning,
+            "profiles": results,
+        }
+
+    selected: ConnectionProfile | None = None
+    if profile:
+        selected = registry.get(profile)
+        if selected is None:
+            available = ", ".join(registry.names) or "(none)"
+            raise ValueError(
+                f"Unknown profile {profile!r}. Available profiles: {available}."
+            )
+    return await _check_profile(selected, tool_count, registry)
+
+
+def run_doctor(argv: list[str] | None = None) -> int:
     """Print configuration and connectivity diagnostics."""
 
+    parser = argparse.ArgumentParser(description="Gramps MCP diagnostics")
+    parser.add_argument("--profile", metavar="NAME", help="Check one profile")
+    parser.add_argument(
+        "--all-profiles",
+        action="store_true",
+        help="Check every configured connection profile",
+    )
+    args = parser.parse_args(argv)
+
     try:
-        result = anyio.run(_check)
+        result = anyio.run(_check, args.profile, args.all_profiles)
     except Exception as exc:
         print(
             json.dumps(
@@ -79,6 +231,15 @@ def run_doctor() -> int:
         )
         return 1
     print(json.dumps(result, indent=2))
+    if not result.get("ok", True):
+        return 1
+    if "profiles" in result:
+        if any(
+            not item.get("compatible", True)
+            for item in result["profiles"].values()
+        ):
+            return 2
+        return 0
     return 0 if result.get("compatible", True) else 2
 
 

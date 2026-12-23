@@ -3,9 +3,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])' 2>/dev/null || echo "0.0.0")"
+MCPB_CLI_VERSION="${MCPB_CLI_VERSION:-2.1.2}"
+VERSION="$(python3 -c 'import tomllib, pathlib, sys; print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["project"]["version"])' "$ROOT/pyproject.toml")"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
+
+if command -v mcpb >/dev/null 2>&1; then
+  MCPB=(mcpb)
+else
+  MCPB=(npx --yes "@anthropic-ai/mcpb@${MCPB_CLI_VERSION}")
+fi
+
+"${MCPB[@]}" validate "$ROOT/mcpb/manifest.json"
 
 cp "$ROOT/pyproject.toml" "$ROOT/README.md" "$ROOT/LICENSE" "$STAGE/"
 cp "$ROOT/mcpb/manifest.json" "$STAGE/manifest.json"
@@ -13,9 +22,5 @@ cp "$ROOT/mcpb/manifest.json" "$STAGE/manifest.json"
 mkdir -p "$ROOT/dist"
 OUTPUT="$ROOT/dist/gramps-mcp-$VERSION.mcpb"
 
-if command -v mcpb >/dev/null 2>&1; then
-  mcpb pack "$STAGE" "$OUTPUT"
-else
-  npx --yes @anthropic-ai/mcpb pack "$STAGE" "$OUTPUT"
-fi
+"${MCPB[@]}" pack "$STAGE" "$OUTPUT"
 printf 'Built %s\n' "$OUTPUT"

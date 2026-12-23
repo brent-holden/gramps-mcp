@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import mimetypes
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -14,10 +15,12 @@ from .extras_read import BookmarkNamespace, FilterNamespace, _params
 from .shared import (
     CLASS_NAMES,
     DELETE,
+    DESTRUCTIVE_WRITE,
     OBJECT_PATHS,
     UPDATE,
     WRITE,
     Handle,
+    MergeObjectType,
     WritableObjectType,
     client,
     settings,
@@ -26,20 +29,26 @@ from .shared import (
 from .toolsets import ADMIN_TOOL_NAMES, tool_enabled
 from .writes import ETagConflictError, _normalize
 
-MergeType = Literal[
-    "person",
-    "family",
-    "event",
-    "place",
-    "source",
-    "citation",
-    "media",
-    "note",
-    "repository",
-]
+MergeType = MergeObjectType
 
 _CLASS_TO_TYPE = {class_name: key for key, class_name in CLASS_NAMES.items()}
+
+# Merging deletes the titanic record and cannot be repeated with the same
+# result, so it is destructive and non-idempotent.
+MERGE = DESTRUCTIVE_WRITE
 _EDIT_OPS = {"add_tag", "remove_tag", "set_private"}
+
+
+class MergePreflightError(ToolError):
+    """A merge preflight GET failed, so no merge POST was attempted."""
+
+    def __init__(self, handle: str, error: Exception):
+        self.handle = handle
+        self.status_code = getattr(error, "status_code", None)
+        super().__init__(
+            f"Could not verify {handle} before merging: {error}. "
+            "No merge request was sent."
+        )
 
 
 def _require_confirm(confirm: bool, action: str) -> None:
@@ -100,24 +109,49 @@ async def _merge_objects(
     expected_phoenix_etag: str | None = None,
     expected_titanic_etag: str | None = None,
     force: bool = False,
+    before_post: Callable[[], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
-    """Merge two records, optionally preflighting their captured ETags."""
+    """Merge two records, optionally preflighting their captured ETags.
+
+    Gramps Web's merge endpoint does not accept ``If-Match``, so ETags are
+    checked in two passes: a preflight of both records, then a final
+    re-check of both immediately before the merge POST. This narrows, but
+    cannot eliminate, the window in which a concurrent edit can slip in
+    between the last GET and the POST. Prefer creating a fresh proposal over
+    ``force=true`` when a conflict is reported.
+    """
 
     if phoenix_handle == titanic_handle:
         raise ToolError("Phoenix and titanic handles must be different")
-    if not force:
+    checks = [
+        (handle, expected)
         for handle, expected in (
             (phoenix_handle, expected_phoenix_etag),
             (titanic_handle, expected_titanic_etag),
-        ):
-            if expected is None:
-                continue
-            response = await client(ctx).get_response(
-                f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
-            )
+        )
+        if expected is not None
+    ]
+
+    async def verify() -> None:
+        for handle, expected in checks:
+            try:
+                response = await client(ctx).get_response(
+                    f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}",
+                    use_cache=False,
+                )
+            except Exception as exc:
+                # The POST has not happened, so any preflight failure is a
+                # definite failure, never an ambiguous outcome.
+                raise MergePreflightError(handle, exc) from exc
             actual = response.headers.get("ETag")
             if actual != expected:
                 raise ETagConflictError(object_type, handle, expected, actual)
+
+    if not force and checks:
+        # Preflight both records, then re-check immediately before the POST
+        # so a change made while the first pass ran is still caught.
+        await verify()
+        await verify()
     path = (
         f"/api/{OBJECT_PATHS[object_type]}/{quote(phoenix_handle, safe='')}"
         f"/merge/{quote(titanic_handle, safe='')}"
@@ -130,6 +164,11 @@ async def _merge_objects(
             phoenix_father_handle=phoenix_father_handle,
             phoenix_mother_handle=phoenix_mother_handle,
         )
+    if before_post is not None:
+        # Record that the merge POST is about to be sent. Reconciliation
+        # must never infer success from a missing titanic record unless
+        # this marker was persisted.
+        await before_post()
     payload = await client(ctx).post_json(path, json=body)
     return {
         "operation": "merged",
@@ -162,7 +201,13 @@ async def gramps_merge_objects(
         str | None, Field(description="For families, mother handle to keep.")
     ] = None,
 ) -> dict[str, Any]:
-    """Merge two records; phoenix survives and titanic is deleted."""
+    """Merge two records directly; phoenix survives and titanic is deleted.
+
+    This is the raw merge endpoint. For field-level preview, conflict
+    handling, post-merge verification, and undo planning, use
+    gramps_plan_merge with gramps_merge_records, or
+    gramps_propose_merge(workbench=true) for the reviewed workflow.
+    """
 
     _require_confirm(confirm, "Merge")
     return await _merge_objects(
@@ -780,7 +825,9 @@ def register_extra_write_tools(
             extra_write_names=set(extra_write_names),
         ):
             continue
-        if name in {
+        if name == "gramps_merge_objects":
+            annotations = MERGE
+        elif name in {
             "gramps_delete_custom_filter",
             "gramps_delete_backup",
             "gramps_delete_objects_by_handle",
@@ -793,7 +840,6 @@ def register_extra_write_tools(
         }:
             annotations = DELETE
         elif name in {
-            "gramps_merge_objects",
             "gramps_save_custom_filter",
             "gramps_update_researcher",
             "gramps_upload_media_file",

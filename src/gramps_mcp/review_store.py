@@ -4,6 +4,9 @@ import json
 import os
 import re
 import secrets
+import stat
+import time
+import warnings
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,11 +20,27 @@ MAX_DATA_BYTES = 256 * 1024
 MAX_COMMENTS = 500
 MAX_PROPOSALS = 10_000
 STALE_APPLYING_AFTER = timedelta(minutes=15)
+LOCK_TIMEOUT_SECONDS = 30.0
+HASH_PREFIX = "sha256v2:"
+LEGACY_HASH_PREFIX = "sha256:"
 
 try:
     import fcntl
 except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
+
+class IntegrityError(ValueError):
+    """A proposal file failed its integrity check."""
+
+
+class ApplyAttemptError(RuntimeError):
+    """An apply attempt was superseded or recovered before it finished."""
 
 
 def _now() -> str:
@@ -30,6 +49,16 @@ def _now() -> str:
 
 def new_proposal_id() -> str:
     return f"prop_{secrets.token_hex(8)}"
+
+
+def new_attempt_id() -> str:
+    return f"att_{secrets.token_hex(8)}"
+
+
+def new_client_handle() -> str:
+    """Return a handle that is safe to persist before the first create POST."""
+
+    return secrets.token_hex(16)
 
 
 class Comment(BaseModel):
@@ -65,9 +94,17 @@ class BaseState(BaseModel):
 class ApplyRecord(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
+    attempt_id: str = ""
     attempted_at: str
     attempted_by: str
     forced: bool = False
+    lease_expires_at: str | None = None
+    # Intent marker written immediately before the merge POST. It is not
+    # proof that the POST was sent or succeeded: a crash between the marker
+    # write and the request leaves it true with no merge. Reconciliation
+    # therefore treats it as necessary but not sufficient evidence.
+    post_started: bool = False
+    post_started_at: str | None = None
     applied_at: str | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
@@ -97,8 +134,12 @@ class Proposal(BaseModel):
         "rejected",
         "failed",
         "conflict",
+        "needs_reconciliation",
     ]
     object_type: str
+    client_handle: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$"
+    )
     handle: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
     related_handle: str | None = Field(
         default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$"
@@ -116,10 +157,48 @@ class Proposal(BaseModel):
     comments: list[Comment] = Field(default_factory=list)
     decision: Decision | None = None
     apply: ApplyRecord | None = None
+    apply_history: list[ApplyRecord] = Field(default_factory=list)
     history: list[HistoryEntry] = Field(default_factory=list)
     content_hash: str = ""
 
     def hash_payload(self) -> dict[str, Any]:
+        """Return the security-relevant state covered by the integrity hash.
+
+        This is an unkeyed corruption/tamper-evidence check, not a security
+        boundary: an attacker who can rewrite a proposal can also recompute
+        the hash. It does cover the workflow state (status, decision, title,
+        reason, author, comments, apply attempts, and history) so accidental
+        or unsophisticated edits to those fields are detected.
+        """
+
+        return {
+            "schema_version": self.schema_version,
+            "operation": self.operation,
+            "status": self.status,
+            "object_type": self.object_type,
+            "client_handle": self.client_handle,
+            "handle": self.handle,
+            "related_handle": self.related_handle,
+            "data": self.data,
+            "merge": self.merge,
+            "merge_options": self.merge_options,
+            "title": self.title,
+            "reason": self.reason,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "created_by": self.created_by,
+            "base": self.base.model_dump() if self.base else None,
+            "preview": self.preview,
+            "comments": [comment.model_dump() for comment in self.comments],
+            "decision": self.decision.model_dump() if self.decision else None,
+            "apply": self.apply.model_dump() if self.apply else None,
+            "apply_history": [entry.model_dump() for entry in self.apply_history],
+            "history": [entry.model_dump() for entry in self.history],
+        }
+
+    def legacy_hash_payload(self) -> dict[str, Any]:
+        """Payload covered by v1 hashes (payload corruption detection only)."""
+
         return {
             "schema_version": self.schema_version,
             "operation": self.operation,
@@ -133,23 +212,49 @@ class Proposal(BaseModel):
             "preview": self.preview,
         }
 
-    def compute_hash(self) -> str:
+    @staticmethod
+    def _digest(payload: dict[str, Any]) -> str:
         import hashlib
 
         canonical = json.dumps(
-            self.hash_payload(), sort_keys=True, separators=(",", ":")
+            payload, sort_keys=True, separators=(",", ":")
         ).encode()
-        return f"sha256:{hashlib.sha256(canonical).hexdigest()}"
+        return hashlib.sha256(canonical).hexdigest()
+
+    def compute_hash(self) -> str:
+        return f"{HASH_PREFIX}{self._digest(self.hash_payload())}"
 
     def integrity_ok(self) -> bool:
-        return bool(self.content_hash) and self.content_hash == self.compute_hash()
+        if not self.content_hash:
+            return False
+        if self.content_hash.startswith(HASH_PREFIX):
+            return self.content_hash == self.compute_hash()
+        if self.content_hash.startswith(LEGACY_HASH_PREFIX):
+            # Files written before workflow state was hashed. They are
+            # upgraded to the v2 hash on their next write.
+            return self.content_hash == (
+                f"{LEGACY_HASH_PREFIX}{self._digest(self.legacy_hash_payload())}"
+            )
+        return False
 
 
 def _parse_timestamp(value: str) -> datetime | None:
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def sort_timestamp(value: str) -> datetime:
+    """Return an aware datetime for sorting; naive values are treated as UTC."""
+
+    return _parse_timestamp(value) or _EPOCH
 
 
 class ReviewStore:
@@ -160,6 +265,29 @@ class ReviewStore:
 
     def ensure_dir(self) -> None:
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if os.name == "nt":  # pragma: no cover - Windows ACLs are authoritative
+            return
+        info = os.lstat(self.root)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError(f"Review path {self.root} is not a directory")
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o077:
+            try:
+                os.chmod(self.root, 0o700)
+            except OSError as exc:
+                warnings.warn(
+                    f"Review directory {self.root} is accessible by group/other "
+                    f"(mode {mode:o}) and could not be tightened: {exc}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            else:
+                warnings.warn(
+                    f"Tightened review directory {self.root} permissions "
+                    f"from {mode:o} to 700.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
     def path_for(self, proposal_id: str) -> Path:
         if not PROPOSAL_ID_RE.fullmatch(proposal_id):
@@ -171,13 +299,36 @@ class ReviewStore:
         self.ensure_dir()
         lock_path = self.root / ".lock"
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        locked = False
         try:
             if fcntl is not None:
                 fcntl.flock(fd, fcntl.LOCK_EX)
+                locked = True
+            elif msvcrt is not None:  # pragma: no cover - Windows
+                if os.fstat(fd).st_size == 0:
+                    os.write(fd, b"\0")
+                    os.fsync(fd)
+                deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+                while True:
+                    try:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                        locked = True
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                f"Timed out waiting for review lock {lock_path}"
+                            )
+                        time.sleep(0.05)
             yield
         finally:
-            if fcntl is not None:
-                fcntl.flock(fd, fcntl.LOCK_UN)
+            if locked:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                elif msvcrt is not None:  # pragma: no cover - Windows
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
             os.close(fd)
 
     def _read_path(self, path: Path) -> Proposal:
@@ -200,31 +351,86 @@ class ReviewStore:
             raise ValueError("Proposal ID does not match filename")
         return proposal
 
-    def _recover_stale(self, proposal: Proposal) -> Proposal:
-        if proposal.status != "applying":
-            return proposal
-        updated = _parse_timestamp(proposal.updated_at)
-        if updated is None or datetime.now(timezone.utc) - updated < STALE_APPLYING_AFTER:
-            return proposal
-        proposal.status = "failed"
+    @staticmethod
+    def _lease_expiry(proposal: Proposal) -> datetime | None:
         if proposal.apply is not None:
-            proposal.apply.error = (
-                "Apply was interrupted. Verify the tree before retrying; "
-                "a create may already have succeeded."
+            if proposal.apply.lease_expires_at:
+                return _parse_timestamp(proposal.apply.lease_expires_at)
+            attempted = _parse_timestamp(proposal.apply.attempted_at)
+            if attempted is not None:
+                return attempted + STALE_APPLYING_AFTER
+        updated = _parse_timestamp(proposal.updated_at)
+        if updated is None:
+            return None
+        return updated + STALE_APPLYING_AFTER
+
+    @classmethod
+    def _is_stale(cls, proposal: Proposal, now: datetime | None = None) -> bool:
+        if proposal.status != "applying":
+            return False
+        expiry = cls._lease_expiry(proposal)
+        if expiry is None:
+            return False
+        return (now or datetime.now(timezone.utc)) >= expiry
+
+    def _recover_stale(self, proposal: Proposal) -> Proposal:
+        """Recover an expired apply lease with a locked compare-and-swap.
+
+        The fresh on-disk state must still be ``applying`` with the same
+        attempt and timestamp observed by the caller. Terminal states are
+        never overwritten.
+        """
+
+        if not self._is_stale(proposal):
+            return proposal
+        expected_attempt = proposal.apply.attempt_id if proposal.apply else None
+        expected_updated_at = proposal.updated_at
+        with self._locked():
+            path = self.path_for(proposal.id)
+            if not path.exists():
+                return proposal
+            current = self._read_path(path)
+            if not current.integrity_ok():
+                # Never re-hash (and so launder) a modified file.
+                return current
+            if current.status != "applying" or not self._is_stale(current):
+                return current
+            current_attempt = current.apply.attempt_id if current.apply else None
+            if current_attempt != expected_attempt:
+                return current
+            if current.updated_at != expected_updated_at:
+                return current
+            now = _now()
+            if current.operation in {"create", "merge"}:
+                current.status = "needs_reconciliation"
+                message = (
+                    "Apply was interrupted and its outcome is unknown. "
+                    "Verify the tree, then use reconcile=true before retrying."
+                )
+            else:
+                current.status = "failed"
+                message = (
+                    "Apply was interrupted. Verify the tree before retrying; "
+                    "the update may already have reached Gramps."
+                )
+            if current.apply is not None:
+                current.apply.error = message
+                current.apply.lease_expires_at = None
+            current.history.append(
+                HistoryEntry(
+                    at=now,
+                    action="recovered_stale_apply",
+                    actor="system",
+                    details={"status": current.status},
+                )
             )
-        proposal.history.append(
-            HistoryEntry(
-                at=_now(),
-                action="recovered_stale_apply",
-                actor="system",
-            )
-        )
-        proposal.updated_at = _now()
-        return self._write(proposal)
+            current.updated_at = now
+            return self._write(current)
 
     def _write(self, proposal: Proposal) -> Proposal:
         self.ensure_dir()
         path = self.path_for(proposal.id)
+        proposal.content_hash = proposal.compute_hash()
         payload = proposal.model_dump(mode="json")
         encoded = json.dumps(payload, indent=2, sort_keys=True).encode()
         if len(encoded) > MAX_PROPOSAL_BYTES:
@@ -252,7 +458,6 @@ class ReviewStore:
                 raise ValueError("The review store has reached 10,000 proposals")
             if self.path_for(proposal.id).exists():
                 raise ValueError("Proposal ID already exists")
-            proposal.content_hash = proposal.compute_hash()
             return self._write(proposal)
 
     def get(self, proposal_id: str) -> Proposal | None:
@@ -276,12 +481,64 @@ class ReviewStore:
         return proposals, skipped
 
     def update(
-        self, proposal_id: str, mutator: Callable[[Proposal], None]
+        self,
+        proposal_id: str,
+        mutator: Callable[[Proposal], None],
+        *,
+        expected_attempt_id: str | None = None,
     ) -> Proposal:
+        """Apply a mutation to freshly read, integrity-checked state.
+
+        When ``expected_attempt_id`` is supplied, the update is a
+        compare-and-swap on the active apply attempt. A recovered or
+        superseded attempt can therefore never overwrite newer state.
+        """
+
         with self._locked():
-            proposal = self.get(proposal_id)
-            if proposal is None:
+            path = self.path_for(proposal_id)
+            if not path.exists():
                 raise ValueError(f"Proposal {proposal_id} not found")
+            proposal = self._read_path(path)
+            if not proposal.integrity_ok():
+                raise IntegrityError(
+                    f"Proposal {proposal_id} failed its integrity check"
+                )
+            if expected_attempt_id is not None and (
+                proposal.status != "applying"
+                or proposal.apply is None
+                or proposal.apply.attempt_id != expected_attempt_id
+            ):
+                raise ApplyAttemptError(
+                    "This apply attempt is no longer active; verify the tree "
+                    "before retrying."
+                )
             mutator(proposal)
             proposal.updated_at = _now()
             return self._write(proposal)
+
+    def heartbeat(
+        self,
+        proposal_id: str,
+        attempt_id: str,
+        lease: timedelta = STALE_APPLYING_AFTER,
+    ) -> bool:
+        """Extend an active apply lease. Return False if the attempt was lost."""
+
+        with self._locked():
+            path = self.path_for(proposal_id)
+            if not path.exists():
+                return False
+            proposal = self._read_path(path)
+            if not proposal.integrity_ok():
+                return False
+            if (
+                proposal.status != "applying"
+                or proposal.apply is None
+                or proposal.apply.attempt_id != attempt_id
+            ):
+                return False
+            proposal.apply.lease_expires_at = (
+                datetime.now(timezone.utc) + lease
+            ).isoformat()
+            self._write(proposal)
+            return True

@@ -1,5 +1,6 @@
 gramps_add_event_to_person
 gramps_add_research_log_entry
+gramps_apply_diff
 gramps_apply_proposal
 gramps_attach_media
 gramps_attach_note
@@ -27,6 +28,7 @@ gramps_edit_objects_by_handle
 gramps_import_file
 gramps_link_family
 gramps_merge_objects
+gramps_merge_records
 gramps_migrate_tree
 gramps_ocr_media
 gramps_reindex_search
@@ -39,6 +41,7 @@ gramps_set_bookmark
 gramps_set_name_group
 gramps_set_tree_config
 gramps_set_tree_enabled
+gramps_undo_diff
 gramps_undo_transaction
 gramps_update_citation
 gramps_update_event

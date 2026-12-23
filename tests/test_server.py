@@ -6,10 +6,17 @@ from pathlib import Path
 import pytest
 from mcp import Client
 
+from gramps_mcp.research_assistant import RESEARCH_ASSISTANT_TOOL_NAMES
 from gramps_mcp.server import READ_TOOLS, mcp
 from gramps_mcp.review import (
     REVIEW_LOCAL_WRITE_TOOL_NAMES,
     REVIEW_READ_TOOL_NAMES,
+)
+from gramps_mcp.toolsets import (
+    DIFF_LOCAL_WRITE_TOOL_NAMES,
+    DIFF_READ_TOOL_NAMES,
+    MONITOR_LOCAL_WRITE_TOOL_NAMES,
+    MONITOR_TOOL_NAMES,
 )
 
 CONFIG_PATH = Path(
@@ -42,12 +49,31 @@ async def test_tools_are_deterministic_and_read_only(client):
         {func.__name__ for func in READ_TOOLS}
         | REVIEW_READ_TOOL_NAMES
         | REVIEW_LOCAL_WRITE_TOOL_NAMES
+        | DIFF_READ_TOOL_NAMES
+        | DIFF_LOCAL_WRITE_TOOL_NAMES
+        | MONITOR_TOOL_NAMES
     )
-    local_writes = REVIEW_LOCAL_WRITE_TOOL_NAMES | {"gramps_semantic_index"}
+    local_writes = (
+        REVIEW_LOCAL_WRITE_TOOL_NAMES
+        | MONITOR_LOCAL_WRITE_TOOL_NAMES
+        | DIFF_LOCAL_WRITE_TOOL_NAMES
+        | {"gramps_semantic_index"}
+    )
     for tool in first.tools:
         assert tool.input_schema["type"] == "object"
         assert tool.annotations.read_only_hint is (tool.name not in local_writes)
         assert tool.annotations.destructive_hint is False
+
+
+@pytest.mark.anyio
+async def test_research_assistant_tools_are_registered_read_only(client):
+    tools = await client.list_tools()
+    by_name = {tool.name: tool for tool in tools.tools}
+    assert set(RESEARCH_ASSISTANT_TOOL_NAMES) <= set(by_name)
+    for name in RESEARCH_ASSISTANT_TOOL_NAMES:
+        assert by_name[name].annotations.read_only_hint is True
+        assert by_name[name].annotations.destructive_hint is False
+        assert by_name[name].input_schema["type"] == "object"
 
 
 @pytest.mark.anyio

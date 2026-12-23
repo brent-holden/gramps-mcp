@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Sequence
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS metadata (
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS documents (
     embedding             BLOB,
     embedding_model       TEXT,
     embedding_fingerprint TEXT,
+    embedding_input_hash  TEXT,
     embedding_dim         INTEGER,
     updated_at            REAL NOT NULL,
     UNIQUE (object_type, handle)
@@ -44,15 +45,17 @@ CREATE INDEX IF NOT EXISTS documents_embedding_idx
     WHERE embedding IS NOT NULL;
 """
 
-FTS_SCHEMA = """
-CREATE VIRTUAL TABLE documents_fts USING fts5(
+FTS_TABLE_SCHEMA = """
+CREATE VIRTUAL TABLE IF NOT EXISTS documents_fts USING fts5(
     title,
     body,
     content='documents',
     content_rowid='rowid',
     tokenize='unicode61 remove_diacritics 2'
 );
+"""
 
+FTS_TRIGGER_SCHEMA = """
 CREATE TRIGGER IF NOT EXISTS documents_ai AFTER INSERT ON documents BEGIN
     INSERT INTO documents_fts(rowid, title, body)
     VALUES (new.rowid, new.title, new.body);
@@ -71,12 +74,37 @@ CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE OF title, body ON documen
 END;
 """
 
+FTS_TRIGGER_NAMES = ("documents_ai", "documents_ad", "documents_au")
+
+
+class SemanticIndexError(RuntimeError):
+    """Base class for an index that cannot be used safely."""
+
+
+class InvalidIndexError(SemanticIndexError):
+    """The file is empty, corrupt, or is not a semantic index."""
+
+
+class SchemaVersionError(SemanticIndexError):
+    """The index schema is older or newer than this server supports."""
+
+    def __init__(self, found: str | None):
+        self.found = found
+        super().__init__(
+            f"Semantic index schema version {found or 'unknown'} is not "
+            f"supported (expected {SCHEMA_VERSION})."
+        )
+
 
 def _secure_file(path: Path) -> None:
     try:
         os.chmod(path, 0o600)
     except OSError:
         pass
+
+
+def _placeholders(values: Sequence[Any]) -> str:
+    return ",".join("?" for _ in values)
 
 
 class SemanticStore:
@@ -95,7 +123,9 @@ class SemanticStore:
             connection = sqlite3.connect(self.path, timeout=30)
             _secure_file(self.path)
         else:
-            uri = f"file:{self.path}?mode=ro"
+            # Path.as_uri() percent-escapes ?, #, %, spaces, and non-ASCII
+            # characters, all of which have meaning in a SQLite URI filename.
+            uri = f"{self.path.expanduser().resolve().as_uri()}?mode=ro"
             connection = sqlite3.connect(uri, uri=True, timeout=30)
         connection.row_factory = sqlite3.Row
         try:
@@ -118,13 +148,101 @@ class SemanticStore:
                 _secure_file(self.path)
 
     @staticmethod
-    def initialize(connection: sqlite3.Connection) -> bool:
-        connection.executescript(SCHEMA)
-        fts_enabled = True
+    def _table_exists(connection: sqlite3.Connection, name: str) -> bool:
+        row = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (name,),
+        ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def _trigger_names(connection: sqlite3.Connection) -> set[str]:
+        rows = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' "
+            "AND name IN (?, ?, ?)",
+            FTS_TRIGGER_NAMES,
+        ).fetchall()
+        return {str(row[0]) for row in rows}
+
+    @staticmethod
+    def _drop_fts_triggers(connection: sqlite3.Connection) -> None:
+        for trigger in FTS_TRIGGER_NAMES:
+            try:
+                connection.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            except sqlite3.Error:
+                pass
+
+    @staticmethod
+    def fts_usable(connection: sqlite3.Connection) -> bool:
+        """Return whether FTS and all maintenance triggers really exist."""
+
         try:
-            connection.executescript(FTS_SCHEMA)
+            connection.execute(
+                "SELECT rowid, title, body FROM documents_fts LIMIT 0"
+            ).fetchall()
         except sqlite3.Error:
-            fts_enabled = False
+            return False
+        return SemanticStore._trigger_names(connection) == set(FTS_TRIGGER_NAMES)
+
+    @staticmethod
+    def initialize(connection: sqlite3.Connection) -> bool:
+        """Create or validate the schema and return actual FTS usability.
+
+        An existing index with a different schema version is never migrated
+        implicitly; callers must build a fresh index with ``full=true``.
+        """
+
+        connection.row_factory = sqlite3.Row
+        try:
+            row = connection.execute(
+                "SELECT value FROM metadata WHERE key = 'schema_version'"
+            ).fetchone()
+            existing_version = str(row[0]) if row else None
+        except sqlite3.Error:
+            existing_version = None
+            try:
+                connection.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            except sqlite3.Error as exc:
+                raise InvalidIndexError(
+                    "The semantic index is corrupt or is not a SQLite database."
+                ) from exc
+        if existing_version is not None and existing_version != str(SCHEMA_VERSION):
+            raise SchemaVersionError(existing_version)
+        if existing_version == str(SCHEMA_VERSION):
+            # Do not let a damaged same-version index fail later with a raw
+            # KeyError/IndexError from a missing column.
+            SemanticStore.validate(connection)
+
+        connection.executescript(SCHEMA)
+        fts_table_existed = SemanticStore._table_exists(
+            connection, "documents_fts"
+        )
+        triggers_existed = SemanticStore._trigger_names(connection) == set(
+            FTS_TRIGGER_NAMES
+        )
+        fts_error = False
+        try:
+            connection.executescript(FTS_TABLE_SCHEMA)
+            connection.executescript(FTS_TRIGGER_SCHEMA)
+        except sqlite3.Error:
+            fts_error = True
+            # A partially installed FTS schema must not make ordinary document
+            # writes fail. Search will use the LIKE fallback instead.
+            SemanticStore._drop_fts_triggers(connection)
+
+        fts_enabled = not fts_error and SemanticStore.fts_usable(connection)
+        if fts_enabled and (not fts_table_existed or not triggers_existed):
+            try:
+                connection.execute(
+                    "INSERT INTO documents_fts(documents_fts) VALUES('rebuild')"
+                )
+            except sqlite3.Error:
+                fts_enabled = False
+        if not fts_enabled:
+            # Triggers that reference a missing/unusable FTS table would make
+            # every document insert/update fail, so remove them.
+            SemanticStore._drop_fts_triggers(connection)
+
         connection.execute(
             "INSERT OR REPLACE INTO metadata(key, value) VALUES('schema_version', ?)",
             (str(SCHEMA_VERSION),),
@@ -136,11 +254,70 @@ class SemanticStore:
         return fts_enabled
 
     @staticmethod
+    def schema_version(connection: sqlite3.Connection) -> str | None:
+        try:
+            row = connection.execute(
+                "SELECT value FROM metadata WHERE key = 'schema_version'"
+            ).fetchone()
+        except sqlite3.Error as exc:
+            raise InvalidIndexError(
+                "The semantic index is empty, corrupt, or not initialized."
+            ) from exc
+        return str(row[0]) if row else None
+
+    @staticmethod
+    def validate(connection: sqlite3.Connection) -> None:
+        version = SemanticStore.schema_version(connection)
+        if version is None:
+            raise InvalidIndexError(
+                "The semantic index has no schema version. Run a full rebuild."
+            )
+        if version != str(SCHEMA_VERSION):
+            raise SchemaVersionError(version)
+        try:
+            columns = {
+                str(row[1])
+                for row in connection.execute("PRAGMA table_info(documents)")
+            }
+        except sqlite3.Error as exc:
+            raise InvalidIndexError(
+                "The semantic index schema could not be read."
+            ) from exc
+        required = {
+            "object_type",
+            "handle",
+            "gramps_id",
+            "title",
+            "body",
+            "content_hash",
+            "private",
+            "citations_json",
+            "extra_json",
+            "embedding",
+            "embedding_model",
+            "embedding_fingerprint",
+            "embedding_input_hash",
+            "embedding_dim",
+            "updated_at",
+        }
+        if not required.issubset(columns):
+            raise InvalidIndexError(
+                "The semantic index schema is incomplete. Run a full rebuild."
+            )
+        try:
+            connection.execute("SELECT rowid FROM documents LIMIT 0").fetchall()
+        except sqlite3.Error as exc:
+            raise InvalidIndexError(
+                "The semantic index documents table is invalid. "
+                "Run a full rebuild."
+            ) from exc
+
+    @staticmethod
     def get_meta(connection: sqlite3.Connection, key: str) -> str | None:
         row = connection.execute(
             "SELECT value FROM metadata WHERE key = ?", (key,)
         ).fetchone()
-        return row["value"] if row else None
+        return row[0] if row else None
 
     @staticmethod
     def set_meta(connection: sqlite3.Connection, key: str, value: Any) -> None:
@@ -150,7 +327,9 @@ class SemanticStore:
         )
 
     @staticmethod
-    def get_document(connection: sqlite3.Connection, object_type: str, handle: str):
+    def get_document(
+        connection: sqlite3.Connection, object_type: str, handle: str
+    ) -> sqlite3.Row | None:
         return connection.execute(
             "SELECT * FROM documents WHERE object_type = ? AND handle = ?",
             (object_type, handle),
@@ -187,6 +366,7 @@ class SemanticStore:
         doc: dict[str, Any],
         *,
         clear_embedding: bool,
+        embedding_input_hash: str | None = None,
     ) -> None:
         if clear_embedding:
             connection.execute(
@@ -195,8 +375,8 @@ class SemanticStore:
                     gramps_id = ?, title = ?, body = ?, content_hash = ?,
                     private = ?, citations_json = ?, extra_json = ?,
                     embedding = NULL, embedding_model = NULL,
-                    embedding_fingerprint = NULL, embedding_dim = NULL,
-                    updated_at = ?
+                    embedding_fingerprint = NULL, embedding_input_hash = NULL,
+                    embedding_dim = NULL, updated_at = ?
                 WHERE rowid = ?
                 """,
                 (
@@ -217,7 +397,7 @@ class SemanticStore:
                 UPDATE documents SET
                     gramps_id = ?, title = ?, body = ?, content_hash = ?,
                     private = ?, citations_json = ?, extra_json = ?,
-                    updated_at = ?
+                    embedding_input_hash = ?, updated_at = ?
                 WHERE rowid = ?
                 """,
                 (
@@ -228,20 +408,35 @@ class SemanticStore:
                     1 if doc.get("private") else 0,
                     json.dumps(doc.get("citations") or {"count": 0, "items": []}),
                     json.dumps(doc.get("extra") or {}, ensure_ascii=False),
+                    embedding_input_hash,
                     doc["updated_at"],
                     rowid,
                 ),
             )
 
     @staticmethod
-    def update_citations(
+    def update_document_metadata(
         connection: sqlite3.Connection,
         rowid: int,
-        citations: dict[str, Any],
+        doc: dict[str, Any],
     ) -> None:
+        """Update non-searchable fields without touching FTS title/body."""
+
         connection.execute(
-            "UPDATE documents SET citations_json = ? WHERE rowid = ?",
-            (json.dumps(citations, ensure_ascii=False), rowid),
+            """
+            UPDATE documents SET
+                gramps_id = ?, private = ?, citations_json = ?, extra_json = ?,
+                updated_at = ?
+            WHERE rowid = ?
+            """,
+            (
+                doc.get("gramps_id"),
+                1 if doc.get("private") else 0,
+                json.dumps(doc.get("citations") or {"count": 0, "items": []}),
+                json.dumps(doc.get("extra") or {}, ensure_ascii=False),
+                doc["updated_at"],
+                rowid,
+            ),
         )
 
     @staticmethod
@@ -253,15 +448,16 @@ class SemanticStore:
         model: str,
         fingerprint: str,
         dim: int,
+        input_hash: str | None = None,
     ) -> None:
         connection.execute(
             """
             UPDATE documents SET
-                embedding = ?, embedding_model = ?,
-                embedding_fingerprint = ?, embedding_dim = ?
+                embedding = ?, embedding_model = ?, embedding_fingerprint = ?,
+                embedding_input_hash = ?, embedding_dim = ?
             WHERE rowid = ?
             """,
-            (vector, model, fingerprint, dim, rowid),
+            (vector, model, fingerprint, input_hash, dim, rowid),
         )
 
     @staticmethod
@@ -272,8 +468,11 @@ class SemanticStore:
             """
             UPDATE documents SET
                 embedding = NULL, embedding_model = NULL,
-                embedding_fingerprint = NULL, embedding_dim = NULL
-            WHERE embedding IS NOT NULL AND embedding_fingerprint != ?
+                embedding_fingerprint = NULL, embedding_input_hash = NULL,
+                embedding_dim = NULL
+            WHERE embedding IS NOT NULL
+              AND (embedding_fingerprint IS NULL
+                   OR embedding_fingerprint != ?)
             """,
             (fingerprint,),
         )
@@ -286,6 +485,7 @@ class SemanticStore:
             "object_type TEXT NOT NULL, handle TEXT NOT NULL, "
             "PRIMARY KEY (object_type, handle))"
         )
+        connection.execute("DELETE FROM seen_handles")
 
     @staticmethod
     def mark_seen(
@@ -294,6 +494,15 @@ class SemanticStore:
         connection.execute(
             "INSERT OR IGNORE INTO seen_handles(object_type, handle) VALUES(?, ?)",
             (object_type, handle),
+        )
+
+    @staticmethod
+    def mark_seen_many(
+        connection: sqlite3.Connection, rows: Sequence[tuple[str, str]]
+    ) -> None:
+        connection.executemany(
+            "INSERT OR IGNORE INTO seen_handles(object_type, handle) VALUES(?, ?)",
+            rows,
         )
 
     @staticmethod
@@ -315,35 +524,90 @@ class SemanticStore:
         return cursor.rowcount
 
     @staticmethod
-    def counts_by_type(connection: sqlite3.Connection) -> dict[str, int]:
+    def delete_private(connection: sqlite3.Connection) -> int:
+        cursor = connection.execute("DELETE FROM documents WHERE private = 1")
+        return cursor.rowcount
+
+    @staticmethod
+    def counts_by_type(
+        connection: sqlite3.Connection, *, include_private: bool = True
+    ) -> dict[str, int]:
+        clause = "" if include_private else "WHERE private = 0"
         rows = connection.execute(
-            "SELECT object_type, COUNT(*) AS count FROM documents GROUP BY object_type"
+            "SELECT object_type, COUNT(*) AS count FROM documents "
+            f"{clause} GROUP BY object_type"
         ).fetchall()
         return {row["object_type"]: int(row["count"]) for row in rows}
 
     @staticmethod
-    def document_count(connection: sqlite3.Connection) -> int:
-        row = connection.execute("SELECT COUNT(*) AS count FROM documents").fetchone()
-        return int(row["count"])
-
-    @staticmethod
-    def embedding_count(connection: sqlite3.Connection) -> int:
+    def document_count(
+        connection: sqlite3.Connection, *, include_private: bool = True
+    ) -> int:
+        clause = "" if include_private else "WHERE private = 0"
         row = connection.execute(
-            "SELECT COUNT(*) AS count FROM documents WHERE embedding IS NOT NULL"
+            f"SELECT COUNT(*) AS count FROM documents {clause}"
         ).fetchone()
         return int(row["count"])
 
     @staticmethod
-    def total_chars(connection: sqlite3.Connection) -> int:
+    def embedding_count(
+        connection: sqlite3.Connection, *, include_private: bool = True
+    ) -> int:
+        clause = "" if include_private else "AND private = 0"
+        row = connection.execute(
+            "SELECT COUNT(*) AS count FROM documents "
+            f"WHERE embedding IS NOT NULL {clause}"
+        ).fetchone()
+        return int(row["count"])
+
+    @staticmethod
+    def embedding_pending_count(
+        connection: sqlite3.Connection, *, include_private: bool = True
+    ) -> int:
+        clause = "" if include_private else "AND private = 0"
+        row = connection.execute(
+            "SELECT COUNT(*) AS count FROM documents "
+            f"WHERE embedding IS NULL {clause}"
+        ).fetchone()
+        return int(row["count"])
+
+    @staticmethod
+    def embedding_batch(
+        connection: sqlite3.Connection,
+        *,
+        after_rowid: int,
+        limit: int,
+        include_private: bool = True,
+    ) -> list[sqlite3.Row]:
+        """Fetch a bounded batch of rows needing embeddings.
+
+        Only this batch's text is loaded into Python; rowids are the queue.
+        """
+
+        if limit <= 0:
+            return []
+        clause = "" if include_private else "AND private = 0"
+        return connection.execute(
+            "SELECT rowid, title, body FROM documents "
+            f"WHERE embedding IS NULL AND rowid > ? {clause} "
+            "ORDER BY rowid LIMIT ?",
+            (after_rowid, limit),
+        ).fetchall()
+
+    @staticmethod
+    def total_chars(
+        connection: sqlite3.Connection, *, include_private: bool = True
+    ) -> int:
+        clause = "" if include_private else "WHERE private = 0"
         row = connection.execute(
             "SELECT COALESCE(SUM(LENGTH(title) + LENGTH(body)), 0) AS total "
-            "FROM documents"
+            f"FROM documents {clause}"
         ).fetchone()
         return int(row["total"])
 
     @staticmethod
     def fts_enabled(connection: sqlite3.Connection) -> bool:
-        return SemanticStore.get_meta(connection, "fts_enabled") == "1"
+        return SemanticStore.fts_usable(connection)
 
     @staticmethod
     def lexical_search(
@@ -353,13 +617,16 @@ class SemanticStore:
         limit: int,
         *,
         use_fts: bool,
+        include_private: bool = True,
     ) -> tuple[list[dict[str, Any]], bool]:
         """Return lexical candidates and whether the LIKE fallback was used."""
 
         if not terms:
             return [], False
-        placeholders = ",".join("?" for _ in object_types)
+        placeholders = _placeholders(object_types)
         type_params = list(object_types)
+        private_fts = "" if include_private else "AND d.private = 0"
+        private_like = "" if include_private else "AND private = 0"
         if use_fts:
             match = " OR ".join(f'"{term}"' for term in terms)
             try:
@@ -371,6 +638,7 @@ class SemanticStore:
                     JOIN documents d ON d.rowid = documents_fts.rowid
                     WHERE documents_fts MATCH ?
                       AND d.object_type IN ({placeholders})
+                      {private_fts}
                     ORDER BY rank
                     LIMIT ?
                     """,
@@ -406,6 +674,7 @@ class SemanticStore:
             SELECT rowid, object_type, handle, title, body
             FROM documents
             WHERE ({clauses}) AND object_type IN ({placeholders})
+              {private_like}
             LIMIT ?
             """,
             [*params, *type_params, max(limit * 5, limit)],
@@ -437,31 +706,34 @@ class SemanticStore:
         fingerprint: str,
         object_types: Sequence[str],
         limit: int,
+        *,
+        include_private: bool = True,
     ) -> list[dict[str, Any]]:
         import heapq
 
-        placeholders = ",".join("?" for _ in object_types)
+        placeholders = _placeholders(object_types)
+        private_clause = "" if include_private else "AND private = 0"
+        dimension = len(query_vector)
         cursor = connection.execute(
             f"""
             SELECT rowid, object_type, handle, embedding, embedding_dim
             FROM documents
             WHERE embedding IS NOT NULL
               AND embedding_fingerprint = ?
+              AND embedding_dim = ?
               AND object_type IN ({placeholders})
+              {private_clause}
             """,
-            [fingerprint, *object_types],
+            [fingerprint, dimension, *object_types],
         )
         heap: list[tuple[float, int, dict[str, Any]]] = []
-        dimension = len(query_vector)
         while True:
             rows = cursor.fetchmany(500)
             if not rows:
                 break
             for row in rows:
-                if int(row["embedding_dim"] or 0) != dimension:
-                    continue
                 blob = row["embedding"]
-                if not blob:
+                if not blob or len(blob) != dimension * 4:
                     continue
                 values = struct.unpack(f"<{dimension}f", blob)
                 score = sum(a * b for a, b in zip(query_vector, values))
@@ -490,7 +762,7 @@ class SemanticStore:
     ) -> dict[int, dict[str, Any]]:
         if not rowids:
             return {}
-        placeholders = ",".join("?" for _ in rowids)
+        placeholders = _placeholders(rowids)
         rows = connection.execute(
             f"SELECT * FROM documents WHERE rowid IN ({placeholders})",
             list(rowids),
@@ -503,13 +775,15 @@ class SemanticStore:
             """
             UPDATE documents SET
                 embedding = NULL, embedding_model = NULL,
-                embedding_fingerprint = NULL, embedding_dim = NULL
+                embedding_fingerprint = NULL, embedding_input_hash = NULL,
+                embedding_dim = NULL
+            WHERE embedding IS NOT NULL
             """
         )
 
 
 def normalize_vector(values: Sequence[float]) -> list[float] | None:
     norm = math.sqrt(sum(value * value for value in values))
-    if norm == 0:
+    if norm == 0 or not math.isfinite(norm):
         return None
     return [value / norm for value in values]

@@ -8,6 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from .audit import audit_tool
+from .client import GrampsApiError
 from .research_log import ResearchResult, build_entry, render_entry
 from .toolsets import tool_enabled
 from .shared import (
@@ -19,7 +20,7 @@ from .shared import (
     client,
     tool_errors,
 )
-from .writes import _create, _update
+from .writes import ETagConflictError, _create, _delete, _update
 
 ResearchLogObjectType = Literal[
     "person",
@@ -33,6 +34,9 @@ ResearchLogObjectType = Literal[
 ]
 
 
+APPEND_ATTEMPTS = 3
+
+
 async def _append_reference(
     ctx: Context,
     object_type: WritableObjectType,
@@ -40,14 +44,68 @@ async def _append_reference(
     field: str,
     reference: Any,
 ) -> None:
+    """Append a reference without overwriting concurrent list changes.
+
+    The ETag from our read is passed to ``_update`` as ``expected_etag``;
+    if the object changed between our read and the update's read, the
+    update is retried from a fresh read instead of replacing a concurrent
+    append with a stale list.
+    """
+
     path = f"/api/{OBJECT_PATHS[object_type]}/{quote(handle, safe='')}"
-    existing = await client(ctx).get_json(path)
-    if not isinstance(existing, dict):
-        raise ToolError(f"Could not read {object_type} {handle}")
-    values = list(existing.get(field) or [])
-    if reference not in values:
+    last_error: Exception | None = None
+    for _attempt in range(APPEND_ATTEMPTS):
+        response = await client(ctx).get_response(path, use_cache=False)
+        existing = response.json()
+        if not isinstance(existing, dict):
+            raise ToolError(f"Could not read {object_type} {handle}")
+        etag = response.headers.get("ETag")
+        values = list(existing.get(field) or [])
+        if reference in values:
+            return
+        if not etag:
+            raise ToolError(
+                f"{object_type} {handle} did not return an ETag; cannot "
+                "safely append without risking a lost update."
+            )
         values.append(reference)
-    await _update(ctx, object_type, handle, {field: values}, merge=True)
+        try:
+            await _update(
+                ctx,
+                object_type,
+                handle,
+                {field: values},
+                merge=True,
+                expected_etag=etag,
+            )
+            return
+        except ETagConflictError as exc:
+            # Includes a 412 from the final PUT, translated by _update.
+            last_error = exc
+            continue
+        except GrampsApiError as exc:
+            # A 412 can also surface from the pre-update read.
+            if exc.status_code != 412:
+                raise
+            last_error = exc
+            continue
+    if last_error is not None:
+        raise last_error
+    raise ToolError(f"Could not update {object_type} {handle}")
+
+
+async def _discard_note(ctx: Context, note_handle: str) -> Exception | None:
+    """Best-effort cleanup for a note whose attachment failed.
+
+    Returns the cleanup exception, if any, so callers can surface it
+    instead of silently leaving an orphaned note.
+    """
+
+    try:
+        await _delete(ctx, "note", note_handle, confirm=True)
+    except Exception as exc:
+        return exc
+    return None
 
 
 async def gramps_create_person_with_birth_death(
@@ -217,7 +275,18 @@ async def gramps_attach_note(
     note = await _create(ctx, "note", {"text": text, "type": note_type})
     if not note.get("handle"):
         raise ToolError("Note creation did not return a handle")
-    await _append_reference(ctx, object_type, handle, "note_list", note["handle"])
+    try:
+        await _append_reference(
+            ctx, object_type, handle, "note_list", note["handle"]
+        )
+    except Exception as exc:
+        cleanup_error = await _discard_note(ctx, note["handle"])
+        if cleanup_error is not None:
+            raise ToolError(
+                f"{exc}; additionally failed to delete orphaned note "
+                f"{note['handle']}: {cleanup_error}"
+            ) from exc
+        raise
     return {"note": note, "object_type": object_type, "handle": handle}
 
 
@@ -360,9 +429,18 @@ async def gramps_add_research_log_entry(
     note_handle = note.get("handle")
     if not note_handle:
         raise ToolError("Note creation did not return a handle")
-    await _append_reference(
-        ctx, object_type, handle, "note_list", note_handle
-    )
+    try:
+        await _append_reference(
+            ctx, object_type, handle, "note_list", note_handle
+        )
+    except Exception as exc:
+        cleanup_error = await _discard_note(ctx, note_handle)
+        if cleanup_error is not None:
+            raise ToolError(
+                f"{exc}; additionally failed to delete orphaned note "
+                f"{note_handle}: {cleanup_error}"
+            ) from exc
+        raise
     return {
         "dry_run": False,
         "object_type": object_type,

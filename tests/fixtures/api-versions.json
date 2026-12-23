@@ -1,0 +1,15 @@
+{
+  "minimum_api_version": "3.27",
+  "tested": [
+    {
+      "api_version": "3.27.0",
+      "web_image": "26.12.0",
+      "spec": "openapi-3.27.0.json.gz"
+    },
+    {
+      "api_version": "3.27.2",
+      "web_image": "26.12.1",
+      "spec": "openapi-3.27.2.json.gz"
+    }
+  ]
+}

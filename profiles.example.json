@@ -1,0 +1,14 @@
+{
+  "default": "home",
+  "profiles": {
+    "home": {
+      "api_url": "https://gramps.example.com",
+      "username": "reader",
+      "password": "change-me"
+    },
+    "archive": {
+      "api_url": "https://gramps.example.com",
+      "access_token": "change-me"
+    }
+  }
+}

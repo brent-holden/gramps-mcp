@@ -2,9 +2,9 @@
   "manifest_version": "0.4",
   "name": "gramps-mcp",
   "display_name": "Gramps Web MCP",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Read, query, analyze, and optionally edit a Gramps Web family tree.",
-  "long_description": "A Model Context Protocol server for Gramps Web with broad API coverage: search, structured queries, relationships, timelines, DNA, reports, exports, media, and opt-in write tools. Read-only by default.",
+  "long_description": "A Model Context Protocol server for Gramps Web with broad API coverage: search, structured queries, relationships, timelines, DNA, reports, exports, media, and opt-in write tools. Includes a field-level merge workbench with duplicate discovery, dry-run plans, ETag/fingerprint safety, and undo planning. Read-only by default.",
   "author": {
     "name": "Brent Holden"
   },

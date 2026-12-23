@@ -10,13 +10,22 @@ from mcp import Client
 from gramps_mcp.client import GrampsClient
 from gramps_mcp.server import READ_TOOLS, build_server
 from gramps_mcp.extras_write import EXTRA_WRITE_TOOLS
+from gramps_mcp.merge import MERGE_WRITE_TOOL_NAMES
 from gramps_mcp.workflows import WORKFLOW_TOOL_NAMES
 from gramps_mcp.review import (
     REVIEW_LOCAL_WRITE_TOOL_NAMES,
     REVIEW_READ_TOOL_NAMES,
     REVIEW_WRITE_TOOL_NAMES,
 )
+from gramps_mcp.research_assistant import RESEARCH_ASSISTANT_TOOL_NAMES
 from gramps_mcp.shared import CLASS_NAMES
+from gramps_mcp.toolsets import (
+    DIFF_LOCAL_WRITE_TOOL_NAMES,
+    DIFF_READ_TOOL_NAMES,
+    DIFF_WRITE_TOOL_NAMES,
+    MONITOR_LOCAL_WRITE_TOOL_NAMES,
+    MONITOR_TOOL_NAMES,
+)
 import gramps_mcp.server as server_module
 
 
@@ -76,14 +85,20 @@ def test_write_tools_are_opt_in(gramps_env):
         *(func.__name__ for func in EXTRA_WRITE_TOOLS),
         *WORKFLOW_TOOL_NAMES,
         *REVIEW_WRITE_TOOL_NAMES,
+        *MERGE_WRITE_TOOL_NAMES,
+        *DIFF_WRITE_TOOL_NAMES,
     }
     assert read_only == (
         {func.__name__ for func in READ_TOOLS}
         | REVIEW_READ_TOOL_NAMES
         | REVIEW_LOCAL_WRITE_TOOL_NAMES
+        | DIFF_READ_TOOL_NAMES
+        | DIFF_LOCAL_WRITE_TOOL_NAMES
+        | MONITOR_TOOL_NAMES
     )
     assert with_writes - read_only == expected_writes
-    assert not any(name.startswith("gramps_create_") for name in read_only)
+    assert "gramps_create_person" not in read_only
+    assert "gramps_create_change_subscription" in read_only
     assert "gramps_delete_object" not in read_only
     assert "gramps_create_person" in with_writes
     assert "gramps_merge_objects" in with_writes
@@ -100,9 +115,9 @@ async def test_read_tools_are_annotated_read_only(gramps_env, monkeypatch):
         tools = await client.list_tools()
         assert tools.tools
         for tool in tools.tools:
-            if tool.name in REVIEW_LOCAL_WRITE_TOOL_NAMES | {
-                "gramps_semantic_index"
-            }:
+            if tool.name in REVIEW_LOCAL_WRITE_TOOL_NAMES | (
+                MONITOR_LOCAL_WRITE_TOOL_NAMES
+            ) | DIFF_LOCAL_WRITE_TOOL_NAMES | {"gramps_semantic_index"}:
                 assert tool.annotations.read_only_hint is False
                 assert tool.annotations.destructive_hint is False
             else:
@@ -121,6 +136,12 @@ async def test_write_annotations_describe_risk(gramps_env, monkeypatch):
         assert tools["gramps_create_person"].annotations.destructive_hint is False
         assert tools["gramps_update_person"].annotations.idempotent_hint is True
         assert tools["gramps_delete_object"].annotations.destructive_hint is True
+        assert tools["gramps_merge_records"].annotations.destructive_hint is True
+        assert tools["gramps_merge_records"].annotations.idempotent_hint is False
+        assert tools["gramps_merge_objects"].annotations.destructive_hint is True
+        assert tools["gramps_apply_proposal"].annotations.destructive_hint is True
+        assert tools["gramps_apply_diff"].annotations.destructive_hint is True
+        assert tools["gramps_undo_diff"].annotations.destructive_hint is True
 
 
 @pytest.mark.anyio
@@ -610,6 +631,29 @@ def test_admin_gate_and_toolsets(gramps_env, monkeypatch):
     }
     assert "gramps_create_person" in writes
     assert "gramps_search" not in writes
+
+
+def test_research_assistant_toolset_surface(gramps_env):
+    def tool_names(toolsets):
+        return {
+            tool.name
+            for tool in anyio.run(
+                build_server(
+                    enable_writes=False,
+                    toolsets=frozenset(toolsets),
+                ).list_tools
+            )
+        }
+
+    research = tool_names({"research"})
+    core = tool_names({"core"})
+    everything = tool_names({"all"})
+    registered = {func.__name__ for func in READ_TOOLS}
+    for name in RESEARCH_ASSISTANT_TOOL_NAMES:
+        assert name in registered
+        assert name in research
+        assert name in everything
+        assert name not in core
 
 
 @pytest.mark.anyio

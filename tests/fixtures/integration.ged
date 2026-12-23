@@ -16,6 +16,9 @@
 1 BIRT
 2 DATE 1 JAN 1900
 2 PLAC Boston
+1 EVEN
+2 TYPE SecretPrivateEvent
+2 _PRIV Y
 0 @I2@ INDI
 1 NAME Jane /Doe/
 1 SEX F
@@ -44,10 +47,20 @@
 2 DATE 3 MAR 1970
 2 PLAC Boston
 1 NOTE Evidence note
+0 @I5@ INDI
+1 NAME Living /Person/
+1 SEX U
+1 BIRT
+2 DATE 1 JAN 2020
+2 PLAC Boston
+1 EVEN
+2 TYPE SecretPrivateLivingEvent
+2 _PRIV Y
 0 @F1@ FAM
 1 HUSB @I1@
 1 WIFE @I2@
 1 CHIL @I3@
+1 CHIL @I5@
 1 MARR
 2 DATE 1 JAN 1920
 2 PLAC Boston

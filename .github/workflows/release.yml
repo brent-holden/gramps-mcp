@@ -8,39 +8,68 @@ permissions:
   contents: read
 
 jobs:
-  pypi:
+  verify:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
+      contents: read
+    outputs:
+      tag: ${{ steps.verify-tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - run: pip install build
+      - name: Verify release tag matches packaged versions
+        id: verify-tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          python scripts/check-packaging.py --release-tag "$RELEASE_TAG"
+          printf 'tag=%s\n' "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+  pypi:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Read package version
+        run: echo "VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
+      - run: pip install build twine
+      - run: python scripts/check-packaging.py
       - run: python -m build
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - run: python scripts/check-packaging.py --wheel "dist/gramps_web_mcp-${VERSION}-py3-none-any.whl"
+      - run: python -m twine check "dist/gramps_web_mcp-${VERSION}-py3-none-any.whl" "dist/gramps_web_mcp-${VERSION}.tar.gz"
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   container:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
+      - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         id: meta
         with:
           images: ghcr.io/brent-holden/gramps-mcp
           tags: |
-            type=raw,value=latest
-            type=raw,value=${{ github.event.release.tag_name }}
-      - uses: docker/build-push-action@v6
+            type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
+            type=raw,value=${{ needs.verify.outputs.tag }}
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           push: true
@@ -48,18 +77,150 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   mcpb:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      MCPB_CLI_VERSION: "2.1.2"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
+      - name: Read package version
+        run: echo "VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" >> "$GITHUB_ENV"
       - run: ./scripts/build-mcpb.sh
-      - uses: softprops/action-gh-release@v2
+      - name: Configure MCPB signing
+        id: signing
+        env:
+          MCPB_SIGNING_CERT: ${{ secrets.MCPB_SIGNING_CERT }}
+          MCPB_SIGNING_KEY: ${{ secrets.MCPB_SIGNING_KEY }}
+          MCPB_SIGNING_INTERMEDIATES: ${{ secrets.MCPB_SIGNING_INTERMEDIATES }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [[ -n "$MCPB_SIGNING_CERT" && -n "$MCPB_SIGNING_KEY" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            message="MCPB signing: enabled"
+          elif [[ -z "$MCPB_SIGNING_CERT" && -z "$MCPB_SIGNING_KEY" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::MCPB signing secrets are not configured; publishing an unsigned bundle."
+            message="MCPB signing: unsigned (no signing secrets configured)"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Only one of MCPB_SIGNING_CERT/MCPB_SIGNING_KEY is configured; publishing an unsigned bundle."
+            message="MCPB signing: unsigned (incomplete signing secrets)"
+          fi
+          printf '%s\n' "$message" | tee dist/MCPB-SIGNING.txt
+          {
+            echo "### MCPB signing"
+            echo
+            echo "$message"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign MCPB bundle
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          MCPB_SIGNING_CERT: ${{ secrets.MCPB_SIGNING_CERT }}
+          MCPB_SIGNING_KEY: ${{ secrets.MCPB_SIGNING_KEY }}
+          MCPB_SIGNING_INTERMEDIATES: ${{ secrets.MCPB_SIGNING_INTERMEDIATES }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$MCPB_SIGNING_CERT" > "$RUNNER_TEMP/mcpb-cert.pem"
+          printf '%s\n' "$MCPB_SIGNING_KEY" > "$RUNNER_TEMP/mcpb-key.pem"
+          mkdir -p "$RUNNER_TEMP/mcpb-chain"
+          if [[ -n "$MCPB_SIGNING_INTERMEDIATES" ]]; then
+            printf '%s\n' "$MCPB_SIGNING_INTERMEDIATES" > "$RUNNER_TEMP/mcpb-intermediates.pem"
+            awk -v dir="$RUNNER_TEMP/mcpb-chain" '
+              /-----BEGIN CERTIFICATE-----/ {
+                n++
+                file = sprintf("%s/intermediate-%02d.pem", dir, n)
+              }
+              n { print > file }
+            ' "$RUNNER_TEMP/mcpb-intermediates.pem"
+          fi
+          shopt -s nullglob
+          chain=("$RUNNER_TEMP"/mcpb-chain/intermediate-*.pem)
+          intermediate_args=()
+          if ((${#chain[@]})); then
+            intermediate_args=(--intermediate "${chain[@]}")
+          fi
+          npx --yes "@anthropic-ai/mcpb@${MCPB_CLI_VERSION}" \
+            sign "dist/gramps-mcp-${VERSION}.mcpb" \
+            --cert "$RUNNER_TEMP/mcpb-cert.pem" \
+            --key "$RUNNER_TEMP/mcpb-key.pem" \
+            "${intermediate_args[@]}"
+      - name: Check MCPB signature block
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          grep -a -q 'MCPB_SIG_V1' "dist/gramps-mcp-${VERSION}.mcpb"
+          grep -a -q 'MCPB_SIG_END' "dist/gramps-mcp-${VERSION}.mcpb"
+          echo "MCPB signature block is present."
+      - name: Show MCPB bundle info
+        if: always() && hashFiles('dist/*.mcpb') != ''
+        run: npx --yes "@anthropic-ai/mcpb@${MCPB_CLI_VERSION}" info "dist/gramps-mcp-${VERSION}.mcpb"
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: dist/*.mcpb
+          files: |
+            dist/*.mcpb
+            dist/MCPB-SIGNING.txt
+
+  formula:
+    needs: [verify, pypi]
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Refresh formula from the published PyPI sdist
+        id: refresh
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          python scripts/refresh-formula.py --version "$version"
+      - uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # main
+      - name: Verify formula URL and SHA with Homebrew
+        run: |
+          set -euo pipefail
+          brew tap brent-holden/gramps-mcp "$GITHUB_WORKSPACE"
+          brew fetch --formula brent-holden/gramps-mcp/gramps-web-mcp
+      - name: Open formula refresh PR
+        if: steps.refresh.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          branch="chore/homebrew-formula-${version}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add Formula/gramps-web-mcp.rb
+          git commit -m "Refresh Homebrew formula for ${version}"
+          git push --force-with-lease --set-upstream origin "$branch"
+          existing="$(gh pr list --head "$branch" --state open --json number --jq 'length')"
+          if [[ "$existing" == "0" ]]; then
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "Refresh Homebrew formula for ${version}" \
+              --body "Updates the Homebrew formula URL and SHA-256 to the sdist published on PyPI for ${RELEASE_TAG}."
+          else
+            echo "A formula refresh PR is already open for ${branch}."
+          fi
