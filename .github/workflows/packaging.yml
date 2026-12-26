@@ -146,11 +146,13 @@ jobs:
       - name: Check formatting
         run: nomad fmt -check deploy/nomad/gramps-mcp.nomad.hcl
       - name: Validate job
+        env:
+          AWS_EC2_METADATA_DISABLED: "true"
         run: |
           set -euo pipefail
           nohup nomad agent -dev -bind 127.0.0.1 >/tmp/nomad-agent.log 2>&1 &
           ready=false
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if nomad node status >/dev/null 2>&1; then
               ready=true
               break
@@ -343,7 +345,7 @@ jobs:
             -e GRAMPS_PASSWORD=test \
             -p 127.0.0.1:18000:8000 \
             gramps-mcp:test
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:18000/health >/tmp/gramps-health.json 2>/dev/null; then
               cat /tmp/gramps-health.json
               python3 -c 'import json; d=json.load(open("/tmp/gramps-health.json")); assert d.get("status") == "healthy", d'

@@ -34,7 +34,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Collection, Iterable, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 for _path in (REPO_ROOT, REPO_ROOT / "src"):
@@ -42,17 +42,29 @@ for _path in (REPO_ROOT, REPO_ROOT / "src"):
         sys.path.insert(0, str(_path))
 
 from evals.feedback import (  # noqa: E402
+    ClientName,
     Failure,
     FeedbackError,
     FeedbackSession,
     TaskFeedback,
+    TreeSize,
     feedback_paths,
     load_feedback,
 )
 from evals.scenarios import Scenario, load_scenarios  # noqa: E402
 
-REQUIRED_CLIENTS = ("claude-code", "claude-desktop", "hermes", "generic")
-REQUIRED_TREE_SIZES = ("small", "medium", "large", "very-large")
+REQUIRED_CLIENTS: tuple[ClientName, ...] = (
+    "claude-code",
+    "claude-desktop",
+    "hermes",
+    "generic",
+)
+REQUIRED_TREE_SIZES: tuple[TreeSize, ...] = (
+    "small",
+    "medium",
+    "large",
+    "very-large",
+)
 SEVERITY_WEIGHT = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 MINIMUM_MATRIX_COUNTS = {
     "languages": 2,
@@ -300,14 +312,16 @@ def load_eval_result(raw: str | Path) -> dict[str, Any]:
         raise BetaReportError(f"{summary_path}: summary must be an object")
     if not summary and isinstance(results.get("summary"), dict):
         summary = results["summary"]
-    runs = results.get("runs") if isinstance(results.get("runs"), list) else []
+    runs_value = results.get("runs")
+    runs: list[Any] = runs_value if isinstance(runs_value, list) else []
     normal_runs = [run for run in runs if not run.get("negative")]
     stats = _check_stats(runs)
-    durations = [
-        float((run.get("trace") or {}).get("duration_ms"))
-        for run in normal_runs
-        if isinstance((run.get("trace") or {}).get("duration_ms"), (int, float))
-    ]
+    durations: list[float] = []
+    for run in normal_runs:
+        trace = run.get("trace") or {}
+        duration_ms = trace.get("duration_ms")
+        if isinstance(duration_ms, (int, float)):
+            durations.append(float(duration_ms))
     scenario_count = summary.get("scenario_count")
     if not isinstance(scenario_count, int):
         scenario_count = len(normal_runs)
@@ -444,7 +458,7 @@ def _coverage(sessions: Sequence[FeedbackSession]) -> dict[str, Any]:
     missing_sizes = [
         size for size in REQUIRED_TREE_SIZES if not tree_sizes.get(size)
     ]
-    dimension_values = {
+    dimension_values: dict[str, Collection[str]] = {
         "languages": languages,
         "calendars": calendars,
         "media_layouts": media_layouts,

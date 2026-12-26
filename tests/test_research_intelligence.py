@@ -765,7 +765,7 @@ def _briefing(
     claims: list[dict[str, Any]] | None = None,
     citations: list[dict[str, Any]] | None = None,
     privacy: Mapping[str, Any] | None = None,
-) -> dict[str: Any]:
+) -> dict[str, Any]:
     claim_list = claims if claims is not None else [_claim()]
     citation_list = (
         citations if citations is not None else [_citation()]

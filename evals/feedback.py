@@ -23,7 +23,7 @@ import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Final, Literal, Sequence
 
 from pydantic import (
     BaseModel,
@@ -35,7 +35,7 @@ from pydantic import (
 
 from .scenarios import ScriptStep
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION: Final = 1
 SCHEMA_PATH = Path(__file__).resolve().with_name("feedback-schema.json")
 
 ClientName = Literal[
