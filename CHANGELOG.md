@@ -6,21 +6,81 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
+## [0.8.0] - 2026-12-26
 
-- Multi-architecture container images: the release workflow builds and
-  publishes one `linux/amd64` + `linux/arm64` manifest list, and `ghcr-smoke`
-  verifies a single digest for all tags plus healthy startup on both
-  architectures. Added `scripts/build-multiarch.sh` for local two-arch builds
-  and `scripts/verify-container-manifest.sh` for manifest/tag/platform/health
-  verification; authorized manual publish commands are documented in
-  `RELEASING.md`.
-- Nix verification: committed `flake.lock`, added `scripts/nix-verify.sh`,
-  and extended the packaging workflow to run
-  `nix flake check --no-update-lock-file`, build `.#gramps-web-mcp`, and
-  smoke-test `gramps-mcp`, `gramps-mcp-doctor`, and `gramps-mcp-tool-docs`.
-  The flake now declares the direct `PyJWT`/`cryptography` runtime
-  dependencies and smoke-tests the tool-docs generator end to end.
+### Highlights
+
+- Multi-user security foundation: `local`, `per-user`, and `service` identity
+  modes with asynchronous, fail-closed identity/tenant resolution; tenant- and
+  user-scoped storage for journals, reviews, diffs, semantic indexes, monitor
+  databases, audit logs, temp, and downloads; tenant-scoped subscription
+  delivery; and a per-tenant background monitor supervisor.
+- OAuth/OIDC resource server support with issuer discovery, JWKS/key rotation,
+  JWT validation, audience/scope checks, and unknown-`kid` throttling and
+  negative caching. Static and introspection auth remain explicit
+  alternatives.
+- Encrypted per-user credential storage with a documented key source,
+  AEAD identity binding, refresh-token write-back, atomic key rotation, and
+  redacted diagnostics.
+- Inbound abuse controls: per-user/IP rate limits, concurrency limits, request
+  budgets, validated non-zero multi-user policy, trusted-proxy handling, and
+  clear quota errors.
+- Shared collaboration: a per-tree SQLite store with explicit owner bootstrap,
+  roles, assignments, mentions, notifications, per-user audit history,
+  optimistic concurrency, and consent-based migration from the local JSON
+  store. Local mode keeps the private JSON store.
+- Operational maturity: privacy-block, write-outcome, and background-task
+  telemetry; authorized audit search/export with role-derived `audit:read`;
+  bounded/redacted audit reading; dashboard, DR drill, upgrade matrix,
+  performance-budget gate, and inert Dependabot/security/benchmark templates.
+- Richer interoperability: promoted GEDCOM 7 mappings, bounded CSV
+  export/diff import with privacy and formula-injection protections, DNA/segment
+  import with provenance, media path-remap/checksum/duplicate detection, a
+  documented GEDCOM X subset with local fidelity reports, and a corpus
+  fidelity gate.
+- Research intelligence: opt-in provider interface with strict JSON-schema
+  outputs, tenant/user-scoped feedback learning, citation/handle enforcement,
+  privacy guards, deterministic fallback, and held-out evaluation reports.
+  Defaults are off (`GRAMPS_MCP_RESEARCH_AI=off`,
+  `GRAMPS_MCP_LEARNING=off`).
+- Documentation site (MkDocs Material) with seven quickstarts, generated tool
+  reference, strict link/secret checks, and a mandatory docs build.
+- MCPB first-run experience: idempotent directory initialization, redacted
+  doctor output, `--first-run`, and isolated-HOME packaging checks.
+- Nix verification: committed `flake.lock`, `scripts/nix-verify.sh`, and
+  packaging checks for both console scripts and tool-docs.
+- Multi-architecture container images: one `linux/amd64` + `linux/arm64`
+  manifest list with per-architecture health verification, plus
+  `scripts/build-multiarch.sh` and
+  `scripts/verify-container-manifest.sh`.
+- Terminal demos: seven deterministic asciinema/SVG scenarios with a
+  hermetic regeneration/check harness.
+- Homebrew tap `brent-holden/gramps-web-mcp` and a verification wrapper with
+  source-match and tap-trust handling. Beta-validation kit with feedback
+  schema, report generator, and local dry runs.
+
+### Distribution
+
+- Repository renamed to `brent-holden/gramps-web-mcp`; future GHCR releases
+  publish to `ghcr.io/brent-holden/gramps-web-mcp`. Existing `0.7.0` images
+  remain under `ghcr.io/brent-holden/gramps-mcp`.
+- Homebrew tap renamed to `brent-holden/homebrew-gramps-web-mcp`; install with
+  `brew tap brent-holden/gramps-web-mcp`, `brew trust
+  brent-holden/gramps-web-mcp` (one-time on Homebrew versions with tap
+  trust), and `brew install gramps-web-mcp`.
+- PyPI trusted publishing must point at the renamed repository before this
+  release is published.
+- Nix flake, Nomad image pins, MCPB bundle, and tool reference refreshed for
+  `0.8.0`.
+
+### Compatibility and known limitations
+
+- `local` identity mode preserves existing paths and single-user behavior.
+- Public deployment remains gated on an independent human security review.
+  Windows `per-user` mode remains blocked until Windows CI validates the
+  owner/DACL checks for the credential key and store.
+- Live IdP integration, FamilySearch API access, licensed corpora, beta
+  recruitment, and hosted CI activation remain external steps.
 
 ## [0.7.0] - 2026-12-23
 
@@ -155,6 +215,7 @@ jumps directly to 0.6.0.
 - MCPB signature verification depends on the host OS trusting the signing
   chain. The presence of the signature block is the release gate, not OS trust.
 
-[Unreleased]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.4.0...v0.6.0
