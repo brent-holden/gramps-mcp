@@ -470,9 +470,11 @@ class _FakeDnaGramps:
                     200, json=person, headers={"ETag": f'"{handle}-etag"'}
                 )
             if method == "PUT":
+                assert isinstance(body, dict)
                 self.people[handle] = body
                 return httpx.Response(200, json=[body])
         if path == "/api/notes/" and method == "POST":
+            assert isinstance(body, dict)
             self.notes[body["handle"]] = body
             return httpx.Response(200, json=[body])
         if path.startswith("/api/notes/"):

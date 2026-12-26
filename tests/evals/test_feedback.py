@@ -186,16 +186,16 @@ def test_private_markers_are_redacted_from_report(
         synthetic=False,
     )
     path = write_session(tmp_path, session)
-    session = load_feedback(path)
+    loaded = load_feedback(path)
     report, candidates, _ = beta_report.build_report(
-        [session], [], generated_at="2026-01-01T00:00:00+00:00"
+        [loaded], [], generated_at="2026-01-01T00:00:00+00:00"
     )
     output = tmp_path / "report"
     beta_report.write_report(
         report,
         candidates,
         output,
-        markers=beta_report._all_markers([session]),
+        markers=beta_report._all_markers([loaded]),
     )
     for artifact in output.rglob("*"):
         if artifact.is_file():

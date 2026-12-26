@@ -598,6 +598,7 @@ class _FakeMediaGramps:
                     200, json=record, headers={"ETag": f'"{handle}-etag"'}
                 )
             if method == "PUT":
+                assert isinstance(body, dict)
                 self.media[handle] = body
                 return httpx.Response(200, json=[body])
         return httpx.Response(404, json={"error": f"unhandled {method} {path}"})

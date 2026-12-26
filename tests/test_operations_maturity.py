@@ -106,12 +106,16 @@ def test_otel_metric_names_and_attributes_when_sdk_available() -> None:
     telemetry.record_background_task("monitor.poll", "ok", 0.5)
 
     metrics: dict[str, set[str]] = {}
-    for resource_metrics in reader.get_metrics_data().resource_metrics:
+    metrics_data = reader.get_metrics_data()
+    assert metrics_data is not None
+    for resource_metrics in metrics_data.resource_metrics:
         for scope_metrics in resource_metrics.scope_metrics:
             for metric in scope_metrics.metrics:
                 attributes: set[str] = set()
                 for point in metric.data.data_points:
-                    attributes.update(point.attributes.keys())
+                    point_attributes = point.attributes
+                    if point_attributes is not None:
+                        attributes.update(point_attributes.keys())
                 metrics[metric.name] = attributes
     assert {
         "gramps_mcp.privacy.blocks",
