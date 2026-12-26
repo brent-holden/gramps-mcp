@@ -344,8 +344,8 @@
       "categories": [
         "writes"
       ],
-      "description": "Create a structured research-log note and attach it to an object.\n\n    The note contains a human-readable header and a marked JSON payload\n    that ``gramps_get_research_log`` can read back. Source, citation, and\n    repository handles are validated before anything is written.",
-      "description_hash": "sha256:26cd99ec1f56eb88f59ed7706342eda544372a484279621c62fb6deb2d28b181",
+      "description": "Create a structured research-log note and attach it to an object.\n\nThe note contains a human-readable header and a marked JSON payload\nthat ``gramps_get_research_log`` can read back. Source, citation, and\nrepository handles are validated before anything is written.",
+      "description_hash": "sha256:81bd75867c5c9ea4b260a4a36e9a16f55c245d72b7de44ca3a966896bde23335",
       "example": {
         "arguments": {
           "handle": "HANDLE",
@@ -769,8 +769,8 @@
         "review",
         "writes"
       ],
-      "description": "Apply an approved proposal to the tree. Requires write access.\n\n    Create proposals persist a client-generated handle before the first POST.\n    If a create outcome is ambiguous, the proposal enters\n    ``needs_reconciliation`` and automatic retries are refused until a GET\n    confirms whether the record exists. Forced update/merge applies return a\n    fresh diff and require a matching ``force_token`` before writing.\n\nUse when you have reviewed and approved a proposal and want to apply it.\n\nExample: Apply a proposal: {\"confirm\": true, \"proposal_id\": \"prop_0123456789abcdef\"}",
-      "description_hash": "sha256:b849ca07fddd24b6c378c1d865c16b46b81d7a225fd3cddca7f0251b105dda99",
+      "description": "Apply an approved proposal to the tree. Requires write access.\n\nCreate proposals persist a client-generated handle before the first POST.\nIf a create outcome is ambiguous, the proposal enters\n``needs_reconciliation`` and automatic retries are refused until a GET\nconfirms whether the record exists. Forced update/merge applies return a\nfresh diff and require a matching ``force_token`` before writing.\n\nUse when you have reviewed and approved a proposal and want to apply it.\n\nExample: Apply a proposal: {\"confirm\": true, \"proposal_id\": \"prop_0123456789abcdef\"}",
+      "description_hash": "sha256:cd26cbaea4874c859b1f851c51b38c6076870939a309f1bb3474e792abe49044",
       "example": {
         "arguments": {
           "confirm": true,
@@ -1412,8 +1412,8 @@
       "categories": [
         "admin"
       ],
-      "description": "Search the caller's authorized audit entries.\n\n    Owners may search every user in the tenant.  Reviewers may search only\n    their own entries.  Local mode reads only the configured local audit log.",
-      "description_hash": "sha256:0732e75892e85046455b9f194f9e600b909099b27c1fbf111f3fc95d7ca30b5a",
+      "description": "Search the caller's authorized audit entries.\n\nOwners may search every user in the tenant.  Reviewers may search only\ntheir own entries.  Local mode reads only the configured local audit log.",
+      "description_hash": "sha256:da2d7b7690d1a8084ad598160f5e02550a186602352ac692c1af84dc742769ff",
       "example": {
         "arguments": {},
         "title": "Example gramps_audit_search"
@@ -1656,8 +1656,8 @@
       "categories": [
         "review"
       ],
-      "description": "Read per-user collaboration audit history.\n\n    Members read their own rows.  Owners may read another member's rows or the\n    whole tree by supplying ``actor_issuer`` and ``actor_subject``.",
-      "description_hash": "sha256:68c94852620a8c4a7be7a6c0392e519278ab02b24d71fab4f3e24000e262f0c1",
+      "description": "Read per-user collaboration audit history.\n\nMembers read their own rows.  Owners may read another member's rows or the\nwhole tree by supplying ``actor_issuer`` and ``actor_subject``.",
+      "description_hash": "sha256:ed68824ca2c736f9861a6b118feb349a13ab1437caa8d2bbac229d80bd197f42",
       "example": {
         "arguments": {},
         "title": "Example gramps_collaboration_audit"
@@ -1823,8 +1823,8 @@
       "categories": [
         "review"
       ],
-      "description": "Parse a bounded people CSV and compare it to the active tree.\n\n    Creates a local diff session; no Gramps records are changed.  Rows are\n    privacy-filtered before they enter the session, and all changes remain\n    reviewable through the normal diff/apply path.\n\nUse when you need to compare a people CSV against the active tree.\n\nExample: Compare a people CSV: {\"file_path\": \"people.csv\"}",
-      "description_hash": "sha256:321b0d05ff9d5bf7168f1aa050747527aecc204cee0d7e7b1a4935cec82414af",
+      "description": "Parse a bounded people CSV and compare it to the active tree.\n\nCreates a local diff session; no Gramps records are changed.  Rows are\nprivacy-filtered before they enter the session, and all changes remain\nreviewable through the normal diff/apply path.\n\nUse when you need to compare a people CSV against the active tree.\n\nExample: Compare a people CSV: {\"file_path\": \"people.csv\"}",
+      "description_hash": "sha256:d2d897b8eec71c0bf2228a786f3ae0eb942ee181abd7727d2691449673488ebb",
       "example": {
         "arguments": {
           "file_path": "people.csv"
@@ -1955,8 +1955,8 @@
       "categories": [
         "review"
       ],
-      "description": "Parse a GEDCOM file and compare it to the active tree.\n\n    Creates a local diff session; no Gramps records are changed.\n\nUse when you need to compare a GEDCOM file against the active tree.\n\nExample: Compare a GEDCOM file: {\"file_path\": \"tree.ged\"}",
-      "description_hash": "sha256:c697d57bbcb204aea030669b6d23703ec5d6e7f82edc3c760ea694bee6e14ce3",
+      "description": "Parse a GEDCOM file and compare it to the active tree.\n\nCreates a local diff session; no Gramps records are changed.\n\nUse when you need to compare a GEDCOM file against the active tree.\n\nExample: Compare a GEDCOM file: {\"file_path\": \"tree.ged\"}",
+      "description_hash": "sha256:b9b2eb4c714ed4887334b7864b988d3516b6436754aa9c2586b691f08680125c",
       "example": {
         "arguments": {
           "file_path": "tree.ged"
@@ -5038,8 +5038,8 @@
       "categories": [
         "core"
       ],
-      "description": "Export people and vital events as bounded, privacy-filtered CSV.\n\n    Returns UTF-8 CSV text.  The export never writes to Gramps.  Private and\n    living people are filtered with the same policy machinery as other\n    exports; spreadsheet formula prefixes are escaped.\n\nUse when you need a bounded, privacy-filtered people CSV.\n\nExample: Export people CSV: {\"privacy\": {\"living\": \"include_all\"}}",
-      "description_hash": "sha256:f8c0f203c8cc80881d10ea9f8681bd8f438d6c69ccda1656dbadb695e604c4ef",
+      "description": "Export people and vital events as bounded, privacy-filtered CSV.\n\nReturns UTF-8 CSV text.  The export never writes to Gramps.  Private and\nliving people are filtered with the same policy machinery as other\nexports; spreadsheet formula prefixes are escaped.\n\nUse when you need a bounded, privacy-filtered people CSV.\n\nExample: Export people CSV: {\"privacy\": {\"living\": \"include_all\"}}",
+      "description_hash": "sha256:5380d1d719df3e1f48bb662c15d32c36bf3711e6add9d7ea5b282ef295387911",
       "example": {
         "arguments": {
           "privacy": {
@@ -5115,8 +5115,8 @@
       "categories": [
         "research"
       ],
-      "description": "Export the tree.\n\n    Returns the file content directly, or starts a background export when\n    `background=true`. Use `gramps_download_export` with the resulting\n    filename for background exports.\n\nUse when you need to export the tree to GEDCOM or another format.\n\nExample: Export GEDCOM: {\"extension\": \"ged\"}",
-      "description_hash": "sha256:2c56a8d74b3feb86369453b4289389a423cbceabd25e2a6ba08a76c2bca239b2",
+      "description": "Export the tree.\n\nReturns the file content directly, or starts a background export when\n`background=true`. Use `gramps_download_export` with the resulting\nfilename for background exports.\n\nUse when you need to export the tree to GEDCOM or another format.\n\nExample: Export GEDCOM: {\"extension\": \"ged\"}",
+      "description_hash": "sha256:94c9f32d4d9bb64aa7c63b01ff179aee2a7bf3f0de5892eb383d4a3e50801e64",
       "example": {
         "arguments": {
           "extension": "ged"
@@ -5494,8 +5494,8 @@
       "categories": [
         "research"
       ],
-      "description": "Find possible duplicate records for review; scores are not proof.\n\n    Candidates never trigger a merge. Inspect both records and their evidence,\n    then use gramps_preview_merge or gramps_plan_merge before deciding.\n\nUse when you need duplicate candidates across people, places, sources, media, or families.\n\nExample: Find duplicate places: {\"object_type\": \"place\", \"threshold\": 0.85}",
-      "description_hash": "sha256:c293b0673f1e9c73de2833ab168540ef58afd5b5b73438d2313a24b8251c5adb",
+      "description": "Find possible duplicate records for review; scores are not proof.\n\nCandidates never trigger a merge. Inspect both records and their evidence,\nthen use gramps_preview_merge or gramps_plan_merge before deciding.\n\nUse when you need duplicate candidates across people, places, sources, media, or families.\n\nExample: Find duplicate places: {\"object_type\": \"place\", \"threshold\": 0.85}",
+      "description_hash": "sha256:ab810bec28d06f5888837bc962aa78ef390aa32d74a112c00ebedbaed95f72fc",
       "example": {
         "arguments": {
           "object_type": "place",
@@ -5599,8 +5599,8 @@
       "categories": [
         "research"
       ],
-      "description": "Find possible duplicate people using names, dates, and birth places.\n\n    This is a review aid, not proof of duplication. Inspect both records and\n    their sources before merging.\n\nUse when you want likely duplicate people before creating or merging records.\n\nExample: Find duplicate people: {\"limit\": 20, \"threshold\": 0.85}",
-      "description_hash": "sha256:1b0e68598b4db1365d3e96792378723ddc0103c7565870c011269689e0e2f7e8",
+      "description": "Find possible duplicate people using names, dates, and birth places.\n\nThis is a review aid, not proof of duplication. Inspect both records and\ntheir sources before merging.\n\nUse when you want likely duplicate people before creating or merging records.\n\nExample: Find duplicate people: {\"limit\": 20, \"threshold\": 0.85}",
+      "description_hash": "sha256:9c479e35fcc23d21d2168f3cbd57d273299e9c67d8add67ad41dab1873637593",
       "example": {
         "arguments": {
           "limit": 20,
@@ -5704,8 +5704,8 @@
       "categories": [
         "research"
       ],
-      "description": "Find incompatible dates or places for repeated vital event types.\n\n    Only event types that should normally be unique are compared: birth,\n    death, baptism, christening, burial, and cremation for a person, plus\n    marriage, divorce, and annulment for each family. Missing values are\n    research gaps, not conflicts. Only assertions involved in an\n    incompatible pair are reported; compatible middle assertions are\n    omitted.",
-      "description_hash": "sha256:d1eaa721c64a5735f998378fae039102e98bfcf825e5e6624d8629cc8a8e2f9a",
+      "description": "Find incompatible dates or places for repeated vital event types.\n\nOnly event types that should normally be unique are compared: birth,\ndeath, baptism, christening, burial, and cremation for a person, plus\nmarriage, divorce, and annulment for each family. Missing values are\nresearch gaps, not conflicts. Only assertions involved in an\nincompatible pair are reported; compatible middle assertions are\nomitted.",
+      "description_hash": "sha256:2f3dee7dea301c1b0dcc8e0fbbe227551489da136969d40cbfeab79e685e460e",
       "example": {
         "arguments": {
           "handle": "HANDLE"
@@ -5933,8 +5933,8 @@
       "categories": [
         "research"
       ],
-      "description": "Generate a Gramps report and return its content.\n\n    Text formats are returned as UTF-8. Binary formats are base64-encoded.\n    Reports are capped at 5 MiB. Use gramps_list_reports to discover IDs and\n    options.",
-      "description_hash": "sha256:288df7822e2d2cee1c084271793112675a2efa121d4c64bd1a7404074b0594a3",
+      "description": "Generate a Gramps report and return its content.\n\nText formats are returned as UTF-8. Binary formats are base64-encoded.\nReports are capped at 5 MiB. Use gramps_list_reports to discover IDs and\noptions.",
+      "description_hash": "sha256:784ce71c8329f6aded74bd80eb77324559adc01f9586c0cf2e6f281c58f0ee1a",
       "example": {
         "arguments": {
           "report_id": "example"
@@ -6037,8 +6037,8 @@
       "categories": [
         "research"
       ],
-      "description": "Generate a report with private and living-person data filtered.\n\n    The report's option schema is checked first. If it does not expose the\n    privacy controls needed to enforce the policy, no report is generated.",
-      "description_hash": "sha256:65dfe3736ce22102de6aa6f3dbcf444679828611fa0f01e658e2caff182ae4d7",
+      "description": "Generate a report with private and living-person data filtered.\n\nThe report's option schema is checked first. If it does not expose the\nprivacy controls needed to enforce the policy, no report is generated.",
+      "description_hash": "sha256:ef92011018578d8ca18371e55a01e52d5fca3786a1caa903997ca98020a2427e",
       "example": {
         "arguments": {
           "report_id": "example"
@@ -6302,8 +6302,8 @@
         "essential",
         "research"
       ],
-      "description": "List a person's ancestors, including the anchor person.\n\n    Uses Gramps' ancestor filter directly, so the result is structured JSON\n    rather than a generated report. Use `gramps_generate_report` with\n    `ancestor_report` when a formatted Ahnentafel report is wanted.\n\nUse when you need a structured ancestor list for a Gramps ID.\n\nExample: Four generations of ancestors: {\"generations\": 4, \"gramps_id\": \"I0001\"}",
-      "description_hash": "sha256:5f29d2c6af58acd984bffff69b5832eb07487d23e12e25a0585f4a88773e2100",
+      "description": "List a person's ancestors, including the anchor person.\n\nUses Gramps' ancestor filter directly, so the result is structured JSON\nrather than a generated report. Use `gramps_generate_report` with\n`ancestor_report` when a formatted Ahnentafel report is wanted.\n\nUse when you need a structured ancestor list for a Gramps ID.\n\nExample: Four generations of ancestors: {\"generations\": 4, \"gramps_id\": \"I0001\"}",
+      "description_hash": "sha256:ac87212d4ee28c36dbcb75e33304db1788e5098442995bfc4f9837ac101a798f",
       "example": {
         "arguments": {
           "generations": 4,
@@ -6976,8 +6976,8 @@
         "essential",
         "research"
       ],
-      "description": "List a person's descendants, including the anchor person.\n\n    Uses Gramps' descendant filter directly, so the result is structured JSON\n    rather than a generated report.\n\nUse when you need a structured descendant list for a Gramps ID.\n\nExample: Three generations of descendants: {\"generations\": 3, \"gramps_id\": \"I0001\"}",
-      "description_hash": "sha256:ba95df86b19a6d620a18de33280e14078a6045a4c37df44d44e9966a38b1caf1",
+      "description": "List a person's descendants, including the anchor person.\n\nUses Gramps' descendant filter directly, so the result is structured JSON\nrather than a generated report.\n\nUse when you need a structured descendant list for a Gramps ID.\n\nExample: Three generations of descendants: {\"generations\": 3, \"gramps_id\": \"I0001\"}",
+      "description_hash": "sha256:227644787509dbc71a1f2d7ef5d74a8ec50f1c260fdabaf9d33f58d6cb168297",
       "example": {
         "arguments": {
           "generations": 3,
@@ -7389,8 +7389,8 @@
       "categories": [
         "research"
       ],
-      "description": "Return evidence for one object, optionally filtered to a single fact.\n\n    ``fact_key`` accepts an exact key such as ``event:abc123`` or an alias\n    such as ``birth``, ``name``, or ``marriage``. Top-level citations and\n    sources are restricted to those referenced by the returned facts.",
-      "description_hash": "sha256:e285ccbb9f7635543827a6c30335fd7796e4a9f9c6b1c974e9b0ac18fa8e7c36",
+      "description": "Return evidence for one object, optionally filtered to a single fact.\n\n``fact_key`` accepts an exact key such as ``event:abc123`` or an alias\nsuch as ``birth``, ``name``, or ``marriage``. Top-level citations and\nsources are restricted to those referenced by the returned facts.",
+      "description_hash": "sha256:2dd8d07307249b0a59e8fff2ac6e6cdb6639f1c1779f814b6c890b967d539cf1",
       "example": {
         "arguments": {
           "handle": "HANDLE",
@@ -7710,8 +7710,8 @@
         "essential",
         "research"
       ],
-      "description": "Build a privacy-filtered family group sheet.\n\n    Supply exactly one of ``family_handle`` or ``person_handle``. A person\n    with multiple families returns a disambiguation response instead of\n    guessing which family to use.\n\nUse when you need parents, children, vital claims, and family events together.\n\nExample: Family group sheet: {\"person_handle\": \"HANDLE\"}",
-      "description_hash": "sha256:7df4b3c594766a92a5cf2822b737e3578e68687d5b2e09e1607dba57d802c4eb",
+      "description": "Build a privacy-filtered family group sheet.\n\nSupply exactly one of ``family_handle`` or ``person_handle``. A person\nwith multiple families returns a disambiguation response instead of\nguessing which family to use.\n\nUse when you need parents, children, vital claims, and family events together.\n\nExample: Family group sheet: {\"person_handle\": \"HANDLE\"}",
+      "description_hash": "sha256:a3b3a15491c78904dd4081fbf25037251d25f6c0fc99bc97491299a0015e2ca0",
       "example": {
         "arguments": {
           "person_handle": "HANDLE"
@@ -9259,8 +9259,8 @@
         "essential",
         "research"
       ],
-      "description": "Collect a person's facts with their supporting citations and sources.\n\n    Each fact is keyed (for example ``event:<handle>`` or ``name:primary``)\n    and reports whether it is cited, which citations support it, and which\n    sources those citations reference. Family events and child/parent-family\n    facts keep direct citations separate from inherited family citations;\n    by default only direct citations determine evidence status/confidence.\n    Set ``include_inherited=True`` to count family-level citations as\n    supporting evidence.\n\nUse when you need a person's facts with citation/source handles and evidence status.",
-      "description_hash": "sha256:9a3946442f4d84629bf2c15cca33bd4e3e2524f13d1ecfd8de2e9d7f7afb7dc0",
+      "description": "Collect a person's facts with their supporting citations and sources.\n\nEach fact is keyed (for example ``event:<handle>`` or ``name:primary``)\nand reports whether it is cited, which citations support it, and which\nsources those citations reference. Family events and child/parent-family\nfacts keep direct citations separate from inherited family citations;\nby default only direct citations determine evidence status/confidence.\nSet ``include_inherited=True`` to count family-level citations as\nsupporting evidence.\n\nUse when you need a person's facts with citation/source handles and evidence status.",
+      "description_hash": "sha256:1ea3578b230c9be4f5940f335941479b9aae98be8bf43d8562e2f45e2c69e894",
       "example": {
         "arguments": {
           "handle": "HANDLE"
@@ -9345,8 +9345,8 @@
         "essential",
         "research"
       ],
-      "description": "Get a person's timeline plus events of 1-5 generations of relatives.\n\n    Gramps Web always includes at least one generation of ancestors and\n    descendants; 0 is not accepted for either.\n\nUse when you need a person's life events, optionally with relatives' events.\n\nExample: Person timeline with parents: {\"ancestors\": 2, \"handle\": \"HANDLE\", \"offspring\": 1}",
-      "description_hash": "sha256:6a7ade99a2246e165a7897340ca776b36d969356e4df92ffcf6f81e325f82ae4",
+      "description": "Get a person's timeline plus events of 1-5 generations of relatives.\n\nGramps Web always includes at least one generation of ancestors and\ndescendants; 0 is not accepted for either.\n\nUse when you need a person's life events, optionally with relatives' events.\n\nExample: Person timeline with parents: {\"ancestors\": 2, \"handle\": \"HANDLE\", \"offspring\": 1}",
+      "description_hash": "sha256:f1b5866314bfdc604a98113bb519baa3808df6cfabef16b358284a46509a527b",
       "example": {
         "arguments": {
           "ancestors": 2,
@@ -9700,8 +9700,8 @@
         "essential",
         "research"
       ],
-      "description": "Assemble a structured proof summary for a person.\n\n    The response contains facts, citations, sources, conflicts, research\n    gaps, and research-log entries. It deliberately contains no generated\n    prose or narrative summary. ``include_notes`` and ``include_media``\n    control whether the corresponding objects are returned.\n\nUse when you need a structured proof summary with conflicts and research gaps.\n\nExample: Summarize proof: {\"handle\": \"HANDLE\"}",
-      "description_hash": "sha256:a1da0836544acae317fec73ac476a0d0ffd6cb4481a56263ce56f409d380f85d",
+      "description": "Assemble a structured proof summary for a person.\n\nThe response contains facts, citations, sources, conflicts, research\ngaps, and research-log entries. It deliberately contains no generated\nprose or narrative summary. ``include_notes`` and ``include_media``\ncontrol whether the corresponding objects are returned.\n\nUse when you need a structured proof summary with conflicts and research gaps.\n\nExample: Summarize proof: {\"handle\": \"HANDLE\"}",
+      "description_hash": "sha256:1dd9e8ee81d0b0b9f394477f4d91ce8a043fe7d8aec8616db87c6a537c13f7a6",
       "example": {
         "arguments": {
           "handle": "HANDLE"
@@ -10169,8 +10169,8 @@
       "categories": [
         "research"
       ],
-      "description": "Find chains of family links between two people, shortest first.\n\n    Each step names the person, the link to the previous person, and the\n    relationship to the first person. Use this when a single relationship\n    label is not enough.",
-      "description_hash": "sha256:22c370078868f9c2631be2f0c8c5aad4a606a982e7156559a40e2a26f9e732cf",
+      "description": "Find chains of family links between two people, shortest first.\n\nEach step names the person, the link to the previous person, and the\nrelationship to the first person. Use this when a single relationship\nlabel is not enough.",
+      "description_hash": "sha256:e72a2e566cd31b96f61dd1ca7cbe582855f9e858ec7b35e6ca690b33e312aff0",
       "example": {
         "arguments": {
           "handle1": "HANDLE",
@@ -10285,8 +10285,8 @@
       "categories": [
         "research"
       ],
-      "description": "Read research-log entries stored in notes attached to an object.\n\n    Related notes include event-reference notes and family notes. For a\n    person's parent families only the matching child reference is used;\n    set ``include_family=False`` to omit family-related notes.",
-      "description_hash": "sha256:78c5b957789c79d5feab331a4bce2e2511f6919136b2337303a2aa10ccc290ef",
+      "description": "Read research-log entries stored in notes attached to an object.\n\nRelated notes include event-reference notes and family notes. For a\nperson's parent families only the matching child reference is used;\nset ``include_family=False`` to omit family-related notes.",
+      "description_hash": "sha256:9ba999a50b2efa94c75ead36b478779f0d876c098fdc88709db233b0de6cab77",
       "example": {
         "arguments": {
           "handle": "HANDLE",
@@ -11995,8 +11995,8 @@
       "categories": [
         "research"
       ],
-      "description": "Scan notes for research-log entries, newest first.\n\n    At most ``max_scan`` notes are read from the start of the notes\n    collection. The returned entries are sorted newest first within that\n    scanned subset; this is not a tree-wide newest-notes query. ``result``\n    filters by the outcome recorded in the entry.",
-      "description_hash": "sha256:c872ae33d7cf3933734df1fbd6e4d049882ea485367ba9896e6ad5bd97f3c4cd",
+      "description": "Scan notes for research-log entries, newest first.\n\nAt most ``max_scan`` notes are read from the start of the notes\ncollection. The returned entries are sorted newest first within that\nscanned subset; this is not a tree-wide newest-notes query. ``result``\nfilters by the outcome recorded in the entry.",
+      "description_hash": "sha256:5f0c0faa036ac762b8474ed259192e7250ed50cca993b122bd918b0fcde68cf9",
       "example": {
         "arguments": {},
         "title": "Example gramps_list_research_logs"
@@ -12206,8 +12206,8 @@
       "categories": [
         "writes"
       ],
-      "description": "Merge two records directly; phoenix survives and titanic is deleted.\n\n    This is the raw merge endpoint. For field-level preview, conflict\n    handling, post-merge verification, and undo planning, use\n    gramps_plan_merge with gramps_merge_records, or\n    gramps_propose_merge(workbench=true) for the reviewed workflow.\n\nUse when you need a direct merge without the workbench plan.\n\nExample: Merge two records: {\"confirm\": true, \"object_type\": \"person\", \"phoenix_handle\": \"HANDLE1\", \"titanic_handle\": \"HANDLE2\"}",
-      "description_hash": "sha256:63fd18f4d5a405904f0967785b6f949100a8ac037529f0fd633630d9b12d29c0",
+      "description": "Merge two records directly; phoenix survives and titanic is deleted.\n\nThis is the raw merge endpoint. For field-level preview, conflict\nhandling, post-merge verification, and undo planning, use\ngramps_plan_merge with gramps_merge_records, or\ngramps_propose_merge(workbench=true) for the reviewed workflow.\n\nUse when you need a direct merge without the workbench plan.\n\nExample: Merge two records: {\"confirm\": true, \"object_type\": \"person\", \"phoenix_handle\": \"HANDLE1\", \"titanic_handle\": \"HANDLE2\"}",
+      "description_hash": "sha256:05e7534eb567faa1c45e8486b1713ad579bfceed39157baf563eb1f7e059e41c",
       "example": {
         "arguments": {
           "confirm": true,
@@ -12353,8 +12353,8 @@
       "categories": [
         "writes"
       ],
-      "description": "Merge two records with a field-level plan, dry-run, and safety gates.\n\n    ``dry_run=true`` is the default and never writes.  Executing requires\n    ``dry_run=false`` and ``confirm=true``.  Unresolved field conflicts\n    require explicit choices or ``acknowledge_conflicts=true``.\n\nUse when you have reviewed a merge plan and want to execute it with safety checks.\n\nExample: Dry-run a merge: {\"dry_run\": true, \"object_type\": \"person\", \"phoenix_handle\": \"HANDLE1\", \"titanic_handle\": \"HANDLE2\"}",
-      "description_hash": "sha256:a3fa76d94d53fafcda019f92510984bc56ccf4104988cdabcb6d2c54d382042c",
+      "description": "Merge two records with a field-level plan, dry-run, and safety gates.\n\n``dry_run=true`` is the default and never writes.  Executing requires\n``dry_run=false`` and ``confirm=true``.  Unresolved field conflicts\nrequire explicit choices or ``acknowledge_conflicts=true``.\n\nUse when you have reviewed a merge plan and want to execute it with safety checks.\n\nExample: Dry-run a merge: {\"dry_run\": true, \"object_type\": \"person\", \"phoenix_handle\": \"HANDLE1\", \"titanic_handle\": \"HANDLE2\"}",
+      "description_hash": "sha256:dee7bdbca44a32d191f54f37a168427d2de9c507e86d3ddab805a801318c3596",
       "example": {
         "arguments": {
           "dry_run": true,
@@ -13517,8 +13517,8 @@
       "categories": [
         "review"
       ],
-      "description": "Propose merging two records, capturing both current ETags.\n\n    With ``workbench=true`` (or choices/values/merge_plan), the proposal\n    stores a field-level plan and applies it through the safe merge engine.",
-      "description_hash": "sha256:722a56e7dea6bc9905e25bc274e53fa6201c147c5157ca81888cd4f035d15d62",
+      "description": "Propose merging two records, capturing both current ETags.\n\nWith ``workbench=true`` (or choices/values/merge_plan), the proposal\nstores a field-level plan and applies it through the safe merge engine.",
+      "description_hash": "sha256:30886025d970e9c1f5fddc7b0798188765ab6f5bfa1472bb77789c0458483530",
       "example": {
         "arguments": {
           "object_type": "person",
@@ -13808,8 +13808,8 @@
         "core",
         "essential"
       ],
-      "description": "Run Gramps' structured query language against any object type.\n\n    Use `where_expr` for filters, `select` for returned columns, and `after`\n    with the previous response's `next_after` cursor to paginate. Example:\n    `where_expr=\"gender == Person.MALE and surname == 'Smith'\"`.\n\nUse when you need structured filters, selected fields, or cursor pagination.",
-      "description_hash": "sha256:523df4f9ea1d85b3520b31c40f5a6366e89440fee1a59b301dbb84d150f520fe",
+      "description": "Run Gramps' structured query language against any object type.\n\nUse `where_expr` for filters, `select` for returned columns, and `after`\nwith the previous response's `next_after` cursor to paginate. Example:\n`where_expr=\"gender == Person.MALE and surname == 'Smith'\"`.\n\nUse when you need structured filters, selected fields, or cursor pagination.",
+      "description_hash": "sha256:cf192a80fb01ede3cd41e4c0ba2029c6b678cb532de5c0abbfbb4bd19d202f19",
       "example": {
         "arguments": {
           "limit": 10,
@@ -13976,8 +13976,8 @@
       "categories": [
         "core"
       ],
-      "description": "Run Gramps' structured query language against people.\n\n    This is the person-specific form of `gramps_query`, kept for convenience.",
-      "description_hash": "sha256:4a33b8f7e1800fb769e05e0801ceac7bfb4168a53a7e7b14b33cfadd460e6419",
+      "description": "Run Gramps' structured query language against people.\n\nThis is the person-specific form of `gramps_query`, kept for convenience.",
+      "description_hash": "sha256:08cca6f4ccf31ef3c1bfcd513d9daaf7f6980eaa3e104835471536c9a7b0e847",
       "example": {
         "arguments": {},
         "title": "Example gramps_query_people"
@@ -14139,8 +14139,8 @@
         "essential",
         "research"
       ],
-      "description": "Recommend record searches from gaps and conflicts.\n\n    Recommendations are search suggestions only. They never assert that a\n    record exists or infer a jurisdiction or date range.\n\nUse when you want record-type suggestions to search next, not claims that records exist.\n\nExample: Recommend next records: {\"handle\": \"HANDLE\"}",
-      "description_hash": "sha256:b2591382fd9007a540d14b9f3749d1144e1a2321589c49622ef89eda0a39239a",
+      "description": "Recommend record searches from gaps and conflicts.\n\nRecommendations are search suggestions only. They never assert that a\nrecord exists or infer a jurisdiction or date range.\n\nUse when you want record-type suggestions to search next, not claims that records exist.\n\nExample: Recommend next records: {\"handle\": \"HANDLE\"}",
+      "description_hash": "sha256:58b39f203ab9a567d3fd261a89aacfccd60056639bdb60e7ba3a0b69fef98e56",
       "example": {
         "arguments": {
           "handle": "HANDLE"
@@ -14259,8 +14259,8 @@
       "categories": [
         "research"
       ],
-      "description": "Record an explicit duplicate decision for private local learning.\n\n    Feedback is stored only in this tenant/user scope. It is never shared\n    unless the user runs the explicit export/aggregation command with consent.\n\nUse when you want to record an explicit accept/reject decision for private local learning.\n\nExample: Reject a false duplicate: {\"decision\": \"reject\", \"left_handle\": \"HANDLE1\", \"right_handle\": \"HANDLE2\"}",
-      "description_hash": "sha256:c53fc5f457c8f501f80bc2ae8f4425d8f081a94ec48296527e31a4fe30fd8447",
+      "description": "Record an explicit duplicate decision for private local learning.\n\nFeedback is stored only in this tenant/user scope. It is never shared\nunless the user runs the explicit export/aggregation command with consent.\n\nUse when you want to record an explicit accept/reject decision for private local learning.\n\nExample: Reject a false duplicate: {\"decision\": \"reject\", \"left_handle\": \"HANDLE1\", \"right_handle\": \"HANDLE2\"}",
+      "description_hash": "sha256:b4b961caf9707c6960efb697463463069c62342582de3bbbffed73d2dce49119",
       "example": {
         "arguments": {
           "decision": "reject",
@@ -14821,8 +14821,8 @@
         "essential",
         "research"
       ],
-      "description": "Route a natural-language research question to read-only tools.\n\n    Routing is deterministic and reported in ``routing.matched_rules``. It\n    never invokes write, admin, review-apply, or semantic-index tools.\n\nUse when you have a natural-language research question and want deterministic routing.\n\nExample: Ask a research question: {\"query\": \"Who were Ada Lovelace's parents?\"}",
-      "description_hash": "sha256:d7d044f16655e824f3d33224c3ad02e825cf73cf029bcbbd04b02c107d0f3aa3",
+      "description": "Route a natural-language research question to read-only tools.\n\nRouting is deterministic and reported in ``routing.matched_rules``. It\nnever invokes write, admin, review-apply, or semantic-index tools.\n\nUse when you have a natural-language research question and want deterministic routing.\n\nExample: Ask a research question: {\"query\": \"Who were Ada Lovelace's parents?\"}",
+      "description_hash": "sha256:46df8048634d9dbe1f1b6c1727424f2a70980a3d751834799a9530092b8e98ff",
       "example": {
         "arguments": {
           "query": "Who were Ada Lovelace's parents?"
@@ -15877,8 +15877,8 @@
         "core",
         "research"
       ],
-      "description": "Build or refresh the local semantic search index from Gramps Web.\n\n    The index is stored on this MCP server's disk and is never written back to\n    Gramps. It contains notes, sources, citations, people, events, and places.\n    Incremental refresh is the default; use full=true for an atomic rebuild.\n    Full rebuilds require all object types so unselected types are not erased.\n\n    Private records are excluded from indexing, embedding, and search unless\n    GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true. With the default, private text\n    is never sent to the embedding endpoint. Set GRAMPS_MCP_TREE_ID to select\n    a tree explicitly when one server hosts multiple trees.\n\nUse when you need to build or refresh the local semantic index.\n\nExample: Refresh the semantic index: {\"full\": false}",
-      "description_hash": "sha256:d40b8cd2de657b27984cdfea9cccf71281a9e0a0d1fc453650601942ddb6e0cd",
+      "description": "Build or refresh the local semantic search index from Gramps Web.\n\nThe index is stored on this MCP server's disk and is never written back to\nGramps. It contains notes, sources, citations, people, events, and places.\nIncremental refresh is the default; use full=true for an atomic rebuild.\nFull rebuilds require all object types so unselected types are not erased.\n\nPrivate records are excluded from indexing, embedding, and search unless\nGRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true. With the default, private text\nis never sent to the embedding endpoint. Set GRAMPS_MCP_TREE_ID to select\na tree explicitly when one server hosts multiple trees.\n\nUse when you need to build or refresh the local semantic index.\n\nExample: Refresh the semantic index: {\"full\": false}",
+      "description_hash": "sha256:f1cde088d779b42bed84d2a926436919ce3a9600c48a7bf301c75c61114a4879",
       "example": {
         "arguments": {
           "full": false
@@ -15988,8 +15988,8 @@
         "core",
         "research"
       ],
-      "description": "Search the local index with lexical, semantic, or hybrid ranking.\n\n    Results include the Gramps handle and citation handles so they can be\n    passed directly to gramps_get or citation/evidence tools. The index must\n    be built first with gramps_semantic_index. Private records are omitted\n    unless GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true.\n\nUse when you want local lexical, semantic, or hybrid search over indexed records.\n\nExample: Hybrid semantic search: {\"mode\": \"hybrid\", \"query\": \"parish register Cork\"}",
-      "description_hash": "sha256:380425d3db8949e191ff393058cc4340b99df98de28aa0c008d1cc571f13efc7",
+      "description": "Search the local index with lexical, semantic, or hybrid ranking.\n\nResults include the Gramps handle and citation handles so they can be\npassed directly to gramps_get or citation/evidence tools. The index must\nbe built first with gramps_semantic_index. Private records are omitted\nunless GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true.\n\nUse when you want local lexical, semantic, or hybrid search over indexed records.\n\nExample: Hybrid semantic search: {\"mode\": \"hybrid\", \"query\": \"parish register Cork\"}",
+      "description_hash": "sha256:5f353f0cbc6863a9eb216c4d700150f82398f5bab67aa134a0e6b0bba3dac020",
       "example": {
         "arguments": {
           "mode": "hybrid",
@@ -16427,8 +16427,8 @@
       "categories": [
         "research"
       ],
-      "description": "Suggest duplicate matches with handle/citation-grounded claims.\n\n    Candidates never trigger a merge. Review both records and their evidence,\n    then use the merge preview/planning tools before deciding. AI is opt-in;\n    deterministic scores are returned when it is disabled or fails.\n\nUse when you want duplicate match suggestions with feature evidence; AI is optional and never merges.\n\nExample: Suggest duplicate matches: {\"limit\": 10, \"object_type\": \"person\"}",
-      "description_hash": "sha256:34c3f88acff34c371e33c8a345c41cf1572d8e65bcacadb7c447d806c95e1282",
+      "description": "Suggest duplicate matches with handle/citation-grounded claims.\n\nCandidates never trigger a merge. Review both records and their evidence,\nthen use the merge preview/planning tools before deciding. AI is opt-in;\ndeterministic scores are returned when it is disabled or fails.\n\nUse when you want duplicate match suggestions with feature evidence; AI is optional and never merges.\n\nExample: Suggest duplicate matches: {\"limit\": 10, \"object_type\": \"person\"}",
+      "description_hash": "sha256:85472c84e525d86ce5e232235839bfa694d17400c6e2eb82357aac2cfa4a0e46",
       "example": {
         "arguments": {
           "limit": 10,
@@ -17273,8 +17273,8 @@
       "categories": [
         "monitor"
       ],
-      "description": "Update a subscription; policy changes affect new events only.\n\n    Disabling a subscription cancels its queued webhook deliveries.\n    Re-enabling starts fresh and does not revive that backlog.",
-      "description_hash": "sha256:5e8cf57d42a60dffa93cc5caa465dc4570f6358f0467d26f472686501679053d",
+      "description": "Update a subscription; policy changes affect new events only.\n\nDisabling a subscription cancels its queued webhook deliveries.\nRe-enabling starts fresh and does not revive that backlog.",
+      "description_hash": "sha256:01d6bc2cf755e61c4dc8dad9dd5d7d8f009017d749c15f8406a29c952c7f53c0",
       "example": {
         "arguments": {
           "subscription_id": "example"

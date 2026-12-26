@@ -64,9 +64,9 @@ Related: `gramps_search`, `gramps_get_many`, `gramps_get_person_evidence`
 
 List a person's ancestors, including the anchor person.
 
-    Uses Gramps' ancestor filter directly, so the result is structured JSON
-    rather than a generated report. Use `gramps_generate_report` with
-    `ancestor_report` when a formatted Ahnentafel report is wanted.
+Uses Gramps' ancestor filter directly, so the result is structured JSON
+rather than a generated report. Use `gramps_generate_report` with
+`ancestor_report` when a formatted Ahnentafel report is wanted.
 
 Use when you need a structured ancestor list for a Gramps ID.
 
@@ -158,8 +158,8 @@ Related: `gramps_get_ancestors`, `gramps_get_relationship`
 
 List a person's descendants, including the anchor person.
 
-    Uses Gramps' descendant filter directly, so the result is structured JSON
-    rather than a generated report.
+Uses Gramps' descendant filter directly, so the result is structured JSON
+rather than a generated report.
 
 Use when you need a structured descendant list for a Gramps ID.
 
@@ -195,9 +195,9 @@ Related: `gramps_get_ancestors`, `gramps_get_common_ancestors`
 
 Build a privacy-filtered family group sheet.
 
-    Supply exactly one of ``family_handle`` or ``person_handle``. A person
-    with multiple families returns a disambiguation response instead of
-    guessing which family to use.
+Supply exactly one of ``family_handle`` or ``person_handle``. A person
+with multiple families returns a disambiguation response instead of
+guessing which family to use.
 
 Use when you need parents, children, vital claims, and family events together.
 
@@ -309,13 +309,13 @@ Related: `gramps_get_person_evidence`, `gramps_get_proof_summary`
 
 Collect a person's facts with their supporting citations and sources.
 
-    Each fact is keyed (for example ``event:<handle>`` or ``name:primary``)
-    and reports whether it is cited, which citations support it, and which
-    sources those citations reference. Family events and child/parent-family
-    facts keep direct citations separate from inherited family citations;
-    by default only direct citations determine evidence status/confidence.
-    Set ``include_inherited=True`` to count family-level citations as
-    supporting evidence.
+Each fact is keyed (for example ``event:<handle>`` or ``name:primary``)
+and reports whether it is cited, which citations support it, and which
+sources those citations reference. Family events and child/parent-family
+facts keep direct citations separate from inherited family citations;
+by default only direct citations determine evidence status/confidence.
+Set ``include_inherited=True`` to count family-level citations as
+supporting evidence.
 
 Use when you need a person's facts with citation/source handles and evidence status.
 
@@ -348,8 +348,8 @@ Related: `gramps_get_proof_summary`, `gramps_get_person_briefing`
 
 Get a person's timeline plus events of 1-5 generations of relatives.
 
-    Gramps Web always includes at least one generation of ancestors and
-    descendants; 0 is not accepted for either.
+Gramps Web always includes at least one generation of ancestors and
+descendants; 0 is not accepted for either.
 
 Use when you need a person's life events, optionally with relatives' events.
 
@@ -390,10 +390,10 @@ Related: `gramps_get_family_timeline`, `gramps_get_person_evidence`
 
 Assemble a structured proof summary for a person.
 
-    The response contains facts, citations, sources, conflicts, research
-    gaps, and research-log entries. It deliberately contains no generated
-    prose or narrative summary. ``include_notes`` and ``include_media``
-    control whether the corresponding objects are returned.
+The response contains facts, citations, sources, conflicts, research
+gaps, and research-log entries. It deliberately contains no generated
+prose or narrative summary. ``include_notes`` and ``include_media``
+control whether the corresponding objects are returned.
 
 Use when you need a structured proof summary with conflicts and research gaps.
 
@@ -622,9 +622,9 @@ Related: `gramps_search`, `gramps_get`, `gramps_get_many`
 
 Run Gramps' structured query language against any object type.
 
-    Use `where_expr` for filters, `select` for returned columns, and `after`
-    with the previous response's `next_after` cursor to paginate. Example:
-    `where_expr="gender == Person.MALE and surname == 'Smith'"`.
+Use `where_expr` for filters, `select` for returned columns, and `after`
+with the previous response's `next_after` cursor to paginate. Example:
+`where_expr="gender == Person.MALE and surname == 'Smith'"`.
 
 Use when you need structured filters, selected fields, or cursor pagination.
 
@@ -662,8 +662,8 @@ Related: `gramps_filter`, `gramps_query_people`, `gramps_list`
 
 Recommend record searches from gaps and conflicts.
 
-    Recommendations are search suggestions only. They never assert that a
-    record exists or infer a jurisdiction or date range.
+Recommendations are search suggestions only. They never assert that a
+record exists or infer a jurisdiction or date range.
 
 Use when you want record-type suggestions to search next, not claims that records exist.
 
@@ -697,8 +697,8 @@ Related: `gramps_suggest_research_questions`, `gramps_get_person_evidence`
 
 Route a natural-language research question to read-only tools.
 
-    Routing is deterministic and reported in ``routing.matched_rules``. It
-    never invokes write, admin, review-apply, or semantic-index tools.
+Routing is deterministic and reported in ``routing.matched_rules``. It
+never invokes write, admin, review-apply, or semantic-index tools.
 
 Use when you have a natural-language research question and want deterministic routing.
 
@@ -874,9 +874,9 @@ Search, retrieval, query, metadata, and core read tools.
 
 Export people and vital events as bounded, privacy-filtered CSV.
 
-    Returns UTF-8 CSV text.  The export never writes to Gramps.  Private and
-    living people are filtered with the same policy machinery as other
-    exports; spreadsheet formula prefixes are escaped.
+Returns UTF-8 CSV text.  The export never writes to Gramps.  Private and
+living people are filtered with the same policy machinery as other
+exports; spreadsheet formula prefixes are escaped.
 
 Use when you need a bounded, privacy-filtered people CSV.
 
@@ -1349,9 +1349,9 @@ Example — Example gramps_list_trees:
 
 Run Gramps' structured query language against any object type.
 
-    Use `where_expr` for filters, `select` for returned columns, and `after`
-    with the previous response's `next_after` cursor to paginate. Example:
-    `where_expr="gender == Person.MALE and surname == 'Smith'"`.
+Use `where_expr` for filters, `select` for returned columns, and `after`
+with the previous response's `next_after` cursor to paginate. Example:
+`where_expr="gender == Person.MALE and surname == 'Smith'"`.
 
 Use when you need structured filters, selected fields, or cursor pagination.
 
@@ -1389,7 +1389,7 @@ Related: `gramps_filter`, `gramps_query_people`, `gramps_list`
 
 Run Gramps' structured query language against people.
 
-    This is the person-specific form of `gramps_query`, kept for convenience.
+This is the person-specific form of `gramps_query`, kept for convenience.
 
 Profiles: legacy
 
@@ -1454,15 +1454,15 @@ Related: `gramps_list`, `gramps_get`, `gramps_semantic_search`
 
 Build or refresh the local semantic search index from Gramps Web.
 
-    The index is stored on this MCP server's disk and is never written back to
-    Gramps. It contains notes, sources, citations, people, events, and places.
-    Incremental refresh is the default; use full=true for an atomic rebuild.
-    Full rebuilds require all object types so unselected types are not erased.
+The index is stored on this MCP server's disk and is never written back to
+Gramps. It contains notes, sources, citations, people, events, and places.
+Incremental refresh is the default; use full=true for an atomic rebuild.
+Full rebuilds require all object types so unselected types are not erased.
 
-    Private records are excluded from indexing, embedding, and search unless
-    GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true. With the default, private text
-    is never sent to the embedding endpoint. Set GRAMPS_MCP_TREE_ID to select
-    a tree explicitly when one server hosts multiple trees.
+Private records are excluded from indexing, embedding, and search unless
+GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true. With the default, private text
+is never sent to the embedding endpoint. Set GRAMPS_MCP_TREE_ID to select
+a tree explicitly when one server hosts multiple trees.
 
 Use when you need to build or refresh the local semantic index.
 
@@ -1513,10 +1513,10 @@ Example — Example gramps_semantic_index_status:
 
 Search the local index with lexical, semantic, or hybrid ranking.
 
-    Results include the Gramps handle and citation handles so they can be
-    passed directly to gramps_get or citation/evidence tools. The index must
-    be built first with gramps_semantic_index. Private records are omitted
-    unless GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true.
+Results include the Gramps handle and citation handles so they can be
+passed directly to gramps_get or citation/evidence tools. The index must
+be built first with gramps_semantic_index. Private records are omitted
+unless GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true.
 
 Use when you want local lexical, semantic, or hybrid search over indexed records.
 
@@ -1661,9 +1661,9 @@ Related: `gramps_find_evidence_conflicts`, `gramps_get_proof_summary`
 
 Export the tree.
 
-    Returns the file content directly, or starts a background export when
-    `background=true`. Use `gramps_download_export` with the resulting
-    filename for background exports.
+Returns the file content directly, or starts a background export when
+`background=true`. Use `gramps_download_export` with the resulting
+filename for background exports.
 
 Use when you need to export the tree to GEDCOM or another format.
 
@@ -1729,8 +1729,8 @@ Related: `gramps_preview_redaction`, `gramps_get_privacy_summary`
 
 Find possible duplicate records for review; scores are not proof.
 
-    Candidates never trigger a merge. Inspect both records and their evidence,
-    then use gramps_preview_merge or gramps_plan_merge before deciding.
+Candidates never trigger a merge. Inspect both records and their evidence,
+then use gramps_preview_merge or gramps_plan_merge before deciding.
 
 Use when you need duplicate candidates across people, places, sources, media, or families.
 
@@ -1765,8 +1765,8 @@ Related: `gramps_find_duplicate_people`, `gramps_preview_merge`
 
 Find possible duplicate people using names, dates, and birth places.
 
-    This is a review aid, not proof of duplication. Inspect both records and
-    their sources before merging.
+This is a review aid, not proof of duplication. Inspect both records and
+their sources before merging.
 
 Use when you want likely duplicate people before creating or merging records.
 
@@ -1801,12 +1801,12 @@ Related: `gramps_find_duplicate_candidates`, `gramps_preview_merge`
 
 Find incompatible dates or places for repeated vital event types.
 
-    Only event types that should normally be unique are compared: birth,
-    death, baptism, christening, burial, and cremation for a person, plus
-    marriage, divorce, and annulment for each family. Missing values are
-    research gaps, not conflicts. Only assertions involved in an
-    incompatible pair are reported; compatible middle assertions are
-    omitted.
+Only event types that should normally be unique are compared: birth,
+death, baptism, christening, burial, and cremation for a person, plus
+marriage, divorce, and annulment for each family. Missing values are
+research gaps, not conflicts. Only assertions involved in an
+incompatible pair are reported; compatible middle assertions are
+omitted.
 
 Profiles: claude-code, hermes, legacy
 
@@ -1864,9 +1864,9 @@ Related: `gramps_get_data_quality_report`, `gramps_get_person_evidence`
 
 Generate a Gramps report and return its content.
 
-    Text formats are returned as UTF-8. Binary formats are base64-encoded.
-    Reports are capped at 5 MiB. Use gramps_list_reports to discover IDs and
-    options.
+Text formats are returned as UTF-8. Binary formats are base64-encoded.
+Reports are capped at 5 MiB. Use gramps_list_reports to discover IDs and
+options.
 
 Profiles: claude-code, hermes, legacy
 
@@ -1895,8 +1895,8 @@ Example — Example gramps_generate_report:
 
 Generate a report with private and living-person data filtered.
 
-    The report's option schema is checked first. If it does not expose the
-    privacy controls needed to enforce the policy, no report is generated.
+The report's option schema is checked first. If it does not expose the
+privacy controls needed to enforce the policy, no report is generated.
 
 Profiles: claude-code, hermes, legacy
 
@@ -1926,9 +1926,9 @@ Example — Example gramps_generate_report_redacted:
 
 List a person's ancestors, including the anchor person.
 
-    Uses Gramps' ancestor filter directly, so the result is structured JSON
-    rather than a generated report. Use `gramps_generate_report` with
-    `ancestor_report` when a formatted Ahnentafel report is wanted.
+Uses Gramps' ancestor filter directly, so the result is structured JSON
+rather than a generated report. Use `gramps_generate_report` with
+`ancestor_report` when a formatted Ahnentafel report is wanted.
 
 Use when you need a structured ancestor list for a Gramps ID.
 
@@ -2090,8 +2090,8 @@ Example — Example gramps_get_date_formats:
 
 List a person's descendants, including the anchor person.
 
-    Uses Gramps' descendant filter directly, so the result is structured JSON
-    rather than a generated report.
+Uses Gramps' descendant filter directly, so the result is structured JSON
+rather than a generated report.
 
 Use when you need a structured descendant list for a Gramps ID.
 
@@ -2198,9 +2198,9 @@ Example — Example gramps_get_exporter:
 
 Return evidence for one object, optionally filtered to a single fact.
 
-    ``fact_key`` accepts an exact key such as ``event:abc123`` or an alias
-    such as ``birth``, ``name``, or ``marriage``. Top-level citations and
-    sources are restricted to those referenced by the returned facts.
+``fact_key`` accepts an exact key such as ``event:abc123`` or an alias
+such as ``birth``, ``name``, or ``marriage``. Top-level citations and
+sources are restricted to those referenced by the returned facts.
 
 Profiles: claude-code, hermes, legacy
 
@@ -2284,9 +2284,9 @@ Example — Example gramps_get_families_timeline:
 
 Build a privacy-filtered family group sheet.
 
-    Supply exactly one of ``family_handle`` or ``person_handle``. A person
-    with multiple families returns a disambiguation response instead of
-    guessing which family to use.
+Supply exactly one of ``family_handle`` or ``person_handle``. A person
+with multiple families returns a disambiguation response instead of
+guessing which family to use.
 
 Use when you need parents, children, vital claims, and family events together.
 
@@ -2614,13 +2614,13 @@ Related: `gramps_get_person_evidence`, `gramps_get_proof_summary`
 
 Collect a person's facts with their supporting citations and sources.
 
-    Each fact is keyed (for example ``event:<handle>`` or ``name:primary``)
-    and reports whether it is cited, which citations support it, and which
-    sources those citations reference. Family events and child/parent-family
-    facts keep direct citations separate from inherited family citations;
-    by default only direct citations determine evidence status/confidence.
-    Set ``include_inherited=True`` to count family-level citations as
-    supporting evidence.
+Each fact is keyed (for example ``event:<handle>`` or ``name:primary``)
+and reports whether it is cited, which citations support it, and which
+sources those citations reference. Family events and child/parent-family
+facts keep direct citations separate from inherited family citations;
+by default only direct citations determine evidence status/confidence.
+Set ``include_inherited=True`` to count family-level citations as
+supporting evidence.
 
 Use when you need a person's facts with citation/source handles and evidence status.
 
@@ -2653,8 +2653,8 @@ Related: `gramps_get_proof_summary`, `gramps_get_person_briefing`
 
 Get a person's timeline plus events of 1-5 generations of relatives.
 
-    Gramps Web always includes at least one generation of ancestors and
-    descendants; 0 is not accepted for either.
+Gramps Web always includes at least one generation of ancestors and
+descendants; 0 is not accepted for either.
 
 Use when you need a person's life events, optionally with relatives' events.
 
@@ -2768,10 +2768,10 @@ Related: `gramps_preview_redaction`, `gramps_export_tree_redacted`
 
 Assemble a structured proof summary for a person.
 
-    The response contains facts, citations, sources, conflicts, research
-    gaps, and research-log entries. It deliberately contains no generated
-    prose or narrative summary. ``include_notes`` and ``include_media``
-    control whether the corresponding objects are returned.
+The response contains facts, citations, sources, conflicts, research
+gaps, and research-log entries. It deliberately contains no generated
+prose or narrative summary. ``include_notes`` and ``include_media``
+control whether the corresponding objects are returned.
 
 Use when you need a structured proof summary with conflicts and research gaps.
 
@@ -2901,9 +2901,9 @@ Related: `gramps_get_relationship_paths`, `gramps_get_common_ancestors`
 
 Find chains of family links between two people, shortest first.
 
-    Each step names the person, the link to the previous person, and the
-    relationship to the first person. Use this when a single relationship
-    label is not enough.
+Each step names the person, the link to the previous person, and the
+relationship to the first person. Use this when a single relationship
+label is not enough.
 
 Profiles: claude-code, hermes, legacy
 
@@ -2932,9 +2932,9 @@ Example — Example gramps_get_relationship_paths:
 
 Read research-log entries stored in notes attached to an object.
 
-    Related notes include event-reference notes and family notes. For a
-    person's parent families only the matching child reference is used;
-    set ``include_family=False`` to omit family-related notes.
+Related notes include event-reference notes and family notes. For a
+person's parent families only the matching child reference is used;
+set ``include_family=False`` to omit family-related notes.
 
 Profiles: claude-code, hermes, legacy
 
@@ -3055,10 +3055,10 @@ Example — Example gramps_list_importers:
 
 Scan notes for research-log entries, newest first.
 
-    At most ``max_scan`` notes are read from the start of the notes
-    collection. The returned entries are sorted newest first within that
-    scanned subset; this is not a tree-wide newest-notes query. ``result``
-    filters by the outcome recorded in the entry.
+At most ``max_scan`` notes are read from the start of the notes
+collection. The returned entries are sorted newest first within that
+scanned subset; this is not a tree-wide newest-notes query. ``result``
+filters by the outcome recorded in the entry.
 
 Profiles: claude-code, hermes, legacy
 
@@ -3208,8 +3208,8 @@ Related: `gramps_get_privacy_summary`, `gramps_export_tree_redacted`
 
 Recommend record searches from gaps and conflicts.
 
-    Recommendations are search suggestions only. They never assert that a
-    record exists or infer a jurisdiction or date range.
+Recommendations are search suggestions only. They never assert that a
+record exists or infer a jurisdiction or date range.
 
 Use when you want record-type suggestions to search next, not claims that records exist.
 
@@ -3243,8 +3243,8 @@ Related: `gramps_suggest_research_questions`, `gramps_get_person_evidence`
 
 Record an explicit duplicate decision for private local learning.
 
-    Feedback is stored only in this tenant/user scope. It is never shared
-    unless the user runs the explicit export/aggregation command with consent.
+Feedback is stored only in this tenant/user scope. It is never shared
+unless the user runs the explicit export/aggregation command with consent.
 
 Use when you want to record an explicit accept/reject decision for private local learning.
 
@@ -3316,8 +3316,8 @@ Related: `gramps_get_person_briefing`, `gramps_suggest_research_questions`
 
 Route a natural-language research question to read-only tools.
 
-    Routing is deterministic and reported in ``routing.matched_rules``. It
-    never invokes write, admin, review-apply, or semantic-index tools.
+Routing is deterministic and reported in ``routing.matched_rules``. It
+never invokes write, admin, review-apply, or semantic-index tools.
 
 Use when you have a natural-language research question and want deterministic routing.
 
@@ -3356,15 +3356,15 @@ Related: `gramps_find_tools`, `gramps_get_person_briefing`
 
 Build or refresh the local semantic search index from Gramps Web.
 
-    The index is stored on this MCP server's disk and is never written back to
-    Gramps. It contains notes, sources, citations, people, events, and places.
-    Incremental refresh is the default; use full=true for an atomic rebuild.
-    Full rebuilds require all object types so unselected types are not erased.
+The index is stored on this MCP server's disk and is never written back to
+Gramps. It contains notes, sources, citations, people, events, and places.
+Incremental refresh is the default; use full=true for an atomic rebuild.
+Full rebuilds require all object types so unselected types are not erased.
 
-    Private records are excluded from indexing, embedding, and search unless
-    GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true. With the default, private text
-    is never sent to the embedding endpoint. Set GRAMPS_MCP_TREE_ID to select
-    a tree explicitly when one server hosts multiple trees.
+Private records are excluded from indexing, embedding, and search unless
+GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true. With the default, private text
+is never sent to the embedding endpoint. Set GRAMPS_MCP_TREE_ID to select
+a tree explicitly when one server hosts multiple trees.
 
 Use when you need to build or refresh the local semantic index.
 
@@ -3415,10 +3415,10 @@ Example — Example gramps_semantic_index_status:
 
 Search the local index with lexical, semantic, or hybrid ranking.
 
-    Results include the Gramps handle and citation handles so they can be
-    passed directly to gramps_get or citation/evidence tools. The index must
-    be built first with gramps_semantic_index. Private records are omitted
-    unless GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true.
+Results include the Gramps handle and citation handles so they can be
+passed directly to gramps_get or citation/evidence tools. The index must
+be built first with gramps_semantic_index. Private records are omitted
+unless GRAMPS_MCP_SEMANTIC_INCLUDE_PRIVATE=true.
 
 Use when you want local lexical, semantic, or hybrid search over indexed records.
 
@@ -3452,9 +3452,9 @@ Related: `gramps_search`, `gramps_semantic_index`, `gramps_semantic_index_status
 
 Suggest duplicate matches with handle/citation-grounded claims.
 
-    Candidates never trigger a merge. Review both records and their evidence,
-    then use the merge preview/planning tools before deciding. AI is opt-in;
-    deterministic scores are returned when it is disabled or fails.
+Candidates never trigger a merge. Review both records and their evidence,
+then use the merge preview/planning tools before deciding. AI is opt-in;
+deterministic scores are returned when it is disabled or fails.
 
 Use when you want duplicate match suggestions with feature evidence; AI is optional and never merges.
 
@@ -4052,11 +4052,11 @@ Avoid when: you have not reviewed the session and its conflicts
 
 Apply an approved proposal to the tree. Requires write access.
 
-    Create proposals persist a client-generated handle before the first POST.
-    If a create outcome is ambiguous, the proposal enters
-    ``needs_reconciliation`` and automatic retries are refused until a GET
-    confirms whether the record exists. Forced update/merge applies return a
-    fresh diff and require a matching ``force_token`` before writing.
+Create proposals persist a client-generated handle before the first POST.
+If a create outcome is ambiguous, the proposal enters
+``needs_reconciliation`` and automatic retries are refused until a GET
+confirms whether the record exists. Forced update/merge applies return a
+fresh diff and require a matching ``force_token`` before writing.
 
 Use when you have reviewed and approved a proposal and want to apply it.
 
@@ -4151,8 +4151,8 @@ Example — Example gramps_assign_proposal:
 
 Read per-user collaboration audit history.
 
-    Members read their own rows.  Owners may read another member's rows or the
-    whole tree by supplying ``actor_issuer`` and ``actor_subject``.
+Members read their own rows.  Owners may read another member's rows or the
+whole tree by supplying ``actor_issuer`` and ``actor_subject``.
 
 Profiles: legacy
 
@@ -4220,9 +4220,9 @@ Example — Example gramps_comment_proposal:
 
 Parse a bounded people CSV and compare it to the active tree.
 
-    Creates a local diff session; no Gramps records are changed.  Rows are
-    privacy-filtered before they enter the session, and all changes remain
-    reviewable through the normal diff/apply path.
+Creates a local diff session; no Gramps records are changed.  Rows are
+privacy-filtered before they enter the session, and all changes remain
+reviewable through the normal diff/apply path.
 
 Use when you need to compare a people CSV against the active tree.
 
@@ -4261,7 +4261,7 @@ Avoid when: you only need to read the tree; this creates a local diff session
 
 Parse a GEDCOM file and compare it to the active tree.
 
-    Creates a local diff session; no Gramps records are changed.
+Creates a local diff session; no Gramps records are changed.
 
 Use when you need to compare a GEDCOM file against the active tree.
 
@@ -4676,8 +4676,8 @@ Related: `gramps_list_proposals`, `gramps_apply_proposal`
 
 Propose merging two records, capturing both current ETags.
 
-    With ``workbench=true`` (or choices/values/merge_plan), the proposal
-    stores a field-level plan and applies it through the safe merge engine.
+With ``workbench=true`` (or choices/values/merge_plan), the proposal
+stores a field-level plan and applies it through the safe merge engine.
 
 Profiles: legacy
 
@@ -5188,8 +5188,8 @@ Example — Example gramps_retry_change_delivery:
 
 Update a subscription; policy changes affect new events only.
 
-    Disabling a subscription cancels its queued webhook deliveries.
-    Re-enabling starts fresh and does not revive that backlog.
+Disabling a subscription cancels its queued webhook deliveries.
+Re-enabling starts fresh and does not revive that backlog.
 
 Profiles: hermes, legacy
 
@@ -5268,9 +5268,9 @@ Example — Example gramps_add_event_to_person:
 
 Create a structured research-log note and attach it to an object.
 
-    The note contains a human-readable header and a marked JSON payload
-    that ``gramps_get_research_log`` can read back. Source, citation, and
-    repository handles are validated before anything is written.
+The note contains a human-readable header and a marked JSON payload
+that ``gramps_get_research_log`` can read back. Source, citation, and
+repository handles are validated before anything is written.
 
 Profiles: generic, claude-desktop, claude-code, hermes, legacy
 
@@ -5359,11 +5359,11 @@ Avoid when: you have not reviewed the session and its conflicts
 
 Apply an approved proposal to the tree. Requires write access.
 
-    Create proposals persist a client-generated handle before the first POST.
-    If a create outcome is ambiguous, the proposal enters
-    ``needs_reconciliation`` and automatic retries are refused until a GET
-    confirms whether the record exists. Forced update/merge applies return a
-    fresh diff and require a matching ``force_token`` before writing.
+Create proposals persist a client-generated handle before the first POST.
+If a create outcome is ambiguous, the proposal enters
+``needs_reconciliation`` and automatic retries are refused until a GET
+confirms whether the record exists. Forced update/merge applies return a
+fresh diff and require a matching ``force_token`` before writing.
 
 Use when you have reviewed and approved a proposal and want to apply it.
 
@@ -6231,10 +6231,10 @@ Example — Example gramps_list_write_batches:
 
 Merge two records directly; phoenix survives and titanic is deleted.
 
-    This is the raw merge endpoint. For field-level preview, conflict
-    handling, post-merge verification, and undo planning, use
-    gramps_plan_merge with gramps_merge_records, or
-    gramps_propose_merge(workbench=true) for the reviewed workflow.
+This is the raw merge endpoint. For field-level preview, conflict
+handling, post-merge verification, and undo planning, use
+gramps_plan_merge with gramps_merge_records, or
+gramps_propose_merge(workbench=true) for the reviewed workflow.
 
 Use when you need a direct merge without the workbench plan.
 
@@ -6278,9 +6278,9 @@ Avoid when: you have not verified which record survives and which is deleted
 
 Merge two records with a field-level plan, dry-run, and safety gates.
 
-    ``dry_run=true`` is the default and never writes.  Executing requires
-    ``dry_run=false`` and ``confirm=true``.  Unresolved field conflicts
-    require explicit choices or ``acknowledge_conflicts=true``.
+``dry_run=true`` is the default and never writes.  Executing requires
+``dry_run=false`` and ``confirm=true``.  Unresolved field conflicts
+require explicit choices or ``acknowledge_conflicts=true``.
 
 Use when you have reviewed a merge plan and want to execute it with safety checks.
 
@@ -7299,8 +7299,8 @@ Example — Example gramps_audit_export:
 
 Search the caller's authorized audit entries.
 
-    Owners may search every user in the tenant.  Reviewers may search only
-    their own entries.  Local mode reads only the configured local audit log.
+Owners may search every user in the tenant.  Reviewers may search only
+their own entries.  Local mode reads only the configured local audit log.
 
 Profiles: generic, claude-desktop, claude-code, hermes, legacy
 
