@@ -109,6 +109,8 @@ jobs:
       - uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # main
       - name: Tap this repository
         run: brew tap brent-holden/gramps-web-mcp "$GITHUB_WORKSPACE"
+      - name: Trust the formula on Homebrew versions with tap trust
+        run: brew trust --formula brent-holden/gramps-web-mcp/gramps-web-mcp 2>/dev/null || true
       - name: Brew style
         run: brew style brent-holden/gramps-web-mcp/gramps-web-mcp
 
