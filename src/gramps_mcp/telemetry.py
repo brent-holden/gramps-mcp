@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Iterator, Protocol, runtime_checkable
+from typing import Any, Iterator, Protocol, cast, runtime_checkable
 
 _BLOCKED_ATTRIBUTE_PARTS = (
     "token",
@@ -76,6 +76,31 @@ class Telemetry(Protocol):
     def record_cache_event(self, event: str) -> None:
         ...
 
+    def record_privacy_block(
+        self,
+        tool: str,
+        mode: str,
+        reason: str | None = None,
+    ) -> None:
+        ...
+
+    def record_write_outcome(
+        self,
+        tool: str,
+        outcome: str,
+        source: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        ...
+
+    def record_background_task(
+        self,
+        task: str,
+        outcome: str,
+        duration: float | None = None,
+    ) -> None:
+        ...
+
     async def aclose(self) -> None:
         ...
 
@@ -123,6 +148,31 @@ class NullTelemetry:
     def record_cache_event(self, event: str) -> None:
         return None
 
+    def record_privacy_block(
+        self,
+        tool: str,
+        mode: str,
+        reason: str | None = None,
+    ) -> None:
+        return None
+
+    def record_write_outcome(
+        self,
+        tool: str,
+        outcome: str,
+        source: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        return None
+
+    def record_background_task(
+        self,
+        task: str,
+        outcome: str,
+        duration: float | None = None,
+    ) -> None:
+        return None
+
     async def aclose(self) -> None:
         return None
 
@@ -163,6 +213,23 @@ class OTelTelemetry:
         self._cache_events = meter.create_counter(
             "gramps_mcp.cache.events",
             description="Response cache events",
+        )
+        self._privacy_blocks = meter.create_counter(
+            "gramps_mcp.privacy.blocks",
+            description="Privacy-policy denials",
+        )
+        self._write_outcomes = meter.create_counter(
+            "gramps_mcp.write.outcomes",
+            description="Write tool and journal outcomes",
+        )
+        self._background_tasks = meter.create_counter(
+            "gramps_mcp.background.tasks",
+            description="Background task executions",
+        )
+        self._background_duration = meter.create_histogram(
+            "gramps_mcp.background.duration",
+            unit="s",
+            description="Background task duration",
         )
 
     @contextmanager
@@ -284,6 +351,63 @@ class OTelTelemetry:
         except Exception:
             pass
 
+    def record_privacy_block(
+        self,
+        tool: str,
+        mode: str,
+        reason: str | None = None,
+    ) -> None:
+        attributes: dict[str, Any] = {
+            "mcp.tool.name": tool,
+            "privacy.mode": mode,
+        }
+        if reason:
+            attributes["privacy.reason"] = reason
+        safe = _safe_attributes(attributes)
+        try:
+            self._privacy_blocks.add(1, safe)
+        except Exception:
+            pass
+
+    def record_write_outcome(
+        self,
+        tool: str,
+        outcome: str,
+        source: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        attributes: dict[str, Any] = {
+            "mcp.tool.name": tool,
+            "mcp.tool.outcome": outcome,
+        }
+        if source:
+            attributes["write.source"] = source
+        if error_type:
+            attributes["error.type"] = error_type
+        safe = _safe_attributes(attributes)
+        try:
+            self._write_outcomes.add(1, safe)
+        except Exception:
+            pass
+
+    def record_background_task(
+        self,
+        task: str,
+        outcome: str,
+        duration: float | None = None,
+    ) -> None:
+        attributes: dict[str, Any] = {
+            "background.task": task,
+            "background.outcome": outcome,
+        }
+        safe = _safe_attributes(attributes)
+        try:
+            self._background_tasks.add(1, safe)
+            if duration is not None:
+                self._background_duration.record(max(duration, 0.0), safe)
+        except Exception:
+            pass
+
     async def aclose(self) -> None:
         for provider in self._providers:
             shutdown = getattr(provider, "shutdown", None)
@@ -293,6 +417,118 @@ class OTelTelemetry:
                 shutdown()
             except Exception:
                 pass
+
+
+PRIVACY_BLOCK_METRIC = "gramps_mcp.privacy.blocks"
+WRITE_OUTCOME_METRIC = "gramps_mcp.write.outcomes"
+BACKGROUND_TASK_METRIC = "gramps_mcp.background.tasks"
+BACKGROUND_DURATION_METRIC = "gramps_mcp.background.duration"
+
+
+def _coerce_telemetry(value: Any) -> Telemetry:
+    """Return a telemetry sink from a context, a sink, or ``None``.
+
+    The helpers below are deliberately tolerant: custom telemetry recorders
+    used by embedders may implement only the methods they care about, so a
+    missing metric method is a no-op rather than an error.
+    """
+
+    if value is None:
+        return NullTelemetry()
+    if any(
+        hasattr(value, method)
+        for method in (
+            "record_tool_call",
+            "record_cache_event",
+            "record_privacy_block",
+            "record_write_outcome",
+            "record_background_task",
+        )
+    ):
+        return cast(Telemetry, value)
+    try:
+        candidate = value.request_context.lifespan_context.get("telemetry")
+    except Exception:
+        candidate = None
+    if candidate is None:
+        return NullTelemetry()
+    return cast(Telemetry, candidate)
+
+
+def emit_privacy_block(
+    ctx: Any,
+    tool: str,
+    mode: str,
+    reason: str | None = None,
+) -> None:
+    """Best-effort privacy-block metric; never raises into the caller."""
+
+    telemetry = _coerce_telemetry(ctx)
+    method = getattr(telemetry, "record_privacy_block", None)
+    if not callable(method):
+        return
+    try:
+        method(tool, mode, reason)
+    except TypeError:
+        try:
+            method(tool, mode)
+        except Exception:
+            return
+    except Exception:
+        return
+
+
+def emit_write_outcome(
+    ctx: Any,
+    tool: str,
+    outcome: str,
+    *,
+    source: str | None = None,
+    error_type: str | None = None,
+) -> None:
+    """Best-effort write-outcome metric; never raises into the caller."""
+
+    telemetry = _coerce_telemetry(ctx)
+    method = getattr(telemetry, "record_write_outcome", None)
+    if not callable(method):
+        return
+    try:
+        method(tool, outcome, source, error_type)
+    except TypeError:
+        try:
+            method(tool, outcome, source)
+        except TypeError:
+            try:
+                method(tool, outcome)
+            except Exception:
+                return
+        except Exception:
+            return
+    except Exception:
+        return
+
+
+def emit_background_task(
+    ctx_or_telemetry: Any,
+    task: str,
+    outcome: str,
+    duration: float | None = None,
+) -> None:
+    """Best-effort background-task metric; never raises into the caller."""
+
+    telemetry = _coerce_telemetry(ctx_or_telemetry)
+    method = getattr(telemetry, "record_background_task", None)
+    if not callable(method):
+        return
+    try:
+        method(task, outcome, duration)
+    except TypeError:
+        try:
+            method(task, outcome)
+        except Exception:
+            return
+    except Exception:
+        return
 
 
 _telemetry: Telemetry | None = None

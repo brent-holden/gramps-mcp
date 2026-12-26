@@ -3,8 +3,8 @@
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) supports local
 stdio MCP servers through `mcp_servers` in `config.yaml`. The Gramps MCP server
 works with Hermes v1.0.0. With `GRAMPS_MCP_CLIENT_PROFILE=hermes` it exposes
-84 read-only tools by default, including change monitoring and the
-natural-language research assistant, or 147 tools when writes and
+89 read-only tools by default, including change monitoring and the
+natural-language research assistant, or 160 tools when writes and
 administration are explicitly enabled. Without a profile or explicit
 toolsets, the server uses the 24-tool essential read-only surface.
 
@@ -47,7 +47,7 @@ Then verify:
 hermes mcp test gramps
 ```
 
-You should see `Connected` and **84 tools** with the read-only `hermes`
+You should see `Connected` and **89 tools** with the read-only `hermes`
 profile.
 
 ### CLI alternative
@@ -137,7 +137,7 @@ automatically. In an active chat session you can also run:
 
 ## Troubleshooting
 
-- **`hermes mcp test gramps` shows 84 tools:** the `hermes` profile is active.
+- **`hermes mcp test gramps` shows 89 tools:** the `hermes` profile is active.
   If it shows 24, `GRAMPS_MCP_CLIENT_PROFILE=hermes` is missing from the
   server's env block.
 - **`Connection closed`:** check that `command` points to the virtualenv's

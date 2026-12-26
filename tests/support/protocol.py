@@ -26,6 +26,9 @@ async def serve_app(app) -> AsyncIterator[int]:
         port=0,
         log_level="critical",
         access_log=False,
+        # Keep the socket peer authoritative; abuse controls parse
+        # X-Forwarded-For only through GRAMPS_MCP_TRUSTED_PROXIES.
+        proxy_headers=False,
     )
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve())

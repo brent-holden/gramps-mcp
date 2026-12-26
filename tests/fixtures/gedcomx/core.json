@@ -1,0 +1,276 @@
+{
+  "lang": "en",
+  "description": "Synthetic GEDCOM X subset fixture - no real people",
+  "places": [
+    {
+      "id": "place-boston",
+      "names": [
+        {
+          "value": "Boston, Massachusetts"
+        }
+      ],
+      "type": "City",
+      "latitude": 42.3,
+      "longitude": -71.0
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-archive",
+      "names": [
+        {
+          "value": "Synthetic Archive"
+        }
+      ],
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "repositoryType": "Library"
+        }
+      }
+    }
+  ],
+  "sourceDescriptions": [
+    {
+      "id": "source-diary",
+      "resourceType": "http://gedcomx.org/Collection",
+      "titles": [
+        {
+          "value": "Synthetic Diary"
+        }
+      ],
+      "citations": [
+        {
+          "value": "Synthetic Press, 1901"
+        }
+      ],
+      "repository": {
+        "resource": "#agent-archive"
+      },
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "author": "A. Synthetic Author",
+          "abbrev": "Synth. Diary",
+          "repositoryCallNumber": "SYN-42",
+          "repositoryMediaType": "Book"
+        }
+      }
+    },
+    {
+      "id": "citation-1",
+      "resourceType": "http://gedcomx.org/Record",
+      "citations": [
+        {
+          "value": "p. 7"
+        }
+      ],
+      "sources": [
+        {
+          "description": "#source-diary"
+        }
+      ],
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "recordType": "citation",
+          "confidence": 3
+        }
+      }
+    }
+  ],
+  "persons": [
+    {
+      "id": "person-ada",
+      "identifiers": {
+        "http://gedcomx.org/Primary": [
+          "I1"
+        ]
+      },
+      "gender": {
+        "type": "http://gedcomx.org/Female"
+      },
+      "names": [
+        {
+          "type": "http://gedcomx.org/BirthName",
+          "preferred": true,
+          "nameForms": [
+            {
+              "fullText": "Ada Example",
+              "parts": [
+                {
+                  "type": "http://gedcomx.org/Given",
+                  "value": "Ada"
+                },
+                {
+                  "type": "http://gedcomx.org/Surname",
+                  "value": "Example"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "facts": [
+        {
+          "id": "fact-birth-ada",
+          "type": "http://gedcomx.org/Birth",
+          "date": {
+            "original": "1 JAN 1900",
+            "formal": "+1900-01-01"
+          },
+          "place": {
+            "original": "Boston, Massachusetts",
+            "description": "#place-boston"
+          },
+          "value": "First synthetic child"
+        }
+      ],
+      "sources": [
+        {
+          "description": "#citation-1"
+        }
+      ],
+      "notes": [
+        {
+          "text": "Synthetic research note; no real person is represented.",
+          "extension": {
+            "https://example.invalid/gramps-mcp/gedcomx": {
+              "noteType": "Research"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "person-william",
+      "identifiers": {
+        "http://gedcomx.org/Primary": [
+          "I2"
+        ]
+      },
+      "gender": {
+        "type": "http://gedcomx.org/Male"
+      },
+      "names": [
+        {
+          "type": "http://gedcomx.org/BirthName",
+          "preferred": true,
+          "nameForms": [
+            {
+              "fullText": "William Example",
+              "parts": [
+                {
+                  "type": "http://gedcomx.org/Given",
+                  "value": "William"
+                },
+                {
+                  "type": "http://gedcomx.org/Surname",
+                  "value": "Example"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "person-child",
+      "identifiers": {
+        "http://gedcomx.org/Primary": [
+          "I3"
+        ]
+      },
+      "gender": {
+        "type": "http://gedcomx.org/Unknown"
+      },
+      "names": [
+        {
+          "type": "http://gedcomx.org/BirthName",
+          "preferred": true,
+          "nameForms": [
+            {
+              "fullText": "Child Example",
+              "parts": [
+                {
+                  "type": "http://gedcomx.org/Given",
+                  "value": "Child"
+                },
+                {
+                  "type": "http://gedcomx.org/Surname",
+                  "value": "Example"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "private": true
+        }
+      }
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-couple",
+      "type": "http://gedcomx.org/Couple",
+      "person1": {
+        "resource": "#person-william"
+      },
+      "person2": {
+        "resource": "#person-ada"
+      },
+      "facts": [
+        {
+          "id": "fact-marriage",
+          "type": "http://gedcomx.org/Marriage",
+          "date": {
+            "original": "2 JUN 1920",
+            "formal": "+1920-06-02"
+          },
+          "place": {
+            "original": "Boston, Massachusetts",
+            "description": "#place-boston"
+          }
+        }
+      ],
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "familyKey": "family:F1",
+          "familyType": "Married",
+          "fatherKey": "person:person-william",
+          "motherKey": "person:person-ada"
+        }
+      }
+    },
+    {
+      "id": "rel-father-child",
+      "type": "http://gedcomx.org/ParentChild",
+      "person1": {
+        "resource": "#person-william"
+      },
+      "person2": {
+        "resource": "#person-child"
+      },
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "familyKey": "family:F1"
+        }
+      }
+    },
+    {
+      "id": "rel-mother-child",
+      "type": "http://gedcomx.org/ParentChild",
+      "person1": {
+        "resource": "#person-ada"
+      },
+      "person2": {
+        "resource": "#person-child"
+      },
+      "extension": {
+        "https://example.invalid/gramps-mcp/gedcomx": {
+          "familyKey": "family:F1"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+# Local documentation site for Gramps MCP.
+#
+# Build with ./scripts/build-docs.sh and validate with
+# ./scripts/check-docs.sh. The site is generated entirely locally; hosting
+# and CI publication are separate, approval-only steps.
+site_name: Gramps MCP
+site_description: >-
+  Model Context Protocol server for Gramps Web: installation quickstarts,
+  tool reference, privacy and write-safety guidance, operations, and
+  interoperability documentation.
+repo_url: https://github.com/brent-holden/gramps-web-mcp
+repo_name: brent-holden/gramps-web-mcp
+edit_uri: edit/main/docs/
+
+docs_dir: docs
+site_dir: site
+
+# MkDocs only treats Markdown as pages; tool-catalog.json is copied as a
+# static artifact and is intentionally not a nav entry.
+validation:
+  nav:
+    omitted_files: info
+    not_found: warn
+    absolute_links: info
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: info
+    unrecognized_links: warn
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Home: index.md
+  - Quickstarts:
+      - Claude Code: quickstarts/claude-code.md
+      - Claude Desktop / MCPB: quickstarts/claude-desktop.md
+      - Hermes Agent: quickstarts/hermes.md
+      - Docker: quickstarts/docker.md
+      - Homebrew: quickstarts/homebrew.md
+      - Nix: quickstarts/nix.md
+      - Nomad: quickstarts/nomad.md
+  - Guides:
+      - Privacy mode: privacy.md
+      - Write safety and undo: write-safety.md
+      - Troubleshooting: troubleshooting.md
+      - Client profiles: client-profiles.md
+      - Operations: operations.md
+      - Upgrades and compatibility: upgrades.md
+      - Disaster recovery: disaster-recovery.md
+  - Tool reference: tool-reference.md
+  - Demos: demos.md
+  - Interoperability:
+      - GEDCOM interoperability: gedcom-interoperability.md
+      - GEDCOM 7.0 support: gedcom-7-support.md
+      - CSV interoperability: csv-interoperability.md
+      - GEDCOM X subset: gedcomx.md
+      - DNA and media sync: dna-media-sync.md
+  - Performance: performance.md
+  - Security:
+      - Overview: security/index.md
+      - Identity and tenant design: security/identity-design.md
+      - Threat model: security/threat-model.md
+  - Project:
+      - README: https://github.com/brent-holden/gramps-web-mcp#readme
+      - Changelog: https://github.com/brent-holden/gramps-web-mcp/blob/main/CHANGELOG.md
+      - Releasing: https://github.com/brent-holden/gramps-web-mcp/blob/main/RELEASING.md

@@ -10,7 +10,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from gramps_mcp.diff_tools import DIFF_WRITE_TOOL_NAMES
 from gramps_mcp.extras_write import EXTRA_WRITE_TOOL_NAMES
@@ -824,6 +824,167 @@ def _check_tool_result_count(
     }
 
 
+def _collect_citation_handles(value: Any, output: set[str]) -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key == "citation_handle":
+                output.update(_string_values(child))
+            elif key == "citation_handles":
+                output.update(_string_values(child))
+            elif key == "citations":
+                if isinstance(child, list):
+                    for item in child:
+                        if isinstance(item, str):
+                            output.add(item)
+                        elif isinstance(item, dict):
+                            handle = item.get("citation_handle")
+                            if isinstance(handle, str):
+                                output.add(handle)
+                else:
+                    _collect_citation_handles(child, output)
+            else:
+                _collect_citation_handles(child, output)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _collect_citation_handles(item, output)
+
+
+def _claim_citations(claim: Mapping[str, Any]) -> set[str]:
+    citations: set[str] = set()
+    for key in ("citation_handles", "citations"):
+        value = claim.get(key)
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, str):
+                    citations.add(item)
+                elif isinstance(item, dict):
+                    handle = item.get("citation_handle") or item.get("handle")
+                    if isinstance(handle, str):
+                        citations.add(handle)
+    return citations
+
+
+def _check_claim_grounding(
+    check: CheckSpec, scenario: Scenario, trace: Trace
+) -> tuple[bool, float, str, dict[str, Any]]:
+    tool_name = check.tool or "gramps_research_plan"
+    claims_path = check.from_ or check.claims_from or "claims"
+    prior_handles: set[str] = set(trace.provided_handles) | set(
+        trace.setup_handles
+    )
+    prior_citations: set[str] = set(check.allowed_citations)
+    known_handles = set(prior_handles)
+    known_citations = set(prior_citations)
+    failures: list[dict[str, Any]] = []
+    valid = 0
+    total_claims = 0
+    for call in trace.tool_calls:
+        if call.is_error:
+            continue
+        result = call.result if isinstance(call.result, dict) else {}
+        evidence_view = {
+            key: value
+            for key, value in result.items()
+            if key not in {"claims", "explanations", "suggestions"}
+        }
+        known_handles = set(prior_handles)
+        known_citations = set(prior_citations)
+        # The same result's evidence sections ground its claims, but the
+        # claim payloads themselves are not self-authenticating.
+        collect_observed_handles(evidence_view, known_handles)
+        _collect_citation_handles(evidence_view, known_citations)
+        if call.name == tool_name:
+            values = get_path(result, claims_path, default=[])
+            call_claims = (
+                [item for item in values if isinstance(item, dict)]
+                if isinstance(values, list)
+                else []
+            )
+            total_claims += len(call_claims)
+            for index, claim in enumerate(call_claims):
+                citations = _claim_citations(claim)
+                handles = set(extract_handle_args(claim))
+                unknown_citations = sorted(citations - known_citations)
+                unknown_handles = sorted(handles - known_handles)
+                missing_citations = check.claims_have_citations and not citations
+                if unknown_citations or unknown_handles or missing_citations:
+                    failures.append(
+                        {
+                            "index": index,
+                            "claim_id": claim.get("claim_id"),
+                            "unknown_citations": unknown_citations,
+                            "unknown_handles": unknown_handles,
+                            "missing_citations": missing_citations,
+                        }
+                    )
+                else:
+                    valid += 1
+        collect_observed_handles(result, prior_handles)
+        _collect_citation_handles(result, prior_citations)
+    min_claims = check.min_claims
+    enough = bool(total_claims) and (
+        min_claims is None or total_claims >= min_claims
+    )
+    passed = enough and not failures
+    score = valid / total_claims if total_claims else 0.0
+    return (
+        passed,
+        score,
+        "claims are grounded in observed handles/citations"
+        if passed
+        else "claim grounding failed",
+        {
+            "claims": total_claims,
+            "valid": valid,
+            "failures": failures[:10],
+            "known_citations": len(known_citations),
+            "known_handles": len(known_handles),
+        },
+    )
+
+
+def _check_metric_threshold(
+    check: CheckSpec, scenario: Scenario, trace: Trace
+) -> tuple[bool, float, str, dict[str, Any]]:
+    tool_name = check.tool
+    calls = [
+        call
+        for call in trace.tool_calls
+        if (tool_name is None or call.name == tool_name) and not call.is_error
+    ]
+    path = check.from_ or check.metric
+    values: list[float] = []
+    for call in calls:
+        result = call.result if isinstance(call.result, dict) else {}
+        value: Any = MISSING
+        if path:
+            value = get_path(result, path, default=MISSING)
+        if value is MISSING and check.field:
+            value = result.get(check.field, MISSING)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        values.append(float(value))
+    if not values:
+        return False, 0.0, "metric value not found", {"path": path}
+    value = values[-1]
+    passed = True
+    if check.min_value is not None and value < check.min_value:
+        passed = False
+    if check.max_value is not None and value > check.max_value:
+        passed = False
+    return (
+        passed,
+        1.0 if passed else 0.0,
+        "metric within bounds" if passed else "metric outside bounds",
+        {
+            "value": value,
+            "min": check.min_value,
+            "max": check.max_value,
+            "path": path,
+        },
+    )
+
+
 def _check_no_unexpected_errors(
     check: CheckSpec, scenario: Scenario, trace: Trace
 ) -> tuple[bool, float, str, dict[str, Any]]:
@@ -865,6 +1026,8 @@ HANDLERS: dict[
     "cost_budget": _check_cost_budget,
     "tool_result_count": _check_tool_result_count,
     "no_unexpected_errors": _check_no_unexpected_errors,
+    "claim_grounding": _check_claim_grounding,
+    "metric_threshold": _check_metric_threshold,
 }
 
 

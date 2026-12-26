@@ -27,11 +27,12 @@ EXPECTED_SCRIPTS = {
     "gramps-mcp": "gramps_mcp.server:main",
     "gramps-mcp-doctor": "gramps_mcp.doctor:run_doctor",
     "gramps-mcp-tool-docs": "gramps_mcp.tool_docs:main",
+    "gramps-mcp-credentials": "gramps_mcp.credentials_cli:main",
 }
 REQUIRED_WHEEL_FILES = ("gramps_mcp/tool_manifest.json",)
-GHCR_IMAGE = "ghcr.io/brent-holden/gramps-mcp"
+GHCR_IMAGE = "ghcr.io/brent-holden/gramps-web-mcp"
 GITHUB_TAG_URL = (
-    "https://github.com/brent-holden/gramps-mcp/archive/refs/tags/v{version}.tar.gz"
+    "https://github.com/brent-holden/gramps-web-mcp/archive/refs/tags/v{version}.tar.gz"
 )
 
 

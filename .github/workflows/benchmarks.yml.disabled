@@ -1,0 +1,64 @@
+# INERT: GitHub does not read the .disabled suffix.
+#
+# Activation is an explicit, user-approved external step:
+#   git mv .github/workflows/benchmarks.yml.disabled \
+#     .github/workflows/benchmarks.yml
+#
+# This workflow intentionally has no `schedule` trigger.  Run it manually
+# with workflow_dispatch after activation.  Latency/RSS budgets remain
+# report-only unless the `strict_latency` input is set; deterministic count
+# budgets are always enforced by scripts/check-performance-budgets.py.
+name: Benchmarks (inert template)
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "Benchmark profile"
+        required: true
+        default: "ci"
+        type: choice
+        options:
+          - ci
+          - medium
+          - large
+      strict_latency:
+        description: "Fail on latency/RSS budget violations"
+        required: false
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark-budgets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package and benchmark dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Run deterministic benchmark profile
+        run: |
+          python -m benchmarks \
+            --profile "${{ inputs.profile }}" \
+            --assert-budgets \
+            --output benchmark-results.json
+      - name: Enforce budget gate
+        run: |
+          EXTRA=""
+          if [ "${{ inputs.strict_latency }}" = "true" ]; then
+            EXTRA="--include-latency --include-memory"
+          fi
+          python scripts/check-performance-budgets.py \
+            benchmark-results.json $EXTRA
+      - name: Upload benchmark artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark-results.json

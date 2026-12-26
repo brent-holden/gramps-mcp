@@ -1,0 +1,34 @@
+[
+  {
+    "handle": "media_alpha",
+    "gramps_id": "M-ALPHA",
+    "desc": "Synthetic alpha",
+    "path": "alpha.txt",
+    "mime": "text/plain",
+    "checksum": "337783e0300e0c9168e358cee8d935a6"
+  },
+  {
+    "handle": "media_alpha_copy",
+    "gramps_id": "M-ALPHA-COPY",
+    "desc": "Synthetic alpha duplicate",
+    "path": "alpha_copy.txt",
+    "mime": "text/plain",
+    "checksum": "337783e0300e0c9168e358cee8d935a6"
+  },
+  {
+    "handle": "media_beta",
+    "gramps_id": "M-BETA",
+    "desc": "Synthetic beta",
+    "path": "beta.txt",
+    "mime": "text/plain",
+    "checksum": "74a56f6dde7fa6dcc117beb77079b37c"
+  },
+  {
+    "handle": "media_bad_checksum",
+    "gramps_id": "M-BAD",
+    "desc": "Synthetic record with a deliberately wrong checksum",
+    "path": "beta.txt",
+    "mime": "text/plain",
+    "checksum": "00000000000000000000000000000000"
+  }
+]

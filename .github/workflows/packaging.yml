@@ -6,6 +6,7 @@ on:
     paths:
       - "Formula/**"
       - "flake.nix"
+      - "flake.lock"
       - "deploy/nomad/**"
       - "mcpb/**"
       - "Dockerfile"
@@ -16,6 +17,7 @@ on:
       - "scripts/check-packaging.py"
       - "scripts/refresh-formula.py"
       - "scripts/smoke-stdio.py"
+      - "scripts/nix-verify.sh"
       - "scripts/mcp_smoke.py"
       - "scripts/bump-version.py"
       - "hermes/**"
@@ -26,6 +28,7 @@ on:
     paths:
       - "Formula/**"
       - "flake.nix"
+      - "flake.lock"
       - "deploy/nomad/**"
       - "mcpb/**"
       - "Dockerfile"
@@ -36,6 +39,7 @@ on:
       - "scripts/check-packaging.py"
       - "scripts/refresh-formula.py"
       - "scripts/smoke-stdio.py"
+      - "scripts/nix-verify.sh"
       - "scripts/mcp_smoke.py"
       - "scripts/bump-version.py"
       - "hermes/**"
@@ -104,9 +108,9 @@ jobs:
         run: ruby -c Formula/gramps-web-mcp.rb
       - uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # main
       - name: Tap this repository
-        run: brew tap brent-holden/gramps-mcp "$GITHUB_WORKSPACE"
+        run: brew tap brent-holden/gramps-web-mcp "$GITHUB_WORKSPACE"
       - name: Brew style
-        run: brew style brent-holden/gramps-mcp/gramps-web-mcp
+        run: brew style brent-holden/gramps-web-mcp/gramps-web-mcp
 
   nix:
     runs-on: ubuntu-latest
@@ -116,11 +120,13 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - name: Generate an ephemeral lock file
-        run: nix flake lock
-      - run: nix flake check
-      - run: nix build .#gramps-web-mcp
+      - name: Verify the committed lock file is present
+        run: test -s flake.lock
+      - run: nix flake check --no-update-lock-file
+      - run: nix build --no-update-lock-file .#gramps-web-mcp
       - run: ./result/bin/gramps-mcp --help
+      - run: ./result/bin/gramps-mcp-doctor --help
+      - run: ./result/bin/gramps-mcp-tool-docs --help
 
   nomad:
     runs-on: ubuntu-latest
@@ -183,6 +189,79 @@ jobs:
           unzip -q "dist/gramps-mcp-${VERSION}.mcpb" -d /tmp/mcpb-smoke
           uv run --directory /tmp/mcpb-smoke gramps-mcp --help >/dev/null
           uv run --directory /tmp/mcpb-smoke gramps-mcp-doctor --help >/dev/null
+      - name: First-run doctor from the extracted bundle with an isolated HOME
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mcpb-first-run-home /tmp/mcpb-uv-cache
+          mkdir -p /tmp/mcpb-first-run-home/data /tmp/mcpb-first-run-home/state
+          first_run_env=(
+            env -i
+            PATH="$PATH"
+            HOME=/tmp/mcpb-first-run-home
+            XDG_DATA_HOME=/tmp/mcpb-first-run-home/data
+            XDG_STATE_HOME=/tmp/mcpb-first-run-home/state
+            UV_CACHE_DIR=/tmp/mcpb-uv-cache
+            GRAMPS_MCP_CONFIG=/tmp/mcpb-first-run-home/missing.env
+            GRAMPS_PASSWORD=mcpb-first-run-secret
+            GRAMPS_MCP_CREDENTIAL_KEY=mcpb-credential-key-secret
+          )
+          "${first_run_env[@]}" uv run --directory /tmp/mcpb-smoke \
+            gramps-mcp-doctor --first-run > /tmp/mcpb-first-run.json
+          python3 - <<'PY'
+          import json
+          import os
+          import stat
+          from pathlib import Path
+
+          with open("/tmp/mcpb-first-run.json", encoding="utf-8") as handle:
+              payload = json.load(handle)
+          assert payload["ok"] is True, payload
+          report = payload["first_run"]
+          assert report["ok"] is True, report
+          assert report["applied"] is True, report
+          assert set(report["directories"]) == {
+              "data", "review", "diff", "journal", "temp"
+          }, report
+          root = Path("/tmp/mcpb-first-run-home")
+          expected = {
+              "data": root / "data/gramps-mcp",
+              "review": root / "state/gramps-mcp/reviews",
+              "diff": root / "state/gramps-mcp/diffs",
+              "journal": root / "state/gramps-mcp/journal",
+              "temp": root / "data/gramps-mcp/tmp",
+          }
+          for name, path in expected.items():
+              info = report["directories"][name]
+              assert Path(info["path"]) == path, (name, info)
+              assert path.is_dir(), (name, path)
+              assert info["exists"] and info["writable"] and info["ok"], (
+                  name,
+                  info,
+              )
+              assert os.access(path, os.W_OK | os.X_OK), (name, path)
+              mode = stat.S_IMODE(path.stat().st_mode)
+              assert mode == 0o700, (name, oct(mode))
+          assert report["uv"]["available"] is True, report["uv"]
+          print("first-run directories verified")
+          PY
+          if grep -E 'mcpb-first-run-secret|mcpb-credential-key-secret' \
+            /tmp/mcpb-first-run.json; then
+            echo "secret leaked into first-run output" >&2
+            exit 1
+          fi
+          "${first_run_env[@]}" uv run --directory /tmp/mcpb-smoke \
+            gramps-mcp-doctor --first-run > /tmp/mcpb-first-run-2.json
+          python3 - <<'PY'
+          import json
+
+          with open("/tmp/mcpb-first-run-2.json", encoding="utf-8") as handle:
+              report = json.load(handle)["first_run"]
+          assert report["ok"] is True, report
+          assert report["created"] == [], report["created"]
+          assert report["repaired"] == [], report["repaired"]
+          assert report["missing"] == [], report["missing"]
+          print("first-run idempotency verified")
+          PY
       - name: Smoke-test the extracted bundle over MCP stdio
         run: |
           set -euo pipefail
@@ -196,6 +275,38 @@ jobs:
             --env GRAMPS_MCP_ENABLE_WRITES=true \
             --env GRAMPS_MCP_ENABLE_ADMIN=true \
             -- "${server[@]}"
+      - name: Verify the UV entrypoint initializes directories on first launch
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/mcpb-entrypoint-home
+          mkdir -p /tmp/mcpb-entrypoint-home /tmp/mcpb-uv-cache
+          smoke=(uv run --directory /tmp/mcpb-smoke python "$GITHUB_WORKSPACE/scripts/smoke-stdio.py")
+          server=(uv run --directory /tmp/mcpb-smoke gramps-mcp)
+          HOME=/tmp/mcpb-entrypoint-home \
+          XDG_DATA_HOME=/tmp/mcpb-entrypoint-home/.local/share \
+          XDG_STATE_HOME=/tmp/mcpb-entrypoint-home/.local/state \
+          UV_CACHE_DIR=/tmp/mcpb-uv-cache \
+            "${smoke[@]}" --expect read -- "${server[@]}"
+          python3 - <<'PY'
+          import os
+          import stat
+          from pathlib import Path
+
+          root = Path("/tmp/mcpb-entrypoint-home")
+          expected = [
+              root / ".local/share/gramps-mcp",
+              root / ".local/share/gramps-mcp/tmp",
+              root / ".local/state/gramps-mcp/reviews",
+              root / ".local/state/gramps-mcp/diffs",
+              root / ".local/state/gramps-mcp/journal",
+          ]
+          for path in expected:
+              assert path.is_dir(), path
+              assert os.access(path, os.W_OK | os.X_OK), path
+              mode = stat.S_IMODE(path.stat().st_mode)
+              assert mode == 0o700, (path, oct(mode))
+          print("uv entrypoint first-run initialization verified")
+          PY
       - name: MCP protocol smoke against the extracted bundle
         run: |
           set -euo pipefail

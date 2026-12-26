@@ -4,7 +4,7 @@
 set -euo pipefail
 
 TARGET="${1:-$HOME/.local/share/gramps-mcp}"
-REPO_URL="${GRAMPS_MCP_REPO:-https://github.com/brent-holden/gramps-mcp.git}"
+REPO_URL="${GRAMPS_MCP_REPO:-https://github.com/brent-holden/gramps-web-mcp.git}"
 PYTHON="${PYTHON:-python3}"
 ENV_FILE="${GRAMPS_MCP_CONFIG:-$HOME/.config/gramps-mcp/gramps.env}"
 REF="${GRAMPS_MCP_REF:-}"

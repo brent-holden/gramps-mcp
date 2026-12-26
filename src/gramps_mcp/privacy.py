@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Annotated, Any, Iterator, Literal
+from typing import Annotated, Any, Iterator, Literal, Mapping
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Context
@@ -149,7 +149,9 @@ class PrivacyPolicy(BaseModel):
     years_after_death: int = Field(default=0, ge=0, le=100)
 
 
-def _coerce_policy(policy: PrivacyPolicy | dict[str, Any] | None) -> PrivacyPolicy:
+def _coerce_policy(
+    policy: PrivacyPolicy | Mapping[str, Any] | None,
+) -> PrivacyPolicy:
     if policy is None:
         return PrivacyPolicy()
     if isinstance(policy, PrivacyPolicy):

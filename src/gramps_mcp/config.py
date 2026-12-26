@@ -57,7 +57,9 @@ def _validate_scope(scope: str, name: str) -> None:
         raise ValueError(f"{name} contains an invalid scope: {scope!r}")
 
 
-def _validate_introspection_url(url: str) -> None:
+def validate_http_auth_url(url: str, name: str) -> None:
+    """Validate an OAuth/OIDC endpoint URL without embedded credentials."""
+
     parsed = urlsplit(url)
     if (
         parsed.scheme not in {"http", "https"}
@@ -66,8 +68,7 @@ def _validate_introspection_url(url: str) -> None:
         or parsed.password
     ):
         raise ValueError(
-            "GRAMPS_MCP_HTTP_INTROSPECTION_URL must be an http(s) URL "
-            "without embedded credentials"
+            f"{name} must be an http(s) URL without embedded credentials"
         )
     if parsed.scheme != "https" and (parsed.hostname or "") not in {
         "localhost",
@@ -75,9 +76,43 @@ def _validate_introspection_url(url: str) -> None:
         "::1",
     }:
         raise ValueError(
-            "GRAMPS_MCP_HTTP_INTROSPECTION_URL must use HTTPS unless it "
-            "points to localhost"
+            f"{name} must use HTTPS unless it points to localhost"
         )
+
+
+def _validate_introspection_url(url: str) -> None:
+    validate_http_auth_url(url, "GRAMPS_MCP_HTTP_INTROSPECTION_URL")
+
+
+# Only asymmetric JWS algorithms are accepted for JWT access tokens.  HMAC
+# algorithms would make algorithm-confusion attacks possible when the JWKS
+# contains public keys, and "none" provides no authentication at all.
+JWT_ASYMMETRIC_ALGORITHMS = frozenset(
+    {
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "ES256",
+        "ES384",
+        "ES512",
+        "EdDSA",
+    }
+)
+DEFAULT_JWT_ALGORITHMS = (
+    "RS256",
+    "RS384",
+    "RS512",
+    "PS256",
+    "PS384",
+    "PS512",
+    "ES256",
+    "ES384",
+    "ES512",
+    "EdDSA",
+)
 
 
 def _default_data_dir() -> Path:
@@ -109,6 +144,22 @@ def _default_journal_dir() -> Path:
     if configured:
         return Path(configured).expanduser()
     return _default_state_dir() / "journal"
+
+
+def default_credential_store_path() -> Path:
+    """Return the global credential-store path, before tenant paths exist.
+
+    ``GRAMPS_MCP_CREDENTIAL_STORE`` is an exact file path.  Otherwise the
+    store lives under ``GRAMPS_MCP_DATA_DIR/credentials`` when set, or the
+    platform data directory (``~/.local/share/gramps-mcp`` on POSIX).
+    """
+
+    configured = os.environ.get("GRAMPS_MCP_CREDENTIAL_STORE")
+    if configured:
+        return Path(configured).expanduser()
+    data_dir = os.environ.get("GRAMPS_MCP_DATA_DIR")
+    base = Path(data_dir).expanduser() if data_dir else _default_data_dir()
+    return base / "credentials" / "credentials.json"
 
 
 def _load_env_file() -> Path:
@@ -200,20 +251,53 @@ class HttpAuthConfig:
     introspection_auth_method: str = "client_secret_basic"
     introspection_cache_ttl: float = 60.0
     introspection_timeout: float = 10.0
+    require_subject: bool = False
+    jwt_enabled: bool = False
+    oidc_discovery_url: str | None = None
+    jwks_url: str | None = None
+    jwt_algorithms: tuple[str, ...] = DEFAULT_JWT_ALGORITHMS
+    jwt_audience: str | None = None
+    jwt_clock_skew: float = 60.0
+    jwks_cache_ttl: float = 300.0
+    jwks_min_refresh_interval: float = 30.0
+    jwks_negative_ttl: float = 30.0
+    # JWT access tokens must carry a subject; this is fixed on for the
+    # verifier and exists so per-user startup validation can assert it.
+    jwt_require_subject: bool = True
 
     @property
     def enabled(self) -> bool:
-        return bool(self.token or self.introspection_url)
+        return bool(self.token or self.introspection_url or self.jwt_enabled)
 
     @property
     def mode(self) -> str:
-        if self.token and self.introspection_url:
-            return "static+introspection"
-        if self.introspection_url:
-            return "introspection"
+        methods: list[str] = []
         if self.token:
-            return "static"
-        return "none"
+            methods.append("static")
+        if self.introspection_url:
+            methods.append("introspection")
+        if self.jwt_enabled:
+            methods.append("jwt")
+        return "+".join(methods) if methods else "none"
+
+    @property
+    def jwt_discovery_url(self) -> str | None:
+        """Return the configured or issuer-derived OIDC discovery URL."""
+
+        if self.oidc_discovery_url:
+            return self.oidc_discovery_url
+        if not self.jwt_enabled:
+            return None
+        return (
+            self.issuer_url.rstrip("/")
+            + "/.well-known/openid-configuration"
+        )
+
+    @property
+    def jwt_audience_value(self) -> str | None:
+        """Return the configured audience, defaulting to the resource URL."""
+
+        return self.jwt_audience or self.resource_url
 
 
 def http_auth_config() -> HttpAuthConfig:
@@ -292,6 +376,65 @@ def http_auth_config() -> HttpAuthConfig:
             "GRAMPS_MCP_HTTP_VALIDATE_TOKEN_RESOURCE"
         )
 
+    jwt_enabled = _env_bool("GRAMPS_MCP_HTTP_JWT_ENABLED", False)
+    oidc_discovery_url = (
+        os.environ.get("GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL") or ""
+    ).strip() or None
+    explicit_discovery_url = oidc_discovery_url is not None
+    jwks_url = (
+        os.environ.get("GRAMPS_MCP_HTTP_JWKS_URL") or ""
+    ).strip() or None
+    if "GRAMPS_MCP_HTTP_JWT_ALGORITHMS" in os.environ:
+        jwt_algorithms = _env_csv("GRAMPS_MCP_HTTP_JWT_ALGORITHMS")
+        if not jwt_algorithms:
+            raise ValueError(
+                "GRAMPS_MCP_HTTP_JWT_ALGORITHMS must name at least one "
+                "asymmetric algorithm"
+            )
+    else:
+        jwt_algorithms = DEFAULT_JWT_ALGORITHMS
+    invalid_algorithms = [
+        algorithm
+        for algorithm in jwt_algorithms
+        if algorithm not in JWT_ASYMMETRIC_ALGORITHMS
+    ]
+    if invalid_algorithms:
+        raise ValueError(
+            "GRAMPS_MCP_HTTP_JWT_ALGORITHMS only supports asymmetric "
+            f"algorithms; rejected: {', '.join(invalid_algorithms)}"
+        )
+    jwt_audience = (
+        os.environ.get("GRAMPS_MCP_HTTP_JWT_AUDIENCE") or ""
+    ).strip() or None
+    if jwt_audience is not None and any(
+        ord(char) <= 0x20 or ord(char) >= 0x7F for char in jwt_audience
+    ):
+        raise ValueError(
+            "GRAMPS_MCP_HTTP_JWT_AUDIENCE contains invalid characters"
+        )
+    if jwt_enabled:
+        if oidc_discovery_url is None:
+            oidc_discovery_url = (
+                issuer.rstrip("/")
+                + "/.well-known/openid-configuration"
+            )
+        if jwt_audience is None:
+            jwt_audience = resource
+        if jwks_url:
+            validate_http_auth_url(jwks_url, "GRAMPS_MCP_HTTP_JWKS_URL")
+            if explicit_discovery_url:
+                validate_http_auth_url(
+                    oidc_discovery_url,
+                    "GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL",
+                )
+        else:
+            # The discovery URL is used when no explicit JWKS endpoint is
+            # configured, so validate the effective (possibly derived) URL.
+            validate_http_auth_url(
+                oidc_discovery_url,
+                "GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL",
+            )
+
     introspection_timeout = _env_float(
         "GRAMPS_MCP_HTTP_INTROSPECTION_TIMEOUT", 10.0, 0.0, 300.0
     )
@@ -312,6 +455,169 @@ def http_auth_config() -> HttpAuthConfig:
             "GRAMPS_MCP_HTTP_INTROSPECTION_CACHE_TTL", 60.0, 0.0, 86400.0
         ),
         introspection_timeout=introspection_timeout,
+        require_subject=_env_bool("GRAMPS_MCP_HTTP_REQUIRE_SUBJECT", False),
+        jwt_enabled=jwt_enabled,
+        oidc_discovery_url=oidc_discovery_url,
+        jwks_url=jwks_url,
+        jwt_algorithms=jwt_algorithms,
+        jwt_audience=jwt_audience,
+        jwt_clock_skew=_env_float(
+            "GRAMPS_MCP_HTTP_CLOCK_SKEW", 60.0, 0.0, 3600.0
+        ),
+        jwks_cache_ttl=_env_float(
+            "GRAMPS_MCP_HTTP_JWKS_CACHE_TTL", 300.0, 0.0, 86400.0
+        ),
+        jwks_min_refresh_interval=_env_float(
+            "GRAMPS_MCP_HTTP_JWKS_MIN_REFRESH_INTERVAL", 30.0, 0.0, 3600.0
+        ),
+        jwks_negative_ttl=_env_float(
+            "GRAMPS_MCP_HTTP_JWKS_NEGATIVE_TTL", 30.0, 0.0, 3600.0
+        ),
+    )
+
+
+IDENTITY_MODES = frozenset({"local", "per-user", "service"})
+
+
+@dataclass(frozen=True, slots=True)
+class AbuseConfig:
+    """Inbound abuse-control configuration.
+
+    ``enabled=None`` means automatic: disabled for local mode, enabled for
+    multi-user modes.  Multi-user startup validates that every limit is
+    non-zero unless ``allow_unlimited`` is explicitly set.
+    """
+
+    enabled: bool | None = None
+    allow_unlimited: bool = False
+    user_rate_per_minute: int = 60
+    user_burst: int = 20
+    user_concurrency: int = 4
+    ip_rate_per_minute: int = 120
+    ip_concurrency: int = 32
+    user_budget_per_hour: int = 2000
+    max_keys: int = 4096
+    key_ttl: float = 3600.0
+    trusted_proxies: tuple[str, ...] = ()
+
+
+def abuse_config() -> AbuseConfig:
+    """Return the inbound abuse-control configuration.
+
+    Zero values are preserved here so multi-user startup validation can
+    reject them; local mode treats zero as an explicitly unlimited dimension.
+    """
+
+    _load_env_file()
+    enabled_raw = os.environ.get("GRAMPS_MCP_ABUSE_ENABLED")
+    enabled = None if enabled_raw is None else _env_bool(
+        "GRAMPS_MCP_ABUSE_ENABLED", False
+    )
+    return AbuseConfig(
+        enabled=enabled,
+        allow_unlimited=_env_bool(
+            "GRAMPS_MCP_ABUSE_ALLOW_UNLIMITED", False
+        ),
+        user_rate_per_minute=_env_int(
+            "GRAMPS_MCP_ABUSE_USER_RATE_PER_MINUTE", 60, 0, 1_000_000
+        ),
+        user_burst=_env_int(
+            "GRAMPS_MCP_ABUSE_USER_BURST", 20, 0, 1_000_000
+        ),
+        user_concurrency=_env_int(
+            "GRAMPS_MCP_ABUSE_USER_CONCURRENCY", 4, 0, 10_000
+        ),
+        ip_rate_per_minute=_env_int(
+            "GRAMPS_MCP_ABUSE_IP_RATE_PER_MINUTE", 120, 0, 1_000_000
+        ),
+        ip_concurrency=_env_int(
+            "GRAMPS_MCP_ABUSE_IP_CONCURRENCY", 32, 0, 10_000
+        ),
+        user_budget_per_hour=_env_int(
+            "GRAMPS_MCP_ABUSE_USER_BUDGET_PER_HOUR", 2000, 0, 100_000_000
+        ),
+        max_keys=_env_int(
+            "GRAMPS_MCP_ABUSE_MAX_KEYS", 4096, 1, 1_000_000
+        ),
+        key_ttl=_env_float(
+            "GRAMPS_MCP_ABUSE_KEY_TTL", 3600.0, 1.0, 604800.0
+        ),
+        trusted_proxies=_env_csv("GRAMPS_MCP_TRUSTED_PROXIES"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class IdentityConfig:
+    """Identity/tenant mode configuration.
+
+    ``local`` preserves the v0.7.0 single-user behavior. ``per-user`` requires
+    an authenticated, stable ``(issuer, subject)`` and per-user Gramps
+    credentials. ``service`` uses explicitly configured service credentials
+    and keeps the caller only as an audit actor when a stable subject exists.
+    """
+
+    mode: str = "local"
+    service_principal: str = "service:local"
+    tree_id: str | None = None
+    client_pool_max: int = 32
+    client_pool_idle_ttl: float = 300.0
+    client_pool_reaper_interval: float = 30.0
+
+
+def monitor_supervisor_enabled() -> bool:
+    """Return the WS2b opt-in without loading credential-dependent Settings.
+
+    ``build_server`` needs this gate for non-serving consumers (tool-docs)
+    and for callers that supply an explicit identity/credential provider.
+    """
+
+    _load_env_file()
+    return _env_bool("GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED", False)
+
+
+def identity_config() -> IdentityConfig:
+    """Return the validated identity/tenant configuration."""
+
+    _load_env_file()
+    mode = (
+        os.environ.get("GRAMPS_MCP_IDENTITY_MODE", "local").strip().lower()
+        or "local"
+    )
+    if mode not in IDENTITY_MODES:
+        raise ValueError(
+            "GRAMPS_MCP_IDENTITY_MODE must be local, per-user, or service"
+        )
+    service_principal = (
+        os.environ.get("GRAMPS_MCP_SERVICE_PRINCIPAL", "service:local").strip()
+        or "service:local"
+    )
+    if not service_principal.startswith("service:") or not (
+        service_principal[len("service:") :]
+        .replace("-", "")
+        .replace("_", "")
+        .replace(".", "")
+        .isalnum()
+    ):
+        raise ValueError(
+            "GRAMPS_MCP_SERVICE_PRINCIPAL must have the form service:<name> "
+            "using letters, digits, dot, dash, or underscore"
+        )
+    tree_id = (
+        os.environ.get("GRAMPS_MCP_TREE_ID")
+        or os.environ.get("GRAMPS_MCP_SEMANTIC_TREE_ID")
+        or ""
+    ).strip() or None
+    return IdentityConfig(
+        mode=mode,
+        service_principal=service_principal,
+        tree_id=tree_id,
+        client_pool_max=_env_int("GRAMPS_MCP_CLIENT_POOL_MAX", 32, 1, 1024),
+        client_pool_idle_ttl=_env_float(
+            "GRAMPS_MCP_CLIENT_POOL_IDLE_TTL", 300.0, 1.0, 86400.0
+        ),
+        client_pool_reaper_interval=_env_float(
+            "GRAMPS_MCP_CLIENT_POOL_REAPER_INTERVAL", 30.0, 1.0, 3600.0
+        ),
     )
 
 
@@ -351,6 +657,36 @@ class Settings:
     http_introspection_timeout: float = 10.0
     http_required_scopes: tuple[str, ...] = ("gramps",)
     http_validate_token_resource: bool = False
+    http_require_subject: bool = False
+    http_jwt_enabled: bool = False
+    http_oidc_discovery_url: str | None = None
+    http_jwks_url: str | None = None
+    http_jwt_algorithms: tuple[str, ...] = DEFAULT_JWT_ALGORITHMS
+    http_jwt_audience: str | None = None
+    http_jwt_clock_skew: float = 60.0
+    http_jwks_cache_ttl: float = 300.0
+    http_jwks_min_refresh_interval: float = 30.0
+    http_jwks_negative_ttl: float = 30.0
+    identity_mode: str = "local"
+    service_principal: str = "service:local"
+    client_pool_max: int = 32
+    client_pool_idle_ttl: float = 300.0
+    client_pool_reaper_interval: float = 30.0
+    abuse_enabled: bool | None = None
+    abuse_allow_unlimited: bool = False
+    abuse_user_rate_per_minute: int = 60
+    abuse_user_burst: int = 20
+    abuse_user_concurrency: int = 4
+    abuse_ip_rate_per_minute: int = 120
+    abuse_ip_concurrency: int = 32
+    abuse_user_budget_per_hour: int = 2000
+    abuse_max_keys: int = 4096
+    abuse_key_ttl: float = 3600.0
+    trusted_proxies: tuple[str, ...] = ()
+    credential_store_path: Path = field(
+        default_factory=default_credential_store_path
+    )
+    credential_write_back: bool = True
     profile_name: str | None = None
     available_profiles: tuple[str, ...] = ()
     cache_ttl: float = 60.0
@@ -363,6 +699,12 @@ class Settings:
     otel_service_name: str = "gramps-mcp"
     review_dir: Path = Path("~/.local/state/gramps-mcp/reviews")
     review_actor: str = "local"
+    # WS7 shared collaboration.  ``auto`` means per-user mode uses the
+    # tree-scoped SQLite store, while local and service modes stay on the
+    # private JSON store unless sqlite is selected explicitly.
+    collaboration_backend: str = "auto"
+    collaboration_dir: Path | None = None
+    collaboration_bootstrap_owner: str | None = None
     diff_dir: Path = Path("~/.local/state/gramps-mcp/diffs")
     diff_max_bytes: int = 64 * 1024 * 1024
     diff_max_records: int = 50_000
@@ -417,6 +759,11 @@ class Settings:
     monitor_poll_interval: float = 60.0
     monitor_max_subscriptions: int = 100
     monitor_retention_events: int = 1000
+    # Multi-user background monitoring is opt-in (WS2b).  The supervisor
+    # owns one ChangeMonitor + MonitorStore per (tenant, user); local mode
+    # keeps the existing lifespan monitor and ignores this setting.
+    monitor_supervisor_enabled: bool = False
+    monitor_supervisor_max_monitors: int = 256
     webhook_timeout: float = 10.0
     webhook_allowed_hosts: tuple[str, ...] = ()
     webhook_allow_private: bool = False
@@ -473,13 +820,14 @@ class Settings:
 
     @property
     def http_auth_mode(self) -> str:
-        if self.http_token and self.http_introspection_url:
-            return "static+introspection"
-        if self.http_introspection_url:
-            return "introspection"
+        methods: list[str] = []
         if self.http_token:
-            return "static"
-        return "none"
+            methods.append("static")
+        if self.http_introspection_url:
+            methods.append("introspection")
+        if self.http_jwt_enabled:
+            methods.append("jwt")
+        return "+".join(methods) if methods else "none"
 
 
 def privacy_config(settings: Settings | None = None) -> Any:
@@ -511,6 +859,8 @@ def load_settings(profile: str | None = None) -> Settings:
     from .profiles import load_profile_registry, validate_api_url
 
     config_path = _load_env_file()
+    identity_cfg = identity_config()
+    abuse_cfg = abuse_config()
     # Validate server-wide privacy configuration at startup.  Unknown modes,
     # unknown per-tool overrides, and write/admin overrides are rejected here
     # so a bad deployment cannot silently weaken enforcement.
@@ -603,6 +953,25 @@ def load_settings(profile: str | None = None) -> Settings:
         os.environ.get("GRAMPS_MCP_REVIEW_ACTOR", "local").strip()[:100]
         or "local"
     )
+    collaboration_backend = (
+        os.environ.get("GRAMPS_MCP_COLLABORATION_BACKEND", "auto")
+        .strip()
+        .lower()
+        or "auto"
+    )
+    if collaboration_backend not in {"auto", "file", "sqlite"}:
+        raise ValueError(
+            "GRAMPS_MCP_COLLABORATION_BACKEND must be auto, file, or sqlite"
+        )
+    collaboration_dir_value = os.environ.get("GRAMPS_MCP_COLLABORATION_DIR")
+    collaboration_dir = (
+        Path(collaboration_dir_value).expanduser()
+        if collaboration_dir_value
+        else None
+    )
+    collaboration_bootstrap_owner = (
+        os.environ.get("GRAMPS_MCP_COLLABORATION_BOOTSTRAP_OWNER") or ""
+    ).strip() or None
     diff_dir_value = os.environ.get("GRAMPS_MCP_DIFF_DIR")
     if diff_dir_value:
         diff_dir = Path(diff_dir_value).expanduser()
@@ -757,6 +1126,38 @@ def load_settings(profile: str | None = None) -> Settings:
         http_introspection_timeout=auth_config.introspection_timeout,
         http_required_scopes=auth_config.required_scopes,
         http_validate_token_resource=auth_config.validate_token_resource,
+        http_require_subject=auth_config.require_subject,
+        http_jwt_enabled=auth_config.jwt_enabled,
+        http_oidc_discovery_url=auth_config.oidc_discovery_url,
+        http_jwks_url=auth_config.jwks_url,
+        http_jwt_algorithms=auth_config.jwt_algorithms,
+        http_jwt_audience=auth_config.jwt_audience,
+        http_jwt_clock_skew=auth_config.jwt_clock_skew,
+        http_jwks_cache_ttl=auth_config.jwks_cache_ttl,
+        http_jwks_min_refresh_interval=(
+            auth_config.jwks_min_refresh_interval
+        ),
+        http_jwks_negative_ttl=auth_config.jwks_negative_ttl,
+        identity_mode=identity_cfg.mode,
+        service_principal=identity_cfg.service_principal,
+        client_pool_max=identity_cfg.client_pool_max,
+        client_pool_idle_ttl=identity_cfg.client_pool_idle_ttl,
+        client_pool_reaper_interval=identity_cfg.client_pool_reaper_interval,
+        abuse_enabled=abuse_cfg.enabled,
+        abuse_allow_unlimited=abuse_cfg.allow_unlimited,
+        abuse_user_rate_per_minute=abuse_cfg.user_rate_per_minute,
+        abuse_user_burst=abuse_cfg.user_burst,
+        abuse_user_concurrency=abuse_cfg.user_concurrency,
+        abuse_ip_rate_per_minute=abuse_cfg.ip_rate_per_minute,
+        abuse_ip_concurrency=abuse_cfg.ip_concurrency,
+        abuse_user_budget_per_hour=abuse_cfg.user_budget_per_hour,
+        abuse_max_keys=abuse_cfg.max_keys,
+        abuse_key_ttl=abuse_cfg.key_ttl,
+        trusted_proxies=abuse_cfg.trusted_proxies,
+        credential_store_path=default_credential_store_path(),
+        credential_write_back=_env_bool(
+            "GRAMPS_MCP_CREDENTIAL_WRITE_BACK", True
+        ),
         profile_name=profile_name,
         available_profiles=registry.names,
         cache_ttl=_env_float("GRAMPS_MCP_CACHE_TTL", 60.0, 0.0, 86400.0),
@@ -778,6 +1179,9 @@ def load_settings(profile: str | None = None) -> Settings:
         ),
         review_dir=review_dir,
         review_actor=review_actor,
+        collaboration_backend=collaboration_backend,
+        collaboration_dir=collaboration_dir,
+        collaboration_bootstrap_owner=collaboration_bootstrap_owner,
         diff_dir=diff_dir,
         diff_max_bytes=_env_int(
             "GRAMPS_MCP_DIFF_MAX_BYTES", 64 * 1024 * 1024, 1, 1024**3
@@ -902,6 +1306,12 @@ def load_settings(profile: str | None = None) -> Settings:
         monitor_retention_events=_env_int(
             "GRAMPS_MCP_MONITOR_RETENTION_EVENTS", 1000, 1, 1_000_000
         ),
+        monitor_supervisor_enabled=_env_bool(
+            "GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED", False
+        ),
+        monitor_supervisor_max_monitors=_env_int(
+            "GRAMPS_MCP_MONITOR_SUPERVISOR_MAX_MONITORS", 256, 1, 4096
+        ),
         webhook_timeout=_env_float(
             "GRAMPS_MCP_WEBHOOK_TIMEOUT", 10.0, 0.1, 120.0
         ),
@@ -919,9 +1329,19 @@ def load_settings(profile: str | None = None) -> Settings:
         privacy_audit_log=privacy.audit_log,
     )
     if not settings.has_credentials:
-        raise ValueError(
-            "No Gramps credentials configured. Set GRAMPS_USERNAME and "
-            "GRAMPS_PASSWORD, or GRAMPS_ACCESS_TOKEN, in the environment or "
-            f"{config_path}."
-        )
+        if identity_cfg.mode == "local":
+            raise ValueError(
+                "No Gramps credentials configured. Set GRAMPS_USERNAME and "
+                "GRAMPS_PASSWORD, or GRAMPS_ACCESS_TOKEN, in the environment or "
+                f"{config_path}."
+            )
+        if identity_cfg.mode == "service":
+            raise ValueError(
+                "Service identity mode requires explicit Gramps service "
+                "credentials. Set GRAMPS_USERNAME and GRAMPS_PASSWORD, or "
+                "GRAMPS_ACCESS_TOKEN, in the environment or "
+                f"{config_path}."
+            )
+        # Per-user mode resolves each caller's credentials from the encrypted
+        # credential store; local environment credentials are not a fallback.
     return settings

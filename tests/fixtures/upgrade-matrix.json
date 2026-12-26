@@ -1,0 +1,26 @@
+{
+  "schema": "gramps-mcp.upgrade-matrix/v1",
+  "gramps_api": {
+    "minimum": "3.27",
+    "tested": [
+      "3.27.0",
+      "3.27.2"
+    ],
+    "latest_tested": "3.27.2"
+  },
+  "mcp_sdk": {
+    "minimum": "2.4.0",
+    "requirement": ">=2.4,<3",
+    "tested": [
+      "2.4.0"
+    ]
+  },
+  "stores": {
+    "journal": 1,
+    "review": 1,
+    "collaboration": 1,
+    "monitor": 1,
+    "semantic": 2,
+    "credentials": 1
+  }
+}

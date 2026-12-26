@@ -10,6 +10,7 @@ import pytest
 import gramps_mcp.research_assistant as research_assistant_module
 from mcp.server.mcpserver.exceptions import ToolError
 
+from gramps_mcp.ai_provider import ScriptedAIProvider
 from gramps_mcp.client import GrampsClient
 from gramps_mcp.config import load_settings
 from gramps_mcp.research_assistant import (
@@ -1894,6 +1895,80 @@ async def test_questions_skip_gap_generation_for_restricted_living(gramps_env):
 
 
 @pytest.mark.anyio
+async def test_research_plan_private_marker_falls_back(gramps_env):
+    from gramps_mcp.research_intelligence import research_plan
+
+    tree = Tree()
+
+    def leaking_provider(request):
+        citations = []
+        for claim in request.context.get("claims") or []:
+            citations.extend(claim.get("citation_handles") or [])
+        return {
+            "claims": [
+                {
+                    "claim_id": "leak",
+                    "kind": "fact",
+                    "text": "Secret Name",
+                    "subject_handle": "p1",
+                    "fact_keys": [],
+                    "citation_handles": citations[:1] or ["c_person"],
+                    "source_handles": [],
+                }
+            ],
+            "steps": [],
+        }
+
+    async with make_ctx(tree.handler) as ctx:
+        payload = await research_plan(
+            ctx, "p1", provider=ScriptedAIProvider(leaking_provider)
+        )
+    assert payload["mode"] == "fallback"
+    assert "Secret Name" not in json.dumps(payload["claims"])
+
+
+@pytest.mark.anyio
+async def test_research_plan_redacted_records_stay_in_ai_mode(gramps_env):
+    from gramps_mcp.research_intelligence import research_plan
+
+    tree = Tree()
+    captured: dict[str, Any] = {}
+
+    def provider(request):
+        captured["markers"] = tuple(request.private_markers)
+        citations = []
+        for claim in request.context.get("claims") or []:
+            citations.extend(claim.get("citation_handles") or [])
+        return {
+            "claims": [
+                {
+                    "claim_id": "public",
+                    "kind": "fact",
+                    "text": "A public cited fact.",
+                    "subject_handle": "p1",
+                    "fact_keys": [],
+                    "citation_handles": citations[:1] or ["c_person"],
+                    "source_handles": [],
+                }
+            ],
+            "steps": [],
+        }
+
+    async with make_ctx(tree.handler) as ctx:
+        payload = await research_plan(
+            ctx, "p1", provider=ScriptedAIProvider(provider)
+        )
+    assert payload["mode"] == "ai"
+    markers = set(captured["markers"])
+    assert "Secret" in markers
+    assert "Hidden" in markers
+    assert "John" not in markers
+    assert "Johnny" not in markers
+    assert "Farmer" not in markers
+    assert "c_name" not in markers
+
+
+@pytest.mark.anyio
 async def test_router_intents_and_answers(gramps_env, monkeypatch):
     tree = Tree()
 
@@ -2250,6 +2325,10 @@ def test_research_assistant_registration_surface():
         "gramps_suggest_research_questions",
         "gramps_recommend_next_records",
         "gramps_research_query",
+        "gramps_suggest_matches",
+        "gramps_research_plan",
+        "gramps_suggest_source_quality",
+        "gramps_explain_conflicts",
     ]
     assert [tool.__name__ for tool in RESEARCH_ASSISTANT_TOOLS] == (
         RESEARCH_ASSISTANT_TOOL_NAMES

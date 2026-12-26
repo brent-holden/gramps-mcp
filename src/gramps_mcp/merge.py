@@ -29,6 +29,7 @@ from pydantic import Field
 
 from .audit import audit_tool
 from .client import GrampsApiError
+from .media import checksum_hex
 from .shared import (
     CLASS_NAMES,
     DESTRUCTIVE_WRITE,
@@ -975,14 +976,38 @@ def _warnings_for(
         warnings.append(
             "Merging does not delete either media file."
         )
+        phoenix_checksum = checksum_hex(phoenix.get("checksum"))
+        titanic_checksum = checksum_hex(titanic.get("checksum"))
+        phoenix_path = str(phoenix.get("path") or "")
+        titanic_path = str(titanic.get("path") or "")
         if (
-            not _is_empty(phoenix.get("checksum"))
-            and not _is_empty(titanic.get("checksum"))
-            and phoenix.get("checksum") != titanic.get("checksum")
+            phoenix_checksum
+            and titanic_checksum
+            and phoenix_checksum != titanic_checksum
         ):
             warnings.append(
                 "The media checksums differ, so the records may reference "
                 "different files."
+            )
+        if (
+            phoenix_checksum
+            and titanic_checksum
+            and phoenix_checksum == titanic_checksum
+            and phoenix_path != titanic_path
+        ):
+            warnings.append(
+                "The media checksums match but the paths differ; the records "
+                "may reference the same file stored in different locations."
+            )
+        if (
+            phoenix_checksum
+            and titanic_checksum
+            and phoenix_checksum != titanic_checksum
+            and phoenix_path == titanic_path
+        ):
+            warnings.append(
+                "The media paths match but the checksums differ; verify which "
+                "file is current before merging."
             )
     if object_type == "note":
         warnings.append(

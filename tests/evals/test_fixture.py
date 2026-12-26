@@ -40,6 +40,8 @@ def test_every_normal_scenario_has_a_fake_baseline():
 
 def test_live_scripted_baselines_have_real_result_bytes():
     for scenario in load_scenarios("all"):
+        if "live" not in scenario.backends:
+            continue
         path = (
             Path("evals/baselines/live/scripted") / f"{scenario.id}.json"
         )

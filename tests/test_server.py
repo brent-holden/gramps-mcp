@@ -13,6 +13,8 @@ from gramps_mcp.review import (
     REVIEW_READ_TOOL_NAMES,
 )
 from gramps_mcp.toolsets import (
+    COLLABORATION_LOCAL_WRITE_TOOL_NAMES,
+    COLLABORATION_READ_TOOL_NAMES,
     DIFF_LOCAL_WRITE_TOOL_NAMES,
     DIFF_READ_TOOL_NAMES,
     DISCOVERY_TOOL_NAMES,
@@ -58,12 +60,15 @@ async def test_tools_are_deterministic_and_read_only(client):
         | DIFF_LOCAL_WRITE_TOOL_NAMES
         | MONITOR_TOOL_NAMES
         | JOURNAL_READ_TOOL_NAMES
+        | COLLABORATION_READ_TOOL_NAMES
+        | COLLABORATION_LOCAL_WRITE_TOOL_NAMES
     )
     local_writes = (
         REVIEW_LOCAL_WRITE_TOOL_NAMES
+        | COLLABORATION_LOCAL_WRITE_TOOL_NAMES
         | MONITOR_LOCAL_WRITE_TOOL_NAMES
         | DIFF_LOCAL_WRITE_TOOL_NAMES
-        | {"gramps_semantic_index"}
+        | {"gramps_semantic_index", "gramps_record_match_feedback"}
     )
     for tool in first.tools:
         assert tool.input_schema["type"] == "object"

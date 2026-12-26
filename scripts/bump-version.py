@@ -3,7 +3,9 @@
 
 Updates ``pyproject.toml``, ``src/gramps_mcp/__init__.py``,
 ``mcpb/manifest.json``, the Homebrew formula version, and the Nomad GHCR
-image tags. The formula URL moves to the new GitHub tag, but a valid
+image tags. A real version change is detected from the canonical version in
+``pyproject.toml`` and moves the formula URL to the new GitHub tag, even if a
+pre-bumped formula already references the new version's PyPI sdist. A valid
 non-zero SHA is preserved until ``scripts/refresh-formula.py`` replaces the
 URL/SHA with the verified PyPI sdist after publishing. Re-running the same
 version leaves an already-current formula untouched.
@@ -26,7 +28,7 @@ VERSION_PATTERN = re.compile(
     r"^\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?$"
 )
 GITHUB_TAG_URL = (
-    "https://github.com/brent-holden/gramps-mcp/archive/refs/tags/v{version}.tar.gz"
+    "https://github.com/brent-holden/gramps-web-mcp/archive/refs/tags/v{version}.tar.gz"
 )
 # SHA-256 of an empty input: a non-zero, syntactically valid placeholder for
 # a formula that has no usable SHA yet. Real SHAs are never overwritten.
@@ -43,6 +45,19 @@ def usable_sha(value: str | None) -> bool:
         and re.fullmatch(r"[0-9a-f]{64}", value) is not None
         and value != "0" * 64
     )
+
+
+def project_version(root: Path) -> str | None:
+    """Return the canonical project version from pyproject.toml."""
+    path = root / "pyproject.toml"
+    if not path.is_file():
+        return None
+    match = re.search(
+        r'^version\s*=\s*"([^"]+)"',
+        path.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    return match.group(1) if match else None
 
 
 def replace_one(
@@ -95,6 +110,11 @@ def main() -> int:
         )
 
     root: Path = args.root
+    # pyproject.toml is the canonical version source. Capture it before the
+    # bump so a real transition can be distinguished from a same-version
+    # rerun even when the formula was pre-bumped to the target version.
+    previous_version = project_version(root)
+    version_transition = previous_version != version
     changed: list[str] = []
 
     def record(path: Path, did_change: bool) -> None:
@@ -144,9 +164,18 @@ def main() -> int:
     target_pypi_sdist = f"gramps_web_mcp-{version}.tar.gz"
     url_match = re.search(r'^\s*url\s+"([^"]+)"', formula, re.MULTILINE)
     current_url = url_match.group(1) if url_match else None
-    if current_url is not None and (
-        current_url == target_github_url or target_pypi_sdist in current_url
-    ):
+    if version_transition:
+        # A real version change always points the formula at the new GitHub
+        # tag, even if a pre-bumped formula already references the target
+        # version's PyPI sdist.
+        url_is_current = current_url == target_github_url
+    else:
+        # A same-version rerun leaves an already-current formula untouched,
+        # whether it points at the GitHub tag or the refreshed PyPI sdist.
+        url_is_current = current_url is not None and (
+            current_url == target_github_url or target_pypi_sdist in current_url
+        )
+    if url_is_current:
         url_changed = False
     else:
         formula, url_changed = replace_one(
@@ -180,7 +209,7 @@ def main() -> int:
             path,
             bump_file(
                 path,
-                r"(ghcr\.io/brent-holden/gramps-mcp:)[^\"\s]+",
+                r"(ghcr\.io/brent-holden/gramps-web-mcp:)[^\"\s]+",
                 rf"\g<1>{version}",
                 label=f"{relative} GHCR image tag",
                 dry_run=args.dry_run,

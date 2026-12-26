@@ -41,14 +41,22 @@ encoding (including BOM-less UTF-16) before returning a document.
 | `MIME` | Preserved with warning | Stored as `GEDCOM:MIME` where there is no dedicated canonical field. |
 | `LANG` | Preserved with warning | Stored as `GEDCOM:LANG` or as part of a preserved `TRAN` structure. |
 | `TRAN` | Preserved with warning | Stored as `GEDCOM:TRAN`, including nested `LANG` and other children. |
-| `NO` | Preserved with warning | Stored as a `GEDCOM:NO` attribute with its child structures serialized. |
-| `SDATE` | Preserved with warning | Stored as a `GEDCOM:SDATE` attribute. |
-| `CREA` | Preserved with warning | Stored as a `GEDCOM:CREA` attribute; it is not confused with the ignored 5.5.1 `CHAN` timestamp. |
+| `NO` | Preserved with warning | Stored as a `GEDCOM:NO` attribute with its child structures serialized. Gramps has no negative-assertion field, so no event is invented. |
+| `SDATE` children other than `PHRASE`/`TIME` | Preserved with warning | Serialized into `GEDCOM:<tag>` attributes. |
 | `OBJE.FILE.FORM` containing `/` | Supported | Used directly as the MIME type. |
 | `OBJE.FILE.TITL` | Supported | Mapped to the media description. |
 | `OBJE.FILE.TRAN` | Preserved with warning | Stored as `GEDCOM:TRAN`. |
 | `OBJE.FILE.CROP` | Preserved with warning | Stored as `GEDCOM:CROP`; unit semantics are not assumed. |
 | `ASSO.ROLE` | Supported | Mapped to the person-reference `rel` metadata. A `ROLE.PHRASE` value is preferred when present. |
+| `INDI.RESI` / `FAM.RESI` | Supported | Mapped to a `Residence` event with date, place, and address. |
+| `INDI.NCHI` / `FAM.NCHI` | Supported | Mapped to a `Number of Children` attribute; `TYPE`/event-detail children are preserved as warning-only `GEDCOM:<tag>` attributes. |
+| `REPO.CALN.MEDI` | Supported | Mapped to the repository reference's `media_type` using the Gramps `SourceMediaType` vocabulary (`BOOK` -> `Book`). `MEDI.PHRASE`, additional `MEDI` values, and additional `CALN` entries are preserved with warnings. |
+| `SDATE` | Supported canonical metadata | Stored as structured `event.facts["sort_date"]` and as an applyable `Sort Date` attribute containing the full structure, including `PHRASE`/`TIME`. |
+| `CREA` | Supported canonical metadata | Stored as `facts["created"]` (epoch seconds) and as an applyable `Creation Date` attribute when it is an exact date/time. Other children are preserved with a warning. |
+| `CHAN` | Supported canonical metadata | Stored as `record.change` (epoch seconds) when it is an exact date/time. It is no longer silently ignored; `NOTE` and other children are preserved with a warning. |
+| `EXID` / `UID` on events | Supported | Added to the event's `IdentifierSet`; typed `EXID` participates in deterministic matching. |
+| `PLAC.TRAN` | Supported | Mapped to `place.alt_names`, including `PlaceName.lang` from `LANG`. Repeated references to the same place merge translations and identifiers instead of dropping them. |
+| `PLAC` identifiers | Supported | `REFN`, `RIN`, `UID`, `AFN`, `RFN`, and `EXID` are stored in the place `IdentifierSet` without a preservation warning. |
 | XREF characters outside `[A-Za-z0-9_-]` | Warning | Parsed for compatibility but reported as outside 7.0 syntax. |
 | `BCE` / `B.C.E.` | Supported | Parsed as a B.C. date. |
 | `@#DFRENCH_R@` | Supported | Normalized to the French calendar, as is `@#DFRENCH R@`. |
@@ -78,6 +86,11 @@ Synthetic 7.0 fixtures live in `tests/fixtures/gedcom7/files`:
 - `conc_char.ged` — legacy `CONC`, `CHAR`, and `GEDC.FORM` handling.
 - `extensions.ged` — `SCHMA.TAG` and an extension tag.
 - `dual_year.ged` — dual-year compatibility.
+- `promoted.ged` — first-class `RESI`, `NCHI`, `SDATE` (with
+  `PHRASE`/`TIME`), `CREA`/`CHAN` (with `NOTE`), event `EXID`, repeated
+  `PLAC.TRAN`/`UID`, and `CALN.MEDI` (uppercase enum, `PHRASE`, multiple
+  `CALN`) mappings.  Its reviewed golden projection is
+  `tests/fixtures/gedcom7/golden/promoted.json`.
 - `invalid_utf8.ged` and `utf16.ged` — required UTF-8 enforcement.
 
 Run them with:

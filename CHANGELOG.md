@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Multi-architecture container images: the release workflow builds and
+  publishes one `linux/amd64` + `linux/arm64` manifest list, and `ghcr-smoke`
+  verifies a single digest for all tags plus healthy startup on both
+  architectures. Added `scripts/build-multiarch.sh` for local two-arch builds
+  and `scripts/verify-container-manifest.sh` for manifest/tag/platform/health
+  verification; authorized manual publish commands are documented in
+  `RELEASING.md`.
+- Nix verification: committed `flake.lock`, added `scripts/nix-verify.sh`,
+  and extended the packaging workflow to run
+  `nix flake check --no-update-lock-file`, build `.#gramps-web-mcp`, and
+  smoke-test `gramps-mcp`, `gramps-mcp-doctor`, and `gramps-mcp-tool-docs`.
+  The flake now declares the direct `PyJWT`/`cryptography` runtime
+  dependencies and smoke-tests the tool-docs generator end to end.
+
 ## [0.7.0] - 2026-12-23
 
 ### Highlights
@@ -68,7 +84,7 @@ All notable changes to this project are documented here. The format follows
 - See [RELEASING.md](RELEASING.md) for the release checklist, post-publish
   verification, and rollback procedures.
 - Compare all changes since the previous release:
-  [v0.6.0...v0.7.0](https://github.com/brent-holden/gramps-mcp/compare/v0.6.0...v0.7.0).
+  [v0.6.0...v0.7.0](https://github.com/brent-holden/gramps-web-mcp/compare/v0.6.0...v0.7.0).
 
 ### Known limitations
 
@@ -129,7 +145,7 @@ jumps directly to 0.6.0.
 - See [RELEASING.md](RELEASING.md) for the release checklist, post-publish
   verification, and rollback procedures.
 - Compare all changes since the previous release:
-  [v0.4.0...v0.6.0](https://github.com/brent-holden/gramps-mcp/compare/v0.4.0...v0.6.0).
+  [v0.4.0...v0.6.0](https://github.com/brent-holden/gramps-web-mcp/compare/v0.4.0...v0.6.0).
 
 ### Known limitations
 
@@ -139,6 +155,6 @@ jumps directly to 0.6.0.
 - MCPB signature verification depends on the host OS trusting the signing
   chain. The presence of the signature block is the release gate, not OS trust.
 
-[Unreleased]: https://github.com/brent-holden/gramps-mcp/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/brent-holden/gramps-mcp/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/brent-holden/gramps-mcp/compare/v0.4.0...v0.6.0
+[Unreleased]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/brent-holden/gramps-web-mcp/compare/v0.4.0...v0.6.0

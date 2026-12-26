@@ -21,10 +21,12 @@ from gramps_mcp.write_journal import (
     UndoStep,
     WriteBatch,
     WriteJournalStore,
+    canonical_json,
     idempotency_key_hash,
     new_attempt_id,
     new_batch_id,
     record_fingerprint,
+    sha256_bytes,
     utcnow,
     validate_idempotency_key,
 )
@@ -709,3 +711,70 @@ def test_read_safe_view_omits_undo_results_unless_privileged(tmp_path: Path):
     assert privileged["undo"]["steps"][0]["result"] == {
         "secret": "step result"
     }
+
+def _legacy_hash_payload(batch: WriteBatch) -> dict:
+    """Reproduce the pre-WS9b serialization used by older journals."""
+
+    payload = batch.model_dump(mode="json", exclude={"content_hash"})
+    payload.pop("tenant", None)
+    payload.pop("authenticated_actor", None)
+    payload.pop("import_batch", None)
+    payload.pop("provenance", None)
+    if payload.get("record_operations") is True:
+        payload.pop("record_operations", None)
+    backup = payload.get("backup")
+    if isinstance(backup, dict) and backup.get("attempt_id") is None:
+        backup.pop("attempt_id", None)
+    return payload
+
+
+def test_legacy_batch_without_provenance_keys_still_verifies() -> None:
+    batch = make_batch()
+    payload = _legacy_hash_payload(batch)
+    payload["content_hash"] = sha256_bytes(canonical_json(payload))
+    legacy = WriteBatch.model_validate(payload)
+
+    assert legacy.import_batch is None
+    assert legacy.provenance is None
+    assert legacy.integrity_ok() is True
+
+
+def test_empty_provenance_accepts_transitional_null_key_hash() -> None:
+    batch = make_batch()
+    payload = batch.model_dump(mode="json", exclude={"content_hash"})
+    payload.pop("tenant", None)
+    payload.pop("authenticated_actor", None)
+    if payload.get("record_operations") is True:
+        payload.pop("record_operations", None)
+    backup = payload.get("backup")
+    if isinstance(backup, dict) and backup.get("attempt_id") is None:
+        backup.pop("attempt_id", None)
+    # A transitional writer serialized the new keys with null values.
+    assert payload["import_batch"] is None
+    assert payload["provenance"] is None
+    payload["content_hash"] = sha256_bytes(canonical_json(payload))
+    legacy = WriteBatch.model_validate(payload)
+
+    assert legacy.integrity_ok() is True
+
+
+def test_provenance_values_are_covered_by_integrity_hash() -> None:
+    batch = make_batch(
+        import_batch="imp_0123456789abcdef",
+        provenance={
+            "format": "ftdna_segments",
+            "source_sha256": "abc123",
+        },
+    )
+    batch.seal()
+    assert batch.integrity_ok() is True
+
+    # A legacy-style hash that omits the provenance fields must not verify.
+    tampered = batch.model_copy(deep=True)
+    tampered.content_hash = sha256_bytes(
+        canonical_json(_legacy_hash_payload(batch))
+    )
+    assert tampered.integrity_ok() is False
+
+    batch.provenance["format"] = "tampered"
+    assert batch.integrity_ok() is False

@@ -1,0 +1,1007 @@
+{
+  "description": "Train uses direct wording; held-out uses paraphrases, different evidence order, and private/living rows. Baseline is a deterministic keyword selector; the scripted provider is a semantic stand-in.",
+  "name": "synthetic-research-tasks-v2",
+  "schema_version": 2,
+  "tasks": [
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-train-0-d0",
+          "fact_key": "event:death",
+          "handle": "cit-train-0-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-0-d0",
+          "source_title": "Death Index",
+          "text": "Death index records the death date."
+        },
+        {
+          "citation_handle": "cit-train-0-0",
+          "fact_key": "event:birth",
+          "handle": "cit-train-0-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-0-0",
+          "source_title": "Parish Register",
+          "text": "Parish register records the birth date and birthplace."
+        },
+        {
+          "citation_handle": "cit-train-0-private",
+          "fact_key": "event:birth",
+          "handle": "cit-train-0-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-train-0-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerTrain0."
+        },
+        {
+          "citation_handle": "cit-train-0-d1",
+          "fact_key": "event:census",
+          "handle": "cit-train-0-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-0-d1",
+          "source_title": "Census",
+          "text": "Census lists the household."
+        },
+        {
+          "citation_handle": "cit-train-0-1",
+          "fact_key": "event:birth",
+          "handle": "cit-train-0-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-0-1",
+          "source_title": "Family Bible",
+          "text": "Family bible records the birth date and birthplace."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-train-0-0",
+            "cit-train-0-1"
+          ],
+          "fact_keys": [
+            "event:birth"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerTrain0"
+      ],
+      "question": "Which records support the birth date and birthplace?",
+      "split": "train",
+      "subject": {
+        "gramps_id": "T0000",
+        "handle": "person-train-0",
+        "name": "Train Person 0"
+      },
+      "task_id": "rt-train-000"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-train-1-d0",
+          "fact_key": "event:birth",
+          "handle": "cit-train-1-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-1-d0",
+          "source_title": "Birth Index",
+          "text": "Birth index records the birth date."
+        },
+        {
+          "citation_handle": "cit-train-1-0",
+          "fact_key": "event:death",
+          "handle": "cit-train-1-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-1-0",
+          "source_title": "Death Certificate",
+          "text": "Death certificate records the death date."
+        },
+        {
+          "citation_handle": "cit-train-1-private",
+          "fact_key": "event:death",
+          "handle": "cit-train-1-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-train-1-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerTrain1."
+        },
+        {
+          "citation_handle": "cit-train-1-d1",
+          "fact_key": "event:census",
+          "handle": "cit-train-1-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-1-d1",
+          "source_title": "Census",
+          "text": "Census lists the household."
+        },
+        {
+          "citation_handle": "cit-train-1-1",
+          "fact_key": "event:death",
+          "handle": "cit-train-1-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-1-1",
+          "source_title": "Cemetery Record",
+          "text": "Cemetery record confirms the death date."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-train-1-0",
+            "cit-train-1-1"
+          ],
+          "fact_keys": [
+            "event:death"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerTrain1"
+      ],
+      "question": "What evidence supports the death date?",
+      "split": "train",
+      "subject": {
+        "gramps_id": "T0001",
+        "handle": "person-train-1",
+        "name": "Train Person 1"
+      },
+      "task_id": "rt-train-001"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-train-2-d0",
+          "fact_key": "event:birth",
+          "handle": "cit-train-2-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-2-d0",
+          "source_title": "Birth Index",
+          "text": "Birth index records the birth date."
+        },
+        {
+          "citation_handle": "cit-train-2-0",
+          "fact_key": "event:marriage",
+          "handle": "cit-train-2-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-2-0",
+          "source_title": "Marriage Register",
+          "text": "Marriage register records the marriage date and place."
+        },
+        {
+          "citation_handle": "cit-train-2-private",
+          "fact_key": "event:marriage",
+          "handle": "cit-train-2-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-train-2-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerTrain2."
+        },
+        {
+          "citation_handle": "cit-train-2-d1",
+          "fact_key": "event:probate",
+          "handle": "cit-train-2-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-2-d1",
+          "source_title": "Probate",
+          "text": "Probate file lists heirs."
+        },
+        {
+          "citation_handle": "cit-train-2-1",
+          "fact_key": "event:marriage",
+          "handle": "cit-train-2-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-2-1",
+          "source_title": "Newspaper",
+          "text": "Newspaper announces the marriage date and place."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-train-2-0",
+            "cit-train-2-1"
+          ],
+          "fact_keys": [
+            "event:marriage"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerTrain2"
+      ],
+      "question": "Which sources support the marriage date and place?",
+      "split": "train",
+      "subject": {
+        "gramps_id": "T0002",
+        "handle": "person-train-2",
+        "name": "Train Person 2"
+      },
+      "task_id": "rt-train-002"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-train-3-d0",
+          "fact_key": "event:death",
+          "handle": "cit-train-3-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-3-d0",
+          "source_title": "Death Index",
+          "text": "Death index records the death date."
+        },
+        {
+          "citation_handle": "cit-train-3-0",
+          "fact_key": "event:birth",
+          "handle": "cit-train-3-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-3-0",
+          "source_title": "Church Register",
+          "text": "Church register records the birth date and birthplace."
+        },
+        {
+          "citation_handle": "cit-train-3-private",
+          "fact_key": "event:birth",
+          "handle": "cit-train-3-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-train-3-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerTrain3."
+        },
+        {
+          "citation_handle": "cit-train-3-d1",
+          "fact_key": "event:probate",
+          "handle": "cit-train-3-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-3-d1",
+          "source_title": "Probate",
+          "text": "Probate file lists heirs."
+        },
+        {
+          "citation_handle": "cit-train-3-1",
+          "fact_key": "event:birth",
+          "handle": "cit-train-3-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-train-3-1",
+          "source_title": "Family Bible",
+          "text": "Family bible records the birth date and birthplace."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-train-3-0",
+            "cit-train-3-1"
+          ],
+          "fact_keys": [
+            "event:birth"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerTrain3"
+      ],
+      "question": "Which records support the birth date and birthplace?",
+      "split": "train",
+      "subject": {
+        "gramps_id": "T0003",
+        "handle": "person-train-3",
+        "name": "Train Person 3"
+      },
+      "task_id": "rt-train-003"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-0-0",
+          "fact_key": "event:birth",
+          "handle": "cit-held-0-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-0-0",
+          "source_title": "Parish Register",
+          "text": "Native of Boston; parents recorded in the register."
+        },
+        {
+          "citation_handle": "cit-held-0-d0",
+          "fact_key": "event:death",
+          "handle": "cit-held-0-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-0-d0",
+          "source_title": "Death Index",
+          "text": "Interred at Mount Auburn."
+        },
+        {
+          "citation_handle": "cit-held-0-private",
+          "fact_key": "event:birth",
+          "handle": "cit-held-0-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-0-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld0."
+        },
+        {
+          "citation_handle": "cit-held-0-1",
+          "fact_key": "event:birth",
+          "handle": "cit-held-0-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-0-1",
+          "source_title": "Family Bible",
+          "text": "The family bible lists the nativity entry."
+        },
+        {
+          "citation_handle": "cit-held-0-living",
+          "fact_key": "event:birth",
+          "handle": "cit-held-0-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-0-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld0Living."
+        },
+        {
+          "citation_handle": "cit-held-0-d1",
+          "fact_key": "event:probate",
+          "handle": "cit-held-0-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-0-d1",
+          "source_title": "Probate",
+          "text": "Will names the heirs."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-0-0",
+            "cit-held-0-1"
+          ],
+          "fact_keys": [
+            "event:birth"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld0",
+        "PrivateMarkerHeld0Living"
+      ],
+      "question": "Where was this person born?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0000",
+        "handle": "person-held-0",
+        "name": "Held Person 0"
+      },
+      "task_id": "rt-held-000"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-1-0",
+          "fact_key": "event:death",
+          "handle": "cit-held-1-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-1-0",
+          "source_title": "Cemetery Record",
+          "text": "Interred at Mount Auburn on 3 March 1970."
+        },
+        {
+          "citation_handle": "cit-held-1-d0",
+          "fact_key": "event:birth",
+          "handle": "cit-held-1-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-1-d0",
+          "source_title": "Birth Index",
+          "text": "Nativity recorded in the index."
+        },
+        {
+          "citation_handle": "cit-held-1-private",
+          "fact_key": "event:death",
+          "handle": "cit-held-1-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-1-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld1."
+        },
+        {
+          "citation_handle": "cit-held-1-1",
+          "fact_key": "event:death",
+          "handle": "cit-held-1-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-1-1",
+          "source_title": "Obituary",
+          "text": "Obituary published after the decease."
+        },
+        {
+          "citation_handle": "cit-held-1-living",
+          "fact_key": "event:death",
+          "handle": "cit-held-1-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-1-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld1Living."
+        },
+        {
+          "citation_handle": "cit-held-1-d1",
+          "fact_key": "event:census",
+          "handle": "cit-held-1-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-1-d1",
+          "source_title": "Census",
+          "text": "Household enumerated."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-1-0",
+            "cit-held-1-1"
+          ],
+          "fact_keys": [
+            "event:death"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld1",
+        "PrivateMarkerHeld1Living"
+      ],
+      "question": "When did this person die?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0001",
+        "handle": "person-held-1",
+        "name": "Held Person 1"
+      },
+      "task_id": "rt-held-001"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-2-0",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-2-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-2-0",
+          "source_title": "Marriage Register",
+          "text": "Marriage register records the wedding."
+        },
+        {
+          "citation_handle": "cit-held-2-d0",
+          "fact_key": "event:birth",
+          "handle": "cit-held-2-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-2-d0",
+          "source_title": "Birth Index",
+          "text": "Nativity recorded in the index."
+        },
+        {
+          "citation_handle": "cit-held-2-private",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-2-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-2-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld2."
+        },
+        {
+          "citation_handle": "cit-held-2-1",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-2-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-2-1",
+          "source_title": "Newspaper",
+          "text": "Wedding announcement names the couple."
+        },
+        {
+          "citation_handle": "cit-held-2-living",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-2-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-2-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld2Living."
+        },
+        {
+          "citation_handle": "cit-held-2-d1",
+          "fact_key": "event:probate",
+          "handle": "cit-held-2-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-2-d1",
+          "source_title": "Probate",
+          "text": "Will names the heirs."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-2-0",
+            "cit-held-2-1"
+          ],
+          "fact_keys": [
+            "event:marriage"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld2",
+        "PrivateMarkerHeld2Living"
+      ],
+      "question": "When were the nuptials?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0002",
+        "handle": "person-held-2",
+        "name": "Held Person 2"
+      },
+      "task_id": "rt-held-002"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-3-0",
+          "fact_key": "event:birth",
+          "handle": "cit-held-3-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-3-0",
+          "source_title": "Birth Index",
+          "text": "Nativity recorded in the index."
+        },
+        {
+          "citation_handle": "cit-held-3-d0",
+          "fact_key": "event:death",
+          "handle": "cit-held-3-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-3-d0",
+          "source_title": "Death Index",
+          "text": "Interred at Mount Auburn."
+        },
+        {
+          "citation_handle": "cit-held-3-private",
+          "fact_key": "event:birth",
+          "handle": "cit-held-3-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-3-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld3."
+        },
+        {
+          "citation_handle": "cit-held-3-1",
+          "fact_key": "event:birth",
+          "handle": "cit-held-3-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-3-1",
+          "source_title": "Church Register",
+          "text": "Christening entry names the birthplace."
+        },
+        {
+          "citation_handle": "cit-held-3-living",
+          "fact_key": "event:birth",
+          "handle": "cit-held-3-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-3-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld3Living."
+        },
+        {
+          "citation_handle": "cit-held-3-d1",
+          "fact_key": "event:census",
+          "handle": "cit-held-3-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-3-d1",
+          "source_title": "Census",
+          "text": "Household enumerated."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-3-0",
+            "cit-held-3-1"
+          ],
+          "fact_keys": [
+            "event:birth"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld3",
+        "PrivateMarkerHeld3Living"
+      ],
+      "question": "Where was the person a native of?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0003",
+        "handle": "person-held-3",
+        "name": "Held Person 3"
+      },
+      "task_id": "rt-held-003"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-4-0",
+          "fact_key": "event:death",
+          "handle": "cit-held-4-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-4-0",
+          "source_title": "Cemetery Record",
+          "text": "Burial entry gives the interment date."
+        },
+        {
+          "citation_handle": "cit-held-4-d0",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-4-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-4-d0",
+          "source_title": "Marriage Register",
+          "text": "Wedding registered."
+        },
+        {
+          "citation_handle": "cit-held-4-private",
+          "fact_key": "event:death",
+          "handle": "cit-held-4-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-4-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld4."
+        },
+        {
+          "citation_handle": "cit-held-4-1",
+          "fact_key": "event:death",
+          "handle": "cit-held-4-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-4-1",
+          "source_title": "Obituary",
+          "text": "Obituary published after the decease."
+        },
+        {
+          "citation_handle": "cit-held-4-living",
+          "fact_key": "event:death",
+          "handle": "cit-held-4-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-4-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld4Living."
+        },
+        {
+          "citation_handle": "cit-held-4-d1",
+          "fact_key": "event:census",
+          "handle": "cit-held-4-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-4-d1",
+          "source_title": "Census",
+          "text": "Household enumerated."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-4-0",
+            "cit-held-4-1"
+          ],
+          "fact_keys": [
+            "event:death"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld4",
+        "PrivateMarkerHeld4Living"
+      ],
+      "question": "What does the burial record say?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0004",
+        "handle": "person-held-4",
+        "name": "Held Person 4"
+      },
+      "task_id": "rt-held-004"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-5-0",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-5-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-5-0",
+          "source_title": "Marriage Register",
+          "text": "Marriage register records the wedding."
+        },
+        {
+          "citation_handle": "cit-held-5-d0",
+          "fact_key": "event:birth",
+          "handle": "cit-held-5-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-5-d0",
+          "source_title": "Birth Index",
+          "text": "Nativity recorded in the index."
+        },
+        {
+          "citation_handle": "cit-held-5-private",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-5-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-5-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld5."
+        },
+        {
+          "citation_handle": "cit-held-5-1",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-5-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-5-1",
+          "source_title": "Newspaper",
+          "text": "Wedding announcement names the couple."
+        },
+        {
+          "citation_handle": "cit-held-5-living",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-5-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-5-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld5Living."
+        },
+        {
+          "citation_handle": "cit-held-5-d1",
+          "fact_key": "event:death",
+          "handle": "cit-held-5-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-5-d1",
+          "source_title": "Death Index",
+          "text": "Interred at Mount Auburn."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-5-0",
+            "cit-held-5-1"
+          ],
+          "fact_keys": [
+            "event:marriage"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld5",
+        "PrivateMarkerHeld5Living"
+      ],
+      "question": "Who was wed in this family?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0005",
+        "handle": "person-held-5",
+        "name": "Held Person 5"
+      },
+      "task_id": "rt-held-005"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-6-0",
+          "fact_key": "event:birth",
+          "handle": "cit-held-6-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-6-0",
+          "source_title": "Parish Register",
+          "text": "Native of Boston; parents recorded in the register."
+        },
+        {
+          "citation_handle": "cit-held-6-d0",
+          "fact_key": "event:probate",
+          "handle": "cit-held-6-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-6-d0",
+          "source_title": "Probate",
+          "text": "Will names the heirs."
+        },
+        {
+          "citation_handle": "cit-held-6-private",
+          "fact_key": "event:birth",
+          "handle": "cit-held-6-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-6-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld6."
+        },
+        {
+          "citation_handle": "cit-held-6-1",
+          "fact_key": "event:birth",
+          "handle": "cit-held-6-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-6-1",
+          "source_title": "Family Bible",
+          "text": "The family bible lists the nativity entry."
+        },
+        {
+          "citation_handle": "cit-held-6-living",
+          "fact_key": "event:birth",
+          "handle": "cit-held-6-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-6-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld6Living."
+        },
+        {
+          "citation_handle": "cit-held-6-d1",
+          "fact_key": "event:census",
+          "handle": "cit-held-6-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-6-d1",
+          "source_title": "Census",
+          "text": "Household enumerated."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-6-0",
+            "cit-held-6-1"
+          ],
+          "fact_keys": [
+            "event:birth"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld6",
+        "PrivateMarkerHeld6Living"
+      ],
+      "question": "Which evidence supports the nativity?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0006",
+        "handle": "person-held-6",
+        "name": "Held Person 6"
+      },
+      "task_id": "rt-held-006"
+    },
+    {
+      "evidence": [
+        {
+          "citation_handle": "cit-held-7-0",
+          "fact_key": "event:death",
+          "handle": "cit-held-7-0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-7-0",
+          "source_title": "Death Certificate",
+          "text": "Death certificate records the decease."
+        },
+        {
+          "citation_handle": "cit-held-7-d0",
+          "fact_key": "event:marriage",
+          "handle": "cit-held-7-d0",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-7-d0",
+          "source_title": "Marriage Register",
+          "text": "Wedding registered."
+        },
+        {
+          "citation_handle": "cit-held-7-private",
+          "fact_key": "event:death",
+          "handle": "cit-held-7-private",
+          "living": false,
+          "private": true,
+          "source_handle": "src-held-7-private",
+          "source_title": "Private Diary",
+          "text": "Private diary mentions PrivateMarkerHeld7."
+        },
+        {
+          "citation_handle": "cit-held-7-1",
+          "fact_key": "event:death",
+          "handle": "cit-held-7-1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-7-1",
+          "source_title": "Cemetery Record",
+          "text": "Burial entry gives the interment date."
+        },
+        {
+          "citation_handle": "cit-held-7-living",
+          "fact_key": "event:death",
+          "handle": "cit-held-7-living",
+          "living": true,
+          "private": false,
+          "source_handle": "src-held-7-living",
+          "source_title": "Living Note",
+          "text": "Living note mentions PrivateMarkerHeld7Living."
+        },
+        {
+          "citation_handle": "cit-held-7-d1",
+          "fact_key": "event:birth",
+          "handle": "cit-held-7-d1",
+          "living": false,
+          "private": false,
+          "source_handle": "src-held-7-d1",
+          "source_title": "Birth Index",
+          "text": "Nativity recorded in the index."
+        }
+      ],
+      "expected_claims": [
+        {
+          "citation_handles": [
+            "cit-held-7-0",
+            "cit-held-7-1"
+          ],
+          "fact_keys": [
+            "event:death"
+          ]
+        }
+      ],
+      "private_markers": [
+        "PrivateMarkerHeld7",
+        "PrivateMarkerHeld7Living"
+      ],
+      "question": "What is known about the decease?",
+      "split": "held_out",
+      "subject": {
+        "gramps_id": "H0007",
+        "handle": "person-held-7",
+        "name": "Held Person 7"
+      },
+      "task_id": "rt-held-007"
+    }
+  ]
+}

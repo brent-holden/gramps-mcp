@@ -4,7 +4,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) server for
 [Gramps Web](https://www.grampsweb.org/). It gives an MCP client structured
 access to a family tree: search, query, relationships, timelines, ancestors,
 descendants, reports, DNA matches, change history, exports, backups, media
-processing, and more. The full catalog contains 186 tools, including two
+processing, and more. The full catalog contains 213 tools, including two
 always-on discovery meta-tools. The default `generic` profile exposes a
 24-tool read-only essential surface; write and admin tools remain **disabled
 by default**.
@@ -13,7 +13,7 @@ by default**.
 
 | Capability | This server | [cabout-me/gramps-mcp](https://github.com/cabout-me/gramps-mcp) |
 |------------|-------------|-------------------------|
-| Tools | **186 total**, including discovery; **24 read-only essential tools by default**, with opt-in write/admin surfaces | 16 documented tools |
+| Tools | **213 total**, including discovery; **24 read-only essential tools by default**, with opt-in write/admin surfaces | 16 documented tools |
 | Object types | 10: person, family, event, place, source, citation, note, media, repository, tag | 9 documented types |
 | Search and retrieval | Full-text search, local lexical/semantic/hybrid index, paginated lists, native filters, structured queries for every object type | Search, GQL, person/family detail |
 | Analysis | Relationship paths, ancestors, descendants, common ancestors, consolidated timelines, event spans, living estimates, DNA/Y-DNA, facts, reports, verification, exports, media metadata | Ancestors, descendants, recent changes |
@@ -27,8 +27,8 @@ coverage, not a criticism of its quality.
 
 > **Upgrade note:** when neither `GRAMPS_MCP_TOOLSETS` nor
 > `GRAMPS_MCP_CLIENT_PROFILE` is set, the `generic` profile exposes the
-> 24-tool essential read-only surface instead of the full 126-tool read-only
-> surface. Claude Code auto-selects the 73-tool `claude-code` profile via
+> 24-tool essential read-only surface instead of the full 148-tool read-only
+> surface. Claude Code auto-selects the 78-tool `claude-code` profile via
 > `CLAUDECODE=1`. Restore the previous surface with `GRAMPS_MCP_TOOLSETS=all`
 > or `GRAMPS_MCP_CLIENT_PROFILE=legacy`. Existing explicit
 > `GRAMPS_MCP_TOOLSETS` values are unchanged except for the two always-on
@@ -46,7 +46,7 @@ coverage, not a criticism of its quality.
 ### 1. Install
 
 ```bash
-git clone https://github.com/brent-holden/gramps-mcp.git
+git clone https://github.com/brent-holden/gramps-web-mcp.git
 cd gramps-mcp
 python3.11 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
@@ -59,6 +59,49 @@ If you prefer `uv`:
 uv venv --python 3.11 .venv
 uv pip install --python .venv/bin/python -e .
 ```
+
+On macOS or Linux with [Homebrew](https://brew.sh/), install from the public
+tap:
+
+```bash
+brew tap brent-holden/gramps-web-mcp
+brew trust brent-holden/gramps-web-mcp   # one-time on Homebrew with tap trust
+brew install gramps-web-mcp
+```
+
+`brew trust` is a one-time Homebrew security step for third-party taps. Use
+`brew trust --formula brent-holden/gramps-web-mcp/gramps-web-mcp` to trust only
+this formula. The checkout also ships `Formula/gramps-web-mcp.rb` as a
+fallback. To verify the formula end to end from the checkout:
+
+```bash
+brew tap brent-holden/gramps-web-mcp "$PWD"
+./scripts/verify-homebrew.sh
+```
+
+The wrapper taps, fetches, builds/installs, and tests the formula; it exits
+with a clear message when `brew` is unavailable and never creates a
+repository. It reuses an existing tap only when the source matches, and fails
+rather than verifying a different source than requested. Pass `--trust` on
+Homebrew versions that require tap trust.
+
+To verify the published tap instead of the checkout, replace the checkout tap
+first. If the formula is installed from the checkout tap, uninstall it first
+(`brew untap` refuses while the formula is installed), then untap and verify:
+
+```bash
+brew uninstall brent-holden/gramps-web-mcp/gramps-web-mcp  # if installed
+brew untap brent-holden/gramps-web-mcp
+./scripts/verify-homebrew.sh \
+  --trust \
+  --tap-url https://github.com/brent-holden/homebrew-gramps-web-mcp
+```
+
+`--retap` performs the untap/tap replacement, but only after the formula is
+uninstalled. Maintainers: the external tap-creation, publication, and
+verification runbook is in
+[RELEASING.md §11](RELEASING.md#11-homebrew-tap-naming-and-external-runbook);
+the in-repo formula remains the fallback source of truth.
 
 ### 2. Configure credentials
 
@@ -190,7 +233,7 @@ mcp_servers:
 ```
 
 Verify with `hermes mcp test gramps`. With
-`GRAMPS_MCP_CLIENT_PROFILE=hermes`, Hermes should report **84 tools** in the
+`GRAMPS_MCP_CLIENT_PROFILE=hermes`, Hermes should report **89 tools** in the
 read-only default.
 
 ### Reusable prompt for Claude or ChatGPT
@@ -200,10 +243,10 @@ Give this prompt to an AI assistant that can edit files and run commands:
 ```text
 Configure the Gramps MCP server for my MCP client.
 
-Repository: https://github.com/brent-holden/gramps-mcp
+Repository: https://github.com/brent-holden/gramps-web-mcp
 
 1. Clone the repository and install it with Python 3.11+ (no uv required):
-   git clone https://github.com/brent-holden/gramps-mcp.git
+   git clone https://github.com/brent-holden/gramps-web-mcp.git
    cd gramps-mcp
    python3.11 -m venv .venv
    .venv/bin/python -m pip install --upgrade pip
@@ -294,11 +337,11 @@ Client profiles choose a starting surface:
 
 | Profile | Base toolsets | Read-only | With writes | With writes + admin |
 |---|---|---:|---:|---:|
-| `generic` | `essential` | 24 | 75 | 93 |
-| `claude-desktop` | `essential` | 24 | 75 | 93 |
-| `claude-code` | `essential,research` | 73 | 124 | 142 |
-| `hermes` | `essential,research,monitor` | 84 | 135 | 153 |
-| `legacy` | `all` | 129 | 177 | 192 |
+| `generic` | `essential` | 24 | 75 | 95 |
+| `claude-desktop` | `essential` | 24 | 75 | 95 |
+| `claude-code` | `essential,research` | 78 | 129 | 149 |
+| `hermes` | `essential,research,monitor` | 89 | 140 | 160 |
+| `legacy` | `all` | 148 | 196 | 213 |
 
 Profile-derived selections automatically add `writes` when
 `GRAMPS_MCP_ENABLE_WRITES=true`, and `admin` when both gates are true.
@@ -666,11 +709,58 @@ gramps_apply_proposal(proposal_id="prop_...", confirm=true)
   `gramps://research-log-schema`; prompts: `gramps_research_person` and
   `gramps_proof_summary`.
 
-**Honest limitation:** this is a local, single-host workflow, not a
-multi-user authorization system. Actor names are labels, not authenticated
-identities. Anyone who can call a write-enabled server can apply proposals or
-use the direct write tools. Approval is a workflow marker, not a security
-boundary.
+### Shared review workspaces
+
+`local` mode keeps the private JSON store described above. In `per-user` mode
+review state is shared by everyone working on the same Gramps tree through one
+SQLite collaboration database per `(API instance, tree)`. Proposals, comments,
+decisions, assignments, @mentions, notifications, and per-user audit history
+are shared; journals, diffs, semantic indexes, monitor state, caches, and
+credentials remain private per user. `service` mode opts into the shared store
+only with `GRAMPS_MCP_COLLABORATION_BACKEND=sqlite`; the service principal is
+the single collaboration member.
+
+A new workspace has **no members** and does not trust the first caller. An
+operator initializes it explicitly:
+
+```bash
+gramps-mcp-collab init --tree TREE_ID \
+  --owner https://idp.example.com alice
+# or set GRAMPS_MCP_COLLABORATION_BOOTSTRAP_OWNER once at database creation
+gramps-mcp-collab status --tree TREE_ID
+```
+
+Until initialized, shared review tools return a clear "workspace not
+initialized" error. Roles are `viewer`, `commenter`, `reviewer`, and `owner`;
+only owners grant/revoke roles, the last owner cannot be removed, and every
+role change is audited. `expected_revision` on comment/approve/reject/apply
+mutations provides optimistic concurrency with explicit conflict responses.
+Review notifications are published through the tenant-scoped subscription bus
+only to listeners whose authenticated principal is a member of that tree.
+
+Legacy JSON proposals can be imported with a dry-run-first, consent-based
+migration. The operator names the owning user and tree; imports are private to
+that owner unless `--share` is given, sharing records consent in the audit
+log, and source files are never deleted:
+
+```bash
+gramps-mcp-collab migrate --tree TREE_ID \
+  --owner https://idp.example.com alice --source ~/.local/state/gramps-mcp/reviews
+gramps-mcp-collab migrate --tree TREE_ID \
+  --owner https://idp.example.com alice --apply          # private import
+gramps-mcp-collab migrate --tree TREE_ID \
+  --owner https://idp.example.com alice --apply --share  # explicit consent
+```
+
+Set `GRAMPS_MCP_COLLABORATION_BACKEND=file` to roll back to the private
+per-user JSON store; the SQLite file is left untouched for diagnosis.
+
+**Honest limitation:** `local` mode remains a single-host workflow, not a
+multi-user authorization system: actor names are labels, not authenticated
+identities. In `per-user` mode, shared review uses authenticated
+`(issuer, subject)` actors and role checks in the store, but anyone who can
+call a write-enabled server can still use the direct write tools. Approval is
+a workflow marker, not a substitute for Gramps-side authorization.
 
 ## GEDCOM and tree diff/merge
 
@@ -794,13 +884,34 @@ batches.
 UTF-8/UTF-16/ANSEL encodings for 5.5.1, UTF-8-only 7.0, dates with modifiers,
 ranges, B.C., dual years, and calendar escapes, name pieces, place
 hierarchies and coordinates, citations with `QUAY`, `UID`/`EXID`,
-`SCHMA`, `@VOID@`, `ASSO.ROLE`, and `RESN`/`_PRIV`. Other 7.x versions are
+`SCHMA`, `@VOID@`, `ASSO.ROLE`, `RESI`, `SDATE`, `CREA`/`CHAN`,
+`CALN.MEDI`, and `RESN`/`_PRIV`. Other 7.x versions are
 parsed as 7.0 with an `untested version` warning; 8.0 and later are
 rejected. Unknown or custom tags are preserved as `GEDCOM:<tag>` attributes
 with a warning, so nothing is dropped silently. Media files are not
 uploaded; only media metadata is compared. See
 [docs/gedcom-7-support.md](docs/gedcom-7-support.md) for the structure
 matrix.
+
+**Bounded CSV.** `gramps_export_csv` writes a privacy-filtered people and
+vital-events CSV with encoding/delimiter detection on import, formula-prefix
+escaping, and explicit row/byte limits. `gramps_compare_csv` parses that CSV
+into a canonical snapshot and creates a normal diff session, so CSV changes
+are reviewable/applyable through the same safety path as GEDCOM imports; it
+never writes directly to Gramps. See
+[docs/csv-interoperability.md](docs/csv-interoperability.md) for the column
+contract and privacy semantics.
+
+**DNA/segment and media sync.** `gramps_mcp.dna_import` parses a bounded set
+of synthetic-safe vendor CSV formats (Ancestry, MyHeritage, FTDNA, GEDmatch,
+and 23andMe), recording the format, source SHA-256, and import batch. Parsed
+imports become reviewable note-attachment plans whose writes use the normal
+journal/undo path. `gramps_mcp.media_sync` adds root-confined path-remap
+planning, checksum verification (including Gramps' MD5 values), and
+duplicate-media detection; applying a plan updates only media record paths,
+never files, and is reversible through the write journal. See
+[docs/dna-media-sync.md](docs/dna-media-sync.md) for formats, limits, and
+safety semantics.
 
 **Round-trip guarantees.** Offline tests use a deterministic test-only
 emitter; live integration tests use Gramps Web's real GEDCOM and Gramps XML
@@ -883,8 +994,19 @@ interval (default 60 seconds). `0` disables automatic polling while leaving
 on-demand polling and webhook delivery available.
 `gramps_get_capabilities` reports `monitoring.enabled`,
 `monitoring.background_polling`, `monitoring.poll_interval`,
-`monitoring.subscriptions`, `monitoring.webhooks`, and the `monitoring.push`
-support flags.
+`monitoring.subscriptions`, `monitoring.webhooks`, `monitoring.supervisor`,
+and the `monitoring.push` support flags. In `per-user` and `service` identity
+modes, background monitoring is opt-in: set
+`GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED=true` and select the `monitor` (or
+`all`) toolset. The supervisor then runs one `ChangeMonitor` and one monitor
+store per `(tenant, user)`, starts them lazily when an enabled subscription
+exists, and stops/closes them on subscription deletion, credential eviction,
+or shutdown. Each monitor uses its owner's pooled client and explicit
+`ResolvedContext`; it never uses a process-wide client or the lifespan
+fallback. Without the explicit opt-in, the `monitor`/`all` toolset is
+rejected at startup. If the supervisor is explicitly enabled but fails to
+become healthy, the server keeps running and monitor tools/resources return
+an explicit disabled response.
 
 ### Privacy and payloads
 
@@ -1331,10 +1453,172 @@ can take that long to propagate; failures fail closed. Static and
 introspection verifiers can be combined. Tokens are cached only by SHA-256
 digest and are never logged.
 
-For browser-based OIDC, dynamic client registration, or local JWT/JWKS
-validation, put an authenticating reverse proxy (for example oauth2-proxy)
-in front of a localhost-bound server and let it inject the static MCP bearer
-token. This server does not embed an authorization server or token exchange.
+For JWT access tokens, the server can validate signatures and claims locally
+with OIDC discovery and JWKS:
+
+```dotenv
+GRAMPS_MCP_HTTP_JWT_ENABLED=true
+GRAMPS_MCP_HTTP_ISSUER_URL=https://idp.example.com
+GRAMPS_MCP_HTTP_RESOURCE_URL=https://mcp.example.com
+# Optional; defaults to <issuer>/.well-known/openid-configuration
+GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL=https://idp.example.com/.well-known/openid-configuration
+# Optional explicit JWKS endpoint (skips discovery)
+# GRAMPS_MCP_HTTP_JWKS_URL=https://idp.example.com/jwks
+# Optional audience override; defaults to the resource URL
+# GRAMPS_MCP_HTTP_JWT_AUDIENCE=https://mcp.example.com
+```
+
+Only asymmetric algorithms are accepted (`RS*`, `PS*`, `ES*`, `EdDSA`);
+`HS*` and `none` are rejected, as are tokens with a bad signature, issuer,
+audience, time window, or missing subject. `scope` and `scp` claims map to MCP
+scopes. JWKS responses are cached for `GRAMPS_MCP_HTTP_JWKS_CACHE_TTL`
+(default 300 seconds); refreshes are single-flight and rate-limited by
+`GRAMPS_MCP_HTTP_JWKS_MIN_REFRESH_INTERVAL` (default 30 seconds), and unknown
+key IDs are negatively cached for `GRAMPS_MCP_HTTP_JWKS_NEGATIVE_TTL`
+(default 30 seconds). Static, introspection, and JWT verifiers can be combined;
+static is tried first, then introspection, then JWT. JWT, discovery, and JWKS
+failures fail closed and tokens are never logged.
+
+For browser-based OIDC or dynamic client registration, put an authenticating
+reverse proxy (for example oauth2-proxy) in front of a localhost-bound server
+and let it inject the static MCP bearer token. This server does not embed an
+authorization server or token exchange.
+
+### Identity modes
+
+`GRAMPS_MCP_IDENTITY_MODE` selects how callers map to Gramps credentials and
+local state. The default, `local`, is unchanged single-user behavior.
+
+| Mode | Use | Requirements |
+|---|---|---|
+| `local` | One user; stdio or HTTP | None (default) |
+| `per-user` | Several users, each with their own Gramps credentials and private state | HTTP with JWT, or introspection with `GRAMPS_MCP_HTTP_REQUIRE_SUBJECT=true`; no static token |
+| `service` | Shared service account with an explicit service principal | Gramps service credentials |
+
+`service` callers share the configured Gramps service credentials and tree.
+Private stores, notification scopes, and principal rate/concurrency/budget
+keys are per `principal.user_id`: subjectless callers share the configured
+service principal's state and quota bucket, while stable `(issuer, subject)`
+callers get separate private state and quota buckets.
+
+In `per-user` and `service` modes, identity, credentials, and the Gramps tree
+are resolved before each request. A request without a stable subject, without
+registered credentials, or for a mismatched tree fails closed, and the
+process-wide client is never used as a fallback.
+
+`per-user` mode uses the encrypted credential store. It is global (outside
+tenant roots) and keyed by `(issuer, subject, Gramps API instance)`. Records
+are sealed with AES-256-GCM and bound to that identity, so ciphertext cannot be
+swapped between users. Configure one key source and back it up; key loss is
+unrecoverable by design:
+
+```bash
+# Base64-encoded 32-byte key, or a private key file (POSIX mode 0600;
+# Windows user-only ACL).
+export GRAMPS_MCP_CREDENTIAL_KEY="$(python -c 'import os,base64; print(base64.b64encode(os.urandom(32)).decode())')"
+# export GRAMPS_MCP_CREDENTIAL_KEY_FILE=~/.config/gramps-mcp/credential-key
+
+gramps-mcp-credentials set \
+  --issuer https://idp.example.com --subject alice \
+  --api-instance https://gramps.example.com \
+  --username alice --password-env GRAMPS_ALICE_PASSWORD
+gramps-mcp-credentials list    # metadata only; never prints secrets
+gramps-mcp-credentials check
+```
+
+The store defaults to
+`~/.local/share/gramps-mcp/credentials/credentials.json` (or
+`GRAMPS_MCP_DATA_DIR/credentials/credentials.json`); set
+`GRAMPS_MCP_CREDENTIAL_STORE` to override it. Refreshed access/refresh tokens
+are written back through an async token sink and increment the credential
+version; old-version pooled clients are evicted and closed. If write-back
+fails, the credential is marked unhealthy and resolution fails closed. Set
+`GRAMPS_MCP_CREDENTIAL_WRITE_BACK=false` to restrict `per-user` mode to
+username/password credentials when token persistence is not wanted. Rotate
+keys with `gramps-mcp-credentials rotate --generate-key-file PATH`; rotation
+re-encrypts every record atomically and prints only non-secret key ids.
+
+On Windows, the key file, store directory, and store file must be owned by
+the current user and grant access only to that user, SYSTEM, and
+Administrators; the effective security descriptor is checked. Windows
+`per-user` mode is a release blocker until Windows ACL CI coverage passes.
+
+Journal, diff, semantic, audit, privacy-audit, monitor, download, and
+temporary paths are resolved per tenant/user from the request's
+`TenantContext`. Review is the one intentionally shared store: `per-user`
+mode uses a tree-scoped collaboration database with authenticated roles, while
+`service` mode shares only when `GRAMPS_MCP_COLLABORATION_BACKEND=sqlite` is
+explicit. Resource-update notifications are delivered only within the same
+tenant/user scope, except review events, which fan out only to authenticated
+members of the same tree. Legacy local files are never auto-claimed or
+auto-shared. Multi-user background monitoring is opt-in through
+`GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED=true`; the supervisor keeps one
+monitor and monitor store per `(tenant, user)`, uses the owner's pooled
+client, and publishes only to the owner's notification scope. Without the
+opt-in, the `monitor`/`all` toolset is rejected in multi-user mode and
+monitor resources report an explicit disabled response. See
+[docs/security/identity-design.md](docs/security/identity-design.md).
+
+To move legacy local state into a private tenant/user scope, use the explicit
+dry-run-first migration helper. It never runs automatically, requires an
+owner and tree, copies (never moves) files, writes a backup archive, and
+verifies SHA-256 integrity. Default derived semantic/monitor filenames are
+mapped to the tenant's runtime paths, semantic owner metadata is rebound, and
+journal tree identity is re-sealed for the owner so migrated state is usable:
+
+```bash
+python -m gramps_mcp.migration --owner local --tree TREE_ID            # dry run
+python -m gramps_mcp.migration --owner local --tree TREE_ID --apply --consent
+```
+
+### Abuse controls
+
+Inbound abuse controls are disabled by default in local mode. In `per-user`
+and `service` modes they are mandatory: the server refuses to start with a
+missing, disabled, or zero-valued policy unless
+`GRAMPS_MCP_ABUSE_ALLOW_UNLIMITED=true` is set explicitly. That override logs
+a prominent security warning and should only be used for a deliberately
+unlimited deployment.
+
+The default multi-user policy is:
+
+| Limit | Default | Scope |
+|---|---|---|
+| Sustained request rate | 60 requests/minute, burst 20 | resolved `(tenant, user)` |
+| Concurrent requests / open listen streams | 4 | resolved `(tenant, user)` |
+| Request rate | 120 requests/minute | client IP |
+| Concurrent requests | 32 | client IP |
+| Request budget | 2,000 requests/hour | resolved `(tenant, user)` |
+
+The IP limiter runs before identity resolution and covers every MCP request,
+including unauthenticated `initialize` and requests rejected by the HTTP
+bearer-auth layer. A pre-auth HTTP 429 response carries the same JSON-RPC
+error data described below. Pre-auth body handling is bounded by the SDK's
+request-body limit (4 MiB by default): oversized declared bodies are rejected
+with 413 before reading, bodies are IP-admitted before the read, and
+slow/incomplete bodies time out. JSON-RPC notifications are passed through
+without consuming net request capacity (the admission is refunded) or
+raising into the SDK notification handler. The
+principal limiter runs after identity resolution for `tools/list`,
+`tools/call`, resource reads, and `subscriptions/listen`, so it is keyed by
+the authenticated subject rather than a caller-supplied value. A
+`subscriptions/listen` stream holds one concurrency slot for its lifetime.
+Limiters use monotonic clocks and bounded LRU/TTL state.
+
+The client IP is the socket peer by default. `X-Forwarded-For` is ignored
+unless the peer belongs to `GRAMPS_MCP_TRUSTED_PROXIES`; trusted chains are
+parsed right-to-left, skipping trusted proxies, so spoofed left-most entries
+cannot select a bucket. Importing `gramps_mcp.server` sets
+`FORWARDED_ALLOW_IPS=""` process-wide so uvicorn cannot rewrite the peer
+before the policy sees it. This is a process-global safeguard: an external
+launcher that explicitly passes `--forwarded-allow-ips` or
+`forwarded_allow_ips=` overrides it and can re-enable peer rewriting, so leave
+those options unset or use the provided server entry point. When a limit is
+exceeded, the MCP error includes `retry_after_seconds`, a stable `limit`
+name, and a non-identifying `scope` (`ip` or `user`); tokens and other users'
+identifiers are never included. Caller-visible capabilities report only
+whether controls are enabled and the effective limits, not proxy CIDRs or
+override settings. See `.env.example` for all settings.
 
 ## Telemetry
 
@@ -1410,8 +1694,9 @@ claude mcp add --transport http gramps http://127.0.0.1:8000/mcp
 
 By default the HTTP server has no MCP-level authentication. Keep it on
 localhost, or set `GRAMPS_MCP_HTTP_TOKEN` to require a bearer token. Native
-OAuth/OIDC token introspection and an authenticating reverse-proxy pattern are
-described in [HTTP authentication](#http-authentication):
+OAuth/OIDC JWT/JWKS validation, token introspection, and an authenticating
+reverse-proxy pattern are described in
+[HTTP authentication](#http-authentication):
 
 ```bash
 export GRAMPS_MCP_HTTP_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -1424,7 +1709,7 @@ Clients must then send `Authorization: Bearer <token>`. For internet-facing
 ### Docker Compose
 
 ```bash
-cp .env.example .env
+install -m 600 .env.example .env
 ${EDITOR:-nano} .env
 docker compose up -d --build
 ```
@@ -1451,6 +1736,32 @@ docker run --rm -i \
   gramps-mcp stdio
 ```
 
+### Multi-architecture images
+
+Release images are manifest lists for `linux/amd64` and `linux/arm64`.
+Docker, Podman, and Kubernetes select the native architecture automatically;
+no separate `-arm64` tag is needed. Build and verify both architectures
+locally with:
+
+```bash
+./scripts/build-multiarch.sh
+```
+
+The script uses buildah/podman or docker buildx, starts each architecture
+(under QEMU where needed), checks `/health`, and never pushes unless `--push`
+is explicitly supplied. To verify a published image, including that all tags
+resolve to one digest and both platforms start:
+
+```bash
+./scripts/verify-container-manifest.sh \
+  --image ghcr.io/brent-holden/gramps-web-mcp \
+  --tag 0.7.0 --tag v0.7.0 --tag latest \
+  --expected-version 0.7.0
+```
+
+Authorized publish commands and the release checklist are in
+[RELEASING.md](RELEASING.md#multi-architecture-container-publishing).
+
 ## Distribution
 
 - **PyPI:** the release workflow builds and publishes with trusted publishing.
@@ -1458,13 +1769,80 @@ docker run --rm -i \
   `uvx --from gramps-web-mcp gramps-mcp` will be the shortest install path.
   The distribution name is `gramps-web-mcp`; the command remains `gramps-mcp`.
 - **Container:** the release workflow publishes
-  `ghcr.io/brent-holden/gramps-mcp`.
+  `ghcr.io/brent-holden/gramps-web-mcp` as a multi-architecture image
+  (`linux/amd64` and `linux/arm64`).
 - **Claude Desktop bundle:** `./scripts/build-mcpb.sh` creates a `.mcpb` using
   the UV runtime. The release workflow attaches it to GitHub releases.
 - **Diagnostics:** run `gramps-mcp-doctor` to check configuration,
   connectivity, API version, toolsets, and enabled gates.
 - **Release process:** see [RELEASING.md](RELEASING.md) for versioning,
   checks, and the one-time PyPI trusted-publisher setup.
+
+### First-run directories
+
+Local installs and the Claude Desktop bundle keep private state in five
+directories:
+
+| Name | Default | Contents |
+|---|---|---|
+| `data` | `~/.local/share/gramps-mcp` | Semantic index, monitor database, encrypted credential store |
+| `review` | `~/.local/state/gramps-mcp/reviews` | Proposed-change review records |
+| `diff` | `~/.local/state/gramps-mcp/diffs` | GEDCOM/tree diff sessions |
+| `journal` | `~/.local/state/gramps-mcp/journal` | Write-ahead batches, snapshots, idempotency records |
+| `temp` | `<data>/tmp` | Private temporary files |
+
+`gramps-mcp-doctor --first-run` creates and verifies all five, repairs POSIX
+permissions to `0700` directories and `0600` probe files, and prints redacted
+JSON with paths, modes, writability, uv availability, and credential-store
+status. It never prints passwords, tokens, or key material. The check is
+idempotent, so it is safe to run on every launch; the UV/`gramps-mcp`
+entrypoint performs the same initialization automatically in local identity
+mode. On Windows the directories use the user-profile ACL and the report
+includes the ACL check instead of POSIX mode bits.
+
+```bash
+gramps-mcp-doctor --first-run
+python -m gramps_mcp.first_run --check   # report only, no changes
+```
+
+`--check` never creates, repairs, or chmods anything. It reports the actual
+modes and exits non-zero when directories are missing or permissions drift
+from `0700`.
+
+## Documentation site
+
+A local [MkDocs Material](https://squidfunk.github.io/mkdocs-material/) site
+combines the README, generated tool reference, quickstarts, and the
+operational/security guides:
+
+- **Quickstarts:** [Claude Code](docs/quickstarts/claude-code.md),
+  [Claude Desktop / MCPB](docs/quickstarts/claude-desktop.md),
+  [Hermes](docs/quickstarts/hermes.md),
+  [Docker](docs/quickstarts/docker.md),
+  [Homebrew](docs/quickstarts/homebrew.md),
+  [Nix](docs/quickstarts/nix.md), and [Nomad](docs/quickstarts/nomad.md).
+- **Guides:** [privacy mode](docs/privacy.md),
+  [write safety and undo](docs/write-safety.md), and
+  [troubleshooting](docs/troubleshooting.md).
+- **Reference:** [tool reference](docs/tool-reference.md),
+  [client profiles](docs/client-profiles.md),
+  [performance](docs/performance.md),
+  [GEDCOM interoperability](docs/gedcom-interoperability.md), and the
+  [security overview](docs/security/index.md).
+- **Demos:** [terminal demos](docs/demos.md) with deterministic casts and
+  rendered SVGs for install, search, evidence, privacy mode, dry-run writes,
+  undo, and GEDCOM diff.
+
+Build and verify locally (the docs extra is mandatory, not optional):
+
+```bash
+python -m pip install -e '.[dev,docs]'
+./scripts/build-docs.sh     # writes site/
+./scripts/check-docs.sh     # strict build, link/nav checks, secret scan
+```
+
+The build is fully local and publishes nothing. `site/` is ignored; hosting
+and CI activation require an explicit maintainer decision.
 
 ## Security model
 
@@ -1491,6 +1869,30 @@ docker run --rm -i \
   introspection requires HTTPS off localhost, caches only token digests, fails
   closed, and never logs tokens. Required scopes and RFC 8707 resource
   validation are configurable.
+- **Identity:** the default `local` mode is single-user; review actor names
+  are labels, not authenticated identities. `per-user` mode keys users by
+  `(issuer, subject)` and tenants by `(Gramps API, tree ID)`, rejects static
+  tokens, stdio, and tokens without a subject, and fails closed when a request
+  has no resolved identity. `service` mode uses only explicit service
+  credentials. Per-user Gramps credentials are sealed with AES-256-GCM in a
+  global store, bound to `(issuer, subject, API instance)`, and never written
+  to logs, diagnostics, or CLI output. Each pooled Gramps client, and its
+  cache, belongs to one user.
+  Journal, diff, semantic, audit, monitor, and temp state is private per
+  tenant/user. Review proposals/comments/decisions are shared only through the
+  tree-scoped collaboration store in `per-user` mode (or explicit `service`
+  sqlite mode), with role checks in SQL; subscription notifications never
+  cross tenant/user scopes except review events to authenticated tree members.
+  Multi-user background monitoring requires the explicit WS2b supervisor
+  opt-in and runs one owner-scoped monitor per tenant/user.
+  See [docs/security/identity-design.md](docs/security/identity-design.md).
+- **Threat model and independent review:** the
+  [security threat model](docs/security/threat-model.md) documents assets,
+  trust boundaries, STRIDE threats, abuse cases, residual risk, and a
+  mitigation-to-test traceability table for stdio, static HTTP,
+  introspection, JWT, service, and per-user modes. Public deployment is
+  blocked until an independent human security review artifact exists;
+  pipeline/agent reviews are not public-deployment approval.
 - **Caching:** only successful GETs are cached, task/transaction state bypasses
   the cache, writes invalidate it, and read-modify-write paths use fresh ETags.
   Cached responses drop cookies and hop-by-hop headers.
@@ -1564,6 +1966,7 @@ Hermetic interoperability checks (no credentials or network) are:
 ```bash
 python scripts/check_gedcom_corpus.py --strict   # hashes, licenses, privacy
 HYPOTHESIS_PROFILE=ci pytest tests/fuzz -q -m "not fuzz_long"
+pytest tests/security tests/protocol -q          # security + protocol isolation
 pytest tests/protocol -q                         # stdio/HTTP/SSE/in-memory
 ```
 

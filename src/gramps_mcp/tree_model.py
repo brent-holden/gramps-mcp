@@ -16,10 +16,12 @@ Reference fields are stored separately from scalar data:
 from __future__ import annotations
 
 import hashlib
+import re
 import unicodedata
 from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Iterable, Literal, Mapping
 
 from .gedcom import (
@@ -430,6 +432,83 @@ def _truthy(value: str) -> bool:
     return (value or "").strip().upper() in {"Y", "YES", "TRUE", "1"}
 
 
+_TIME_RE = re.compile(
+    r"^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$",
+    re.IGNORECASE,
+)
+
+
+def _parse_time_of_day(value: str) -> tuple[int, int, int, timezone] | None:
+    """Parse a GEDCOM ``TIME`` value into ``(hour, minute, second, tz)``."""
+
+    match = _TIME_RE.fullmatch((value or "").strip())
+    if match is None:
+        return None
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+    second = int(match.group(3) or 0)
+    if hour > 23 or minute > 59 or second > 59:
+        return None
+    zone = match.group(4)
+    if not zone or zone.upper() == "Z":
+        return hour, minute, second, timezone.utc
+    sign = 1 if zone[0] == "+" else -1
+    digits = zone[1:].replace(":", "")
+    offset_hour = int(digits[:2])
+    offset_minute = int(digits[2:])
+    if offset_hour > 23 or offset_minute > 59:
+        return None
+    from datetime import timedelta
+
+    tz = timezone(sign * timedelta(hours=offset_hour, minutes=offset_minute))
+    return hour, minute, second, tz
+
+
+def _timestamp_from_structure(node: GedcomNode) -> int | None:
+    """Return an epoch timestamp for a ``CHAN``/``CREA`` structure.
+
+    Only exact, complete Gregorian-style dates are converted.  Partial or
+    modified dates return ``None`` so the caller can preserve the original
+    structure instead of inventing a timestamp.
+    """
+
+    date_node = child(node, "DATE")
+    if date_node is None:
+        return None
+    parsed = parse_date(date_node.value)
+    if (
+        not parsed.valid
+        or parsed.year is None
+        or parsed.month is None
+        or parsed.day is None
+        or parsed.modifier not in {"none", ""}
+        or parsed.calendar != "gregorian"
+        or parsed.bc
+    ):
+        return None
+    time_value: tuple[int, int, int, timezone] = (0, 0, 0, timezone.utc)
+    time_node = child(date_node, "TIME")
+    if time_node is not None and time_node.value.strip():
+        parsed_time = _parse_time_of_day(time_node.value)
+        if parsed_time is None:
+            return None
+        time_value = parsed_time
+    hour, minute, second, tz = time_value
+    try:
+        moment = datetime(
+            parsed.year,
+            parsed.month,
+            parsed.day,
+            hour,
+            minute,
+            second,
+            tzinfo=tz,
+        )
+    except ValueError:
+        return None
+    return int(moment.timestamp())
+
+
 def _norm_key(value: str) -> str:
     return " ".join(
         unicodedata.normalize("NFKC", value or "").casefold().split()
@@ -438,6 +517,26 @@ def _norm_key(value: str) -> str:
 
 def _record_key(object_type: str, xref: str) -> str:
     return f"{object_type}:{xref}"
+
+
+def _merge_identifiers(target: IdentifierSet, source: IdentifierSet) -> None:
+    """Union ``source`` identifiers into ``target`` without duplicates."""
+
+    if target.gramps_id is None and source.gramps_id:
+        target.gramps_id = source.gramps_id
+    for kind in ("refn", "rin", "uid", "afn", "rfn"):
+        current = getattr(target, kind)
+        for value in getattr(source, kind):
+            if value not in current:
+                current = (*current, value)
+                setattr(target, kind, current)
+    for index, value in enumerate(source.exid):
+        type_ = (
+            source.exid_types[index]
+            if index < len(source.exid_types)
+            else ""
+        )
+        target.add_exid(value, type_)
 
 
 # ---------------------------------------------------------------------------
@@ -467,6 +566,7 @@ _PERSON_EVENT_TAGS = {
     "WILL": "Will",
     "GRAD": "Graduation",
     "RETI": "Retirement",
+    "RESI": "Residence",
     "EVEN": "Event",
     "OCCU": "Occupation",
     "RELI": "Religion",
@@ -495,6 +595,7 @@ _FAMILY_EVENT_TAGS = {
     "MARS": "Marriage Settlement",
     "DIVF": "Divorce Filed",
     "CENS": "Census",
+    "RESI": "Residence",
     "EVEN": "Event",
     "FACT": "Fact",
 }
@@ -505,6 +606,22 @@ _GEDCOM_NAME_TYPES = {
     "married": "Married Name",
     "maiden": "Birth Name",
     "immigrant": "Also Known As",
+}
+# GEDCOM 7 enumset-MEDI tokens -> Gramps SourceMediaType names.
+_SOURCE_MEDIA_TYPES = {
+    "AUDIO": "Audio",
+    "BOOK": "Book",
+    "CARD": "Card",
+    "ELECTRONIC": "Electronic",
+    "FICHE": "Fiche",
+    "FILM": "Film",
+    "MAGAZINE": "Magazine",
+    "MANUSCRIPT": "Manuscript",
+    "MAP": "Map",
+    "NEWSPAPER": "Newspaper",
+    "PHOTO": "Photo",
+    "TOMBSTONE": "Tombstone",
+    "VIDEO": "Video",
 }
 # Record metadata that carries no genealogical content (CHAN is the
 # last-change timestamp written by exporters such as Gramps).
@@ -552,6 +669,9 @@ _HANDLED_FAMILY_TAGS = set(_FAMILY_EVENT_TAGS) | {
     "RIN",
     "_UID",
     "SUBM",
+    "NCHI",
+    "CHAN",
+    "CREA",
 }
 _HANDLED_SOURCE_TAGS = {
     "TITL",
@@ -578,6 +698,7 @@ _EVENT_ATTRIBUTE_TAGS = {
 }
 _HANDLED_EVENT_TAGS = {
     "DATE",
+    "SDATE",
     "PLAC",
     "TYPE",
     "NOTE",
@@ -589,6 +710,15 @@ _HANDLED_EVENT_TAGS = {
     "AGE",
     "AGNC",
     "CAUS",
+    "CHAN",
+    "CREA",
+    "REFN",
+    "RIN",
+    "_UID",
+    "UID",
+    "AFN",
+    "RFN",
+    "EXID",
 }
 
 
@@ -693,6 +823,67 @@ class _GedcomMapper:
         if resn is not None and resn.value.strip() and resn.value.strip().lower() != "none":
             return True
         return False
+
+    def _apply_record_timestamps(
+        self, record: CanonicalRecord, node: GedcomNode, key: str
+    ) -> None:
+        """Map GEDCOM 7 ``CHAN``/``CREA`` metadata to canonical timestamps.
+
+        ``CHAN`` is the last-change time and maps to ``record.change``.
+        ``CREA`` is the creation time and is retained in ``facts['created']``
+        because Gramps has no separate creation-time field.  Structures that
+        cannot be converted exactly are preserved with a warning.
+        """
+
+        for tag, target in (("CHAN", "change"), ("CREA", "created")):
+            item = child(node, tag)
+            if item is None:
+                continue
+            timestamp = _timestamp_from_structure(item)
+            if timestamp is None:
+                record.data.setdefault("attribute_list", []).append(
+                    self._attribute(
+                        tag,
+                        self._structure_text(item),
+                        private=self._private(item),
+                    )
+                )
+                self.warn(
+                    f"{tag} is not an exact date/time; preserved as "
+                    f"GEDCOM:{tag}",
+                    item,
+                    key,
+                )
+                continue
+            if target == "change":
+                record.change = timestamp
+            else:
+                record.facts["created"] = timestamp
+                # Gramps has no creation-time field; keep a visible,
+                # applyable attribute as well as the canonical metadata.
+                date_node = child(item, "DATE")
+                value = date_node.value.strip() if date_node is not None else ""
+                time_node = (
+                    child(date_node, "TIME") if date_node is not None else None
+                )
+                if time_node is not None and time_node.value.strip():
+                    value = f"{value} {time_node.value.strip()}".strip()
+                if value:
+                    record.data.setdefault("attribute_list", []).append(
+                        {
+                            "_class": "Attribute",
+                            "type": "Creation Date",
+                            "value": _bounded(
+                                value, self.options.max_attribute_value
+                            ),
+                        }
+                    )
+            # DATE/TIME are consumed above; any other children (for
+            # example CHAN.NOTE) must remain visible rather than being
+            # silently dropped.
+            self._preserve_children(
+                record, item, {"DATE"}, key, f"{tag} metadata"
+            )
 
     def _identifiers_from_node(self, node: GedcomNode) -> IdentifierSet:
         identifiers = IdentifierSet()
@@ -1031,6 +1222,7 @@ class _GedcomMapper:
                 "_UID",
                 "UID",
                 "EXID",
+                "CREA",
                 *_IGNORED_RECORD_TAGS,
             },
             key,
@@ -1044,6 +1236,7 @@ class _GedcomMapper:
                 key,
                 "media FILE",
             )
+        self._apply_record_timestamps(record, obje, key)
         self.add(record)
         return key
 
@@ -1232,19 +1425,36 @@ class _GedcomMapper:
         )
         existing = self.place_keys.get(dedupe)
         if existing is not None:
-            return existing
-        digest = hashlib.sha256(
-            "|".join(dedupe).encode("utf-8")
-        ).hexdigest()[:12]
-        key = f"place:{digest}"
-        suffix = 1
-        while key in self.records:
-            suffix += 1
-            key = f"place:{digest}-{suffix}"
+            key = existing
+        else:
+            digest = hashlib.sha256(
+                "|".join(dedupe).encode("utf-8")
+            ).hexdigest()[:12]
+            key = f"place:{digest}"
+            suffix = 1
+            while key in self.records:
+                suffix += 1
+                key = f"place:{digest}-{suffix}"
         private = self._private(plac)
         attributes: list[dict[str, Any]] = []
+        alt_names: list[dict[str, Any]] = []
         for item in plac.children:
-            if item.tag in {"FORM", "MAP", "NOTE", "SNOTE", "SOUR", "_PRIV", "RESN"}:
+            if item.tag in {
+                "FORM",
+                "MAP",
+                "NOTE",
+                "SNOTE",
+                "SOUR",
+                "_PRIV",
+                "RESN",
+                "REFN",
+                "RIN",
+                "_UID",
+                "UID",
+                "AFN",
+                "RFN",
+                "EXID",
+            }:
                 if item.tag in {"FORM", "MAP"}:
                     for sub in item.children:
                         if item.tag == "MAP" and sub.tag in {"LATI", "LONG"}:
@@ -1262,6 +1472,34 @@ class _GedcomMapper:
                             key,
                         )
                 continue
+            if item.tag == "TRAN":
+                has_value = bool(item.value.strip())
+                if has_value:
+                    alt_name: dict[str, Any] = {
+                        "_class": "PlaceName",
+                        "value": item.value.strip(),
+                    }
+                    lang_node = child(item, "LANG")
+                    if lang_node is not None and lang_node.value.strip():
+                        alt_name["lang"] = lang_node.value.strip()
+                    alt_names.append(alt_name)
+                for sub in item.children:
+                    if has_value and sub.tag == "LANG":
+                        # Language is first-class on PlaceName.
+                        continue
+                    attributes.append(
+                        self._attribute(
+                            sub.tag,
+                            self._structure_text(sub),
+                            private=self._private(sub),
+                        )
+                    )
+                    self.warn(
+                        f"Preserved unhandled place TRAN child {sub.tag}",
+                        sub,
+                        key,
+                    )
+                continue
             attributes.append(
                 self._attribute(
                     item.tag,
@@ -1270,11 +1508,55 @@ class _GedcomMapper:
                 )
             )
             self.warn(f"Preserved unknown place tag {item.tag}", item, key)
+        identifiers = self._identifiers_from_node(plac)
+        if existing is not None:
+            place_record = self.records[existing]
+            # Merge data that can differ between repeated PLAC references.
+            known_alt = {
+                (str(item.get("value") or ""), str(item.get("lang") or ""))
+                for item in place_record.data.get("alt_names") or []
+                if isinstance(item, dict)
+            }
+            for alt_name in alt_names:
+                marker = (
+                    str(alt_name.get("value") or ""),
+                    str(alt_name.get("lang") or ""),
+                )
+                if marker not in known_alt:
+                    place_record.data.setdefault("alt_names", []).append(
+                        alt_name
+                    )
+                    known_alt.add(marker)
+            known_attributes = {
+                (
+                    type_string(attribute.get("type")),
+                    str(attribute.get("value") or ""),
+                    bool(attribute.get("private", False)),
+                )
+                for attribute in place_record.data.get("attribute_list") or []
+                if isinstance(attribute, dict)
+            }
+            for attribute in attributes:
+                attribute_marker = (
+                    type_string(attribute.get("type")),
+                    str(attribute.get("value") or ""),
+                    bool(attribute.get("private", False)),
+                )
+                if attribute_marker not in known_attributes:
+                    place_record.data.setdefault("attribute_list", []).append(
+                        attribute
+                    )
+                    known_attributes.add(attribute_marker)
+            _merge_identifiers(place_record.identifiers, identifiers)
+            if private and not place_record.private:
+                place_record.private = True
+                place_record.data["private"] = True
+            return existing
         place_record = CanonicalRecord(
             key=key,
             object_type="place",
             private=private,
-            identifiers=self._identifiers_from_node(plac),
+            identifiers=identifiers,
             data={
                 "name": {"_class": "PlaceName", "value": parsed.name},
                 "title": parsed.name,
@@ -1285,7 +1567,7 @@ class _GedcomMapper:
                 "lat": parsed.lat or "",
                 "long": parsed.long or "",
                 "private": private,
-                "alt_names": [],
+                "alt_names": alt_names,
                 "alt_loc": [],
                 "urls": [],
                 "media_list": [],
@@ -1335,6 +1617,7 @@ class _GedcomMapper:
             key=key,
             object_type="event",
             private=private,
+            identifiers=self._identifiers_from_node(node),
             data={
                 "type": {"_class": "EventType", "string": event_type},
                 "date": self._date_from_node(date_node, key) if date_node else None,
@@ -1353,6 +1636,33 @@ class _GedcomMapper:
                 "media_list": self.media_refs(node, key),
             },
         )
+        sdate_node = child(node, "SDATE")
+        if sdate_node is not None:
+            sort_date = self._date_from_node(sdate_node, key)
+            if sort_date is not None:
+                event.facts["sort_date"] = sort_date
+                # ``facts`` is not serialized by build_gramps_payload, so
+                # the applyable attribute must carry the full structure
+                # (including PHRASE/TIME), not just the formal date.
+                sort_value = self._structure_text(sdate_node)
+                if sort_value:
+                    event.data["attribute_list"].append(
+                        {
+                            "_class": "Attribute",
+                            "type": "Sort Date",
+                            "value": _bounded(
+                                sort_value, self.options.max_attribute_value
+                            ),
+                        }
+                    )
+            self._preserve_children(
+                event,
+                sdate_node,
+                {"PHRASE", "TIME"},
+                key,
+                "event SDATE",
+            )
+        self._apply_record_timestamps(event, node, key)
         if plac_node is not None:
             place_key = self.place_ref(plac_node, key)
             event.refs["place"] = [place_key]
@@ -1616,6 +1926,10 @@ class _GedcomMapper:
                         ),
                     }
                 )
+                if item.tag == "NCHI":
+                    self._preserve_children(
+                        record, item, set(), key, "person NCHI"
+                    )
             elif item.tag == "FAMC":
                 target = self.resolve_pointer(item, "family", key)
                 if target is not None:
@@ -1741,6 +2055,7 @@ class _GedcomMapper:
                 "RFN",
                 "SUBM",
                 "SNOTE",
+                "CREA",
                 *_IGNORED_RECORD_TAGS,
             }:
                 # NAME and SEX are mapped above to primary/alternate names
@@ -1759,6 +2074,7 @@ class _GedcomMapper:
         record.refs["note_list"] = self.note_refs(node, key)
         record.refs["media_list"] = self.media_refs(node, key)
         record.data["lds_ord_list"] = self._lds(node, record)
+        self._apply_record_timestamps(record, node, key)
         self._set_person_facts(record)
         self.add(record)
 
@@ -1859,6 +2175,21 @@ class _GedcomMapper:
                 record.data["event_ref_list"].append(
                     {"_class": "EventRef", "role": "Family"}
                 )
+            elif item.tag == "NCHI":
+                if item.value.strip():
+                    record.data["attribute_list"].append(
+                        {
+                            "_class": "Attribute",
+                            "type": "Number of Children",
+                            "value": _bounded(
+                                item.value.strip(),
+                                self.options.max_attribute_value,
+                            ),
+                        }
+                    )
+                self._preserve_children(
+                    record, item, set(), key, "family NCHI"
+                )
             elif item.tag in {"NOTE", "SNOTE", "SOUR", "OBJE"}:
                 continue
             elif item.tag in {
@@ -1870,6 +2201,7 @@ class _GedcomMapper:
                 "UID",
                 "EXID",
                 "SUBM",
+                "CREA",
             }:
                 continue
             elif item.tag in _IGNORED_RECORD_TAGS:
@@ -1886,6 +2218,7 @@ class _GedcomMapper:
         record.refs["citation_list"] = self.citation_refs(node, key)
         record.refs["note_list"] = self.note_refs(node, key)
         record.refs["media_list"] = self.media_refs(node, key)
+        self._apply_record_timestamps(record, node, key)
         self.add(record)
 
     def map_source(self, node: GedcomNode) -> None:
@@ -1936,11 +2269,72 @@ class _GedcomMapper:
                 )
             elif item.tag == "REPO":
                 target = self.resolve_pointer(item, "repository", key)
-                caln = child(item, "CALN")
+                calns = children(item, "CALN")
+                caln = calns[0] if calns else None
                 entry = {
                     "_class": "RepoRef",
                     "call_number": caln.value.strip() if caln else "",
                 }
+                if caln is not None:
+                    medis = children(caln, "MEDI")
+                    mapped_medi = False
+                    for medi in medis:
+                        token = medi.value.strip()
+                        if not mapped_medi and token:
+                            media_type = _SOURCE_MEDIA_TYPES.get(token.upper())
+                            if media_type is None:
+                                record.data["attribute_list"].append(
+                                    self._attribute(
+                                        "MEDI",
+                                        token,
+                                        private=self._private(medi),
+                                    )
+                                )
+                                self.warn(
+                                    f"Unknown MEDI value {token!r}; preserved "
+                                    "as GEDCOM:MEDI",
+                                    medi,
+                                    key,
+                                )
+                            else:
+                                entry["media_type"] = media_type
+                            mapped_medi = True
+                        else:
+                            record.data["attribute_list"].append(
+                                self._attribute(
+                                    "MEDI",
+                                    token,
+                                    private=self._private(medi),
+                                )
+                            )
+                            self.warn(
+                                "Additional MEDI preserved as GEDCOM:MEDI",
+                                medi,
+                                key,
+                            )
+                        self._preserve_children(
+                            record,
+                            medi,
+                            set(),
+                            key,
+                            "source REPO CALN MEDI",
+                        )
+                    self._preserve_children(
+                        record, caln, {"MEDI"}, key, "source REPO CALN"
+                    )
+                for extra_caln in calns[1:]:
+                    record.data["attribute_list"].append(
+                        self._attribute(
+                            "CALN",
+                            self._structure_text(extra_caln),
+                            private=self._private(extra_caln),
+                        )
+                    )
+                    self.warn(
+                        "Additional CALN preserved as GEDCOM:CALN",
+                        extra_caln,
+                        key,
+                    )
                 if target is not None:
                     record.refs["reporef_list"].append(target)
                     record.data["reporef_list"].append(entry)
@@ -1959,6 +2353,7 @@ class _GedcomMapper:
                 "_UID",
                 "UID",
                 "EXID",
+                "CREA",
             }:
                 continue
             elif item.tag in _IGNORED_RECORD_TAGS:
@@ -1974,6 +2369,7 @@ class _GedcomMapper:
                 self.warn(f"Preserved unknown source tag {item.tag}", item, key)
         record.refs["note_list"] = self.note_refs(node, key)
         record.refs["media_list"] = self.media_refs(node, key)
+        self._apply_record_timestamps(record, node, key)
         self.add(record)
 
     def map_note(self, node: GedcomNode) -> None:
@@ -2005,6 +2401,7 @@ class _GedcomMapper:
                 "_UID",
                 "UID",
                 "EXID",
+                "CREA",
                 *_IGNORED_RECORD_TAGS,
             }:
                 continue
@@ -2017,34 +2414,34 @@ class _GedcomMapper:
                     )
                 )
                 self.warn(f"Preserved unknown note tag {item.tag}", item, key)
-        self.add(
-            CanonicalRecord(
-                key=key,
-                object_type="note",
-                xref=xref,
-                private=private,
-                identifiers=self._identifiers_from_node(node),
-                data={
-                    "text": {
-                        "_class": "StyledText",
-                        "string": node.value,
-                        "tags": [],
-                    },
-                    "type": {
-                        "_class": "NoteType",
-                        "string": self.options.default_note_type,
-                    },
-                    "format": 0,
-                    "private": private,
-                    "attribute_list": attributes,
+        note_record = CanonicalRecord(
+            key=key,
+            object_type="note",
+            xref=xref,
+            private=private,
+            identifiers=self._identifiers_from_node(node),
+            data={
+                "text": {
+                    "_class": "StyledText",
+                    "string": node.value,
+                    "tags": [],
                 },
-                refs={
-                    "tag_list": [],
-                    "note_list": self.note_refs(node, key),
-                    "citation_list": self.citation_refs(node, key),
+                "type": {
+                    "_class": "NoteType",
+                    "string": self.options.default_note_type,
                 },
-            )
+                "format": 0,
+                "private": private,
+                "attribute_list": attributes,
+            },
+            refs={
+                "tag_list": [],
+                "note_list": self.note_refs(node, key),
+                "citation_list": self.citation_refs(node, key),
+            },
         )
+        self._apply_record_timestamps(note_record, node, key)
+        self.add(note_record)
 
     def map_media(self, node: GedcomNode) -> None:
         xref = node.xref or ""
@@ -2173,6 +2570,7 @@ class _GedcomMapper:
                 "_UID",
                 "UID",
                 "EXID",
+                "CREA",
                 *_IGNORED_RECORD_TAGS,
             },
             key,
@@ -2186,6 +2584,7 @@ class _GedcomMapper:
                 key,
                 "media FILE",
             )
+        self._apply_record_timestamps(record, node, key)
         self.add(record)
 
     def map_repository(self, node: GedcomNode) -> None:
@@ -2238,6 +2637,7 @@ class _GedcomMapper:
                 "_UID",
                 "UID",
                 "EXID",
+                "CREA",
             } or item.tag in _IGNORED_RECORD_TAGS:
                 continue
             else:
@@ -2250,6 +2650,7 @@ class _GedcomMapper:
                 )
                 self.warn(f"Preserved unknown repository tag {item.tag}", item, key)
         record.refs["note_list"] = self.note_refs(node, key)
+        self._apply_record_timestamps(record, node, key)
         self.add(record)
 
     def map_all(self) -> TreeSnapshot:

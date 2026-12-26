@@ -9,7 +9,7 @@ from evals.scenarios import load_negative_scenarios
 @pytest.mark.anyio
 async def test_each_mutation_fails_for_its_intended_reason():
     scenarios = load_negative_scenarios()
-    assert len(scenarios) == 6
+    assert len(scenarios) == 7
     for scenario in scenarios:
         run = await run_scenario(scenario, backend="fake", adapter="scripted")
         assert run.score.negative is True

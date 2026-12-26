@@ -1,0 +1,9 @@
+Synthetic GEDCOM X test data
+
+Every file under tests/fixtures/gedcomx was written specifically for this
+project.  The people, events, places, sources, and identifiers are fictional.
+No real person or private data is represented.
+
+To the extent possible under law, the authors have dedicated all copyright
+and related and neighboring rights to the public domain worldwide under
+CC0 1.0.

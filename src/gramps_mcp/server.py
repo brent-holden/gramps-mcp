@@ -5,18 +5,27 @@ import json
 import logging
 import os
 import sys
+import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from dataclasses import replace
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.server.subscriptions import InMemorySubscriptionBus
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from pydantic import Field
 from starlette.responses import JSONResponse
 
 from . import __version__
+from .abuse import (
+    AbusePolicy,
+    IPAbuseASGIMiddleware,
+    IPAbuseMiddleware,
+    PrincipalAbuseMiddleware,
+    build_abuse_policy,
+)
 from .audit import audit_tool
 from .client import GrampsClient
 from .client_profiles import (
@@ -32,6 +41,7 @@ from .diff_tools import (
     register_diff_tools,
 )
 from .evidence import EVIDENCE_TITLES, EVIDENCE_TOOLS
+from .csv_io import CSV_READ_TITLES, CSV_READ_TOOLS
 from .extras_read import EXTRA_READ_TITLES, EXTRA_READ_TOOLS
 from .extras_write import EXTRA_WRITE_TOOL_NAMES
 from .merge import (
@@ -43,6 +53,7 @@ from .merge import (
 from .monitoring import (
     ChangeMonitor,
     monitor_store_exists,
+    monitoring_enabled,
     open_monitor_store,
     register_monitor_tools,
 )
@@ -57,7 +68,11 @@ from .reporting import (
 from .research_assistant import (
     RESEARCH_ASSISTANT_TITLES,
     RESEARCH_ASSISTANT_TOOLS,
+    RESEARCH_FEEDBACK_TITLES,
+    RESEARCH_FEEDBACK_TOOLS,
 )
+from .audit_tools import register_audit_tools
+from .collaboration import register_collaboration_tools
 from .resources import register_resources
 from .review import register_review_tools
 from .semantic import SEMANTIC_TITLES, SEMANTIC_TOOLS
@@ -65,8 +80,27 @@ from .shared import LOCAL_INDEX
 from .formatting import summarize_items, summarize_object
 from .extras_write import register_extra_write_tools
 from .compatibility import version_summary
-from .config import load_settings, writes_enabled
-from .telemetry import configure_telemetry, shutdown_telemetry
+from .config import (
+    HttpAuthConfig,
+    IdentityConfig,
+    abuse_config,
+    identity_config,
+    load_settings,
+    monitor_supervisor_enabled as configured_monitor_supervisor_enabled,
+    writes_enabled,
+)
+from .identity import (
+    ClientPool,
+    IdentityMiddleware,
+    IdentityResolver,
+    validate_identity_config,
+)
+from .notifications import TenantSubscriptionBus
+from .telemetry import (
+    configure_telemetry,
+    emit_background_task,
+    shutdown_telemetry,
+)
 from .shared import (
     CLASS_NAMES,
     GRAMPS_ID_TYPES,
@@ -86,7 +120,11 @@ from .shared import (
     Sort,
     client,
     pagination,
+    identity_mode,
+    principal,
     settings,
+    tenant,
+    tenant_paths,
     tool_errors,
 )
 from .tool_catalog import (
@@ -111,6 +149,13 @@ from .writes import register_write_tools
 
 logger = logging.getLogger(__name__)
 
+# Uvicorn (used by the MCP SDK runner and by external ASGI launchers) trusts
+# localhost forwarding headers by default and rewrites the socket peer before
+# application middleware sees it.  That would let a local proxy spoof client
+# IPs regardless of our policy.  The explicit GRAMPS_MCP_TRUSTED_PROXIES
+# allowlist in abuse.py is authoritative instead.
+os.environ["FORWARDED_ALLOW_IPS"] = ""
+
 
 def _tool_counts(catalog: ToolCatalog | None) -> dict[str, Any]:
     if catalog is None or not catalog.available:
@@ -131,11 +176,18 @@ def _make_lifespan(
     admin: bool,
     toolsets: frozenset[str],
     token_verifier: Any = None,
-    bus: InMemorySubscriptionBus | None = None,
+    bus: Any = None,
     state: dict[str, Any] | None = None,
     *,
     selection: ToolSelection | None = None,
     catalog: ToolCatalog | None = None,
+    identity: IdentityConfig | None = None,
+    credential_provider: Any = None,
+    credential_store: Any = None,
+    token_sink: Any = None,
+    transport: str | None = None,
+    abuse: AbusePolicy | None = None,
+    monitor_supervisor_enabled: bool | None = None,
 ):
     @asynccontextmanager
     async def lifespan(_server: MCPServer):
@@ -148,37 +200,149 @@ def _make_lifespan(
                 toolset_source=selection.source,
                 base_toolsets=selection.base_toolsets,
             )
-        gramps = GrampsClient(runtime)
+        identity_cfg = identity or IdentityConfig(
+            mode=runtime.identity_mode,
+            service_principal=runtime.service_principal,
+            tree_id=runtime.semantic_tree_id,
+            client_pool_max=runtime.client_pool_max,
+            client_pool_idle_ttl=runtime.client_pool_idle_ttl,
+            client_pool_reaper_interval=runtime.client_pool_reaper_interval,
+        )
+        auth_cfg = HttpAuthConfig(
+            token=runtime.http_token,
+            issuer_url=runtime.http_issuer_url,
+            resource_url=runtime.http_resource_url,
+            required_scopes=runtime.http_required_scopes,
+            validate_token_resource=runtime.http_validate_token_resource,
+            introspection_url=runtime.http_introspection_url,
+            introspection_client_id=runtime.http_introspection_client_id,
+            introspection_client_secret=runtime.http_introspection_client_secret,
+            introspection_auth_method=runtime.http_introspection_auth_method,
+            introspection_cache_ttl=runtime.http_introspection_cache_ttl,
+            introspection_timeout=runtime.http_introspection_timeout,
+            require_subject=runtime.http_require_subject,
+            jwt_enabled=runtime.http_jwt_enabled,
+            oidc_discovery_url=runtime.http_oidc_discovery_url,
+            jwks_url=runtime.http_jwks_url,
+            jwt_algorithms=runtime.http_jwt_algorithms,
+            jwt_audience=runtime.http_jwt_audience,
+            jwt_clock_skew=runtime.http_jwt_clock_skew,
+            jwks_cache_ttl=runtime.http_jwks_cache_ttl,
+            jwks_min_refresh_interval=(
+                runtime.http_jwks_min_refresh_interval
+            ),
+            jwks_negative_ttl=runtime.http_jwks_negative_ttl,
+        )
+        validate_identity_config(
+            identity_cfg,
+            auth_cfg,
+            transport=transport or os.environ.get("GRAMPS_MCP_TRANSPORT"),
+            service_credentials_available=runtime.has_credentials,
+            require_transport=True,
+        )
+        pool = ClientPool(
+            max_clients=identity_cfg.client_pool_max,
+            idle_ttl=identity_cfg.client_pool_idle_ttl,
+            reaper_interval=identity_cfg.client_pool_reaper_interval,
+        )
+        provider = credential_provider
+        token_sink_factory = None
+        store = credential_store
+        if identity_cfg.mode == "per-user":
+            if store is None and provider is None:
+                # Per-user mode is unusable without the encrypted store; fail
+                # at lifespan startup with a clear key/configuration error.
+                from .credentials import EncryptedFileCredentialStore
+
+                store = EncryptedFileCredentialStore.from_env(
+                    runtime.credential_store_path
+                )
+            if store is not None and provider is None:
+                from .credentials import (
+                    CredentialStoreProvider,
+                    CredentialTokenSinkFactory,
+                )
+
+                provider = CredentialStoreProvider(
+                    store,
+                    allow_token_credentials=runtime.credential_write_back,
+                )
+                token_sink_factory = CredentialTokenSinkFactory(
+                    store,
+                    pool,
+                    write_back_enabled=runtime.credential_write_back,
+                )
+        resolver = IdentityResolver(
+            settings=runtime,
+            identity=identity_cfg,
+            pool=pool,
+            credential_provider=provider,
+            token_sink=token_sink,
+            token_sink_factory=token_sink_factory,
+        )
+        is_local = identity_cfg.mode == "local"
+        gramps = GrampsClient(runtime) if is_local else None
         privacy = ServerPrivacy.from_settings(runtime)
         privacy_runtime = PrivacyRuntime(privacy)
-        from .config import account_identity
+        journal_store = None
+        tree_identity = None
+        monitor = None
+        if is_local:
+            from .config import account_identity
 
-        journal_store = WriteJournalStore(
-            runtime.journal_dir,
-            max_batches=runtime.journal_max_batches,
-            max_batch_bytes=runtime.journal_max_batch_bytes,
-            max_snapshot_bytes=runtime.journal_max_snapshot_bytes,
-            max_operations=runtime.journal_max_operations,
-            retention_days=runtime.journal_retention_days,
-            idempotency_days=runtime.journal_idempotency_days,
-            snapshot_mode=runtime.journal_snapshot_mode,
+            journal_store = WriteJournalStore(
+                runtime.journal_dir,
+                max_batches=runtime.journal_max_batches,
+                max_batch_bytes=runtime.journal_max_batch_bytes,
+                max_snapshot_bytes=runtime.journal_max_snapshot_bytes,
+                max_operations=runtime.journal_max_operations,
+                retention_days=runtime.journal_retention_days,
+                idempotency_days=runtime.journal_idempotency_days,
+                snapshot_mode=runtime.journal_snapshot_mode,
+            )
+            tree_identity = TreeIdentity(
+                api_url=runtime.api_url,
+                account_id=account_identity(
+                    runtime.username,
+                    runtime.access_token,
+                    runtime.refresh_token,
+                ),
+                tree_id=runtime.semantic_tree_id,
+                tree_identity_verified=bool(runtime.semantic_tree_id),
+            )
+        subscription_bus = bus or TenantSubscriptionBus(
+            mode=identity_cfg.mode
         )
-        tree_identity = TreeIdentity(
-            api_url=runtime.api_url,
-            account_id=account_identity(
-                runtime.username,
-                runtime.access_token,
-                runtime.refresh_token,
-            ),
-            tree_id=runtime.semantic_tree_id,
-            tree_identity_verified=bool(runtime.semantic_tree_id),
+        if is_local and gramps is not None:
+            monitor = ChangeMonitor(
+                gramps=gramps,
+                settings=runtime,
+                bus=subscription_bus,
+            )
+        from .tenancy import TenantStoreFactory
+
+        tenant_store_factory = TenantStoreFactory(runtime)
+        monitor_requested = "all" in toolsets or "monitor" in toolsets
+        supervisor_flag = (
+            runtime.monitor_supervisor_enabled
+            if monitor_supervisor_enabled is None
+            else bool(monitor_supervisor_enabled)
         )
-        subscription_bus = bus or InMemorySubscriptionBus()
-        monitor = ChangeMonitor(
-            gramps=gramps,
-            settings=runtime,
-            bus=subscription_bus,
-        )
+        monitor_supervisor = None
+        if not is_local:
+            from .monitor_supervisor import MonitorSupervisor
+
+            monitor_supervisor = MonitorSupervisor(
+                settings=runtime,
+                identity=identity_cfg,
+                resolver=resolver,
+                pool=pool,
+                bus=subscription_bus,
+                privacy=privacy,
+                credential_provider=provider,
+                enabled=bool(supervisor_flag and monitor_requested),
+                max_monitors=runtime.monitor_supervisor_max_monitors,
+            )
         catalog_available = bool(catalog is not None and catalog.available)
         server_config: dict[str, Any] = {
             "writes_enabled": writes,
@@ -205,6 +369,24 @@ def _make_lifespan(
             ),
             "available_toolsets": sorted(KNOWN_TOOLSETS),
             "available_client_profiles": list(available_client_profiles()),
+            "identity": {
+                "mode": identity_cfg.mode,
+                "service_principal": (
+                    identity_cfg.service_principal
+                    if identity_cfg.mode != "local"
+                    else None
+                ),
+                "tree_id": identity_cfg.tree_id,
+                "client_pool": {
+                    "max_clients": identity_cfg.client_pool_max,
+                    "idle_ttl": identity_cfg.client_pool_idle_ttl,
+                },
+            },
+            "abuse": (
+                abuse.describe()
+                if abuse is not None
+                else {"enabled": False}
+            ),
             "discovery": {
                 "tools": sorted(DISCOVERY_TOOL_NAMES),
                 "always_enabled": True,
@@ -218,22 +400,36 @@ def _make_lifespan(
         lifespan_state = state if state is not None else {}
         lifespan_state.update(
             {
-                "client": gramps,
                 "settings": runtime,
                 "telemetry": None,
                 "monitor": monitor,
                 "subscription_bus": subscription_bus,
                 "server_config": server_config,
-                "journal_store": journal_store,
-                "tree_identity": tree_identity,
                 "privacy": privacy,
                 "privacy_runtime": privacy_runtime,
+                "identity_mode": identity_cfg.mode,
+                "identity_config": identity_cfg,
+                "client_pool": pool,
+                "identity_resolver": resolver,
+                "credential_store": store,
+                "tenant_store_factory": tenant_store_factory,
+                "monitor_supervisor": monitor_supervisor,
             }
         )
+        if is_local:
+            lifespan_state.update(
+                {
+                    "client": gramps,
+                    "journal_store": journal_store,
+                    "tree_identity": tree_identity,
+                }
+            )
         try:
             telemetry = configure_telemetry(runtime)
-            gramps.set_telemetry(telemetry)
+            if gramps is not None:
+                gramps.set_telemetry(telemetry)
             lifespan_state["telemetry"] = telemetry
+            pool.start_reaper()
             # Compare the registered surface with the manifest-derived
             # expectation. A mismatch means the generated catalog is stale.
             if catalog_available and catalog is not None:
@@ -272,11 +468,21 @@ def _make_lifespan(
                         )
                 except Exception as exc:
                     logger.warning("Could not verify tool catalog: %s", exc)
-            # Resume persisted subscriptions, but never create a monitor
+            # Resume persisted local subscriptions, but never create a monitor
             # database just by starting the server. The background loops
-            # start lazily once an enabled subscription exists.
-            monitor_enabled = "all" in toolsets or "monitor" in toolsets
-            if monitor_enabled and monitor_store_exists(runtime):
+            # start lazily once an enabled subscription exists. Multi-user
+            # monitors are owned by the WS2b supervisor below.
+            monitor_enabled = is_local and (
+                "all" in toolsets or "monitor" in toolsets
+            )
+            if (
+                monitor_enabled
+                and monitor is not None
+                and gramps is not None
+                and monitor_store_exists(runtime)
+            ):
+                monitor_started = time.monotonic()
+                monitor_outcome = "ok"
                 try:
                     store, tree_id = await open_monitor_store(gramps, runtime)
                     monitor.store = store
@@ -289,17 +495,53 @@ def _make_lifespan(
                     ):
                         await monitor.start()
                 except Exception as exc:
+                    monitor_outcome = "error"
                     logger.warning("Change monitor did not start: %s", exc)
+                finally:
+                    emit_background_task(
+                        telemetry,
+                        "monitor.start",
+                        monitor_outcome,
+                        time.monotonic() - monitor_started,
+                    )
+            # WS2b: multi-user monitors are supervised per (tenant, user).
+            # An explicitly enabled but unusable supervisor stays unhealthy
+            # and monitoring remains in the explicit disabled state.
+            if monitor_supervisor is not None and monitor_supervisor.enabled:
+                supervisor_started = time.monotonic()
+                supervisor_outcome = "ok"
+                try:
+                    await monitor_supervisor.start()
+                except Exception as exc:
+                    supervisor_outcome = "error"
+                    monitor_supervisor.mark_unhealthy(
+                        f"{type(exc).__name__}: {exc}"
+                    )
+                    logger.warning(
+                        "Monitor supervisor did not start: %s", exc
+                    )
+                finally:
+                    emit_background_task(
+                        telemetry,
+                        "monitor_supervisor.start",
+                        supervisor_outcome,
+                        time.monotonic() - supervisor_started,
+                    )
             yield lifespan_state
         finally:
-            await monitor.stop()
+            if monitor_supervisor is not None:
+                await monitor_supervisor.aclose()
+            if monitor is not None:
+                await monitor.stop()
             lifespan_store = lifespan_state.get("monitor_store")
-            if (
-                lifespan_store is not None
-                and lifespan_store is not monitor.store
+            if lifespan_store is not None and (
+                monitor is None or lifespan_store is not monitor.store
             ):
                 lifespan_store.close()
-            await gramps.aclose()
+            if gramps is not None:
+                await gramps.aclose()
+            tenant_store_factory.close()
+            await pool.aclose()
             await shutdown_telemetry()
             close = getattr(token_verifier, "aclose", None)
             if close is not None:
@@ -1122,21 +1364,48 @@ async def gramps_get_living(
     return {"handle": handle, "result": payload}
 
 
-def _journal_capabilities(
-    lifespan_context: dict[str, Any], runtime: Any
+def _collaboration_capabilities(
+    runtime: Any, identity_mode: str
 ) -> dict[str, Any]:
+    """Describe the effective review-sharing backend without opening it."""
+
+    configured = str(
+        getattr(runtime, "collaboration_backend", "auto") or "auto"
+    )
+    if identity_mode == "per-user":
+        effective = "file" if configured == "file" else "sqlite"
+    elif identity_mode == "service":
+        effective = "sqlite" if configured == "sqlite" else "file"
+    else:
+        effective = "file"
+    return {
+        "configured_backend": configured,
+        "backend": effective,
+        "shared": effective == "sqlite",
+        "bootstrap_owner_configured": bool(
+            getattr(runtime, "collaboration_bootstrap_owner", None)
+        ),
+    }
+
+
+def _journal_capabilities(ctx: Context) -> dict[str, Any]:
     """Return journal health/configuration for the capabilities tool."""
 
-    store = lifespan_context.get("journal_store")
-    if not isinstance(store, WriteJournalStore):
-        store = WriteJournalStore(
-            runtime.journal_dir,
-            snapshot_mode=runtime.journal_snapshot_mode,
-        )
+    from .tenancy import journal_store
+
+    runtime = settings(ctx)
+    store = journal_store(ctx)
+    from .shared import identity_mode
+
+    directory = (
+        runtime.journal_dir
+        if identity_mode(ctx) == "local"
+        else getattr(store, "root", runtime.journal_dir)
+    )
     status: dict[str, Any] = {
         "enabled": runtime.write_journal,
-        "directory": str(runtime.journal_dir),
-        "exists": runtime.journal_dir.is_dir(),
+        "directory": str(directory),
+        "exists": Path(directory).is_dir(),
         "snapshot_mode": runtime.journal_snapshot_mode,
         "capture_transactions": runtime.journal_capture_transactions,
         "retention_days": runtime.journal_retention_days,
@@ -1177,9 +1446,57 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
     lifespan_context = ctx.request_context.lifespan_context
     config = lifespan_context.get("server_config", {})
     runtime = settings(ctx)
+    paths = tenant_paths(ctx)
     telemetry = lifespan_context.get("telemetry")
     toolsets = set(config.get("toolsets", []))
-    monitor_enabled = "all" in toolsets or "monitor" in toolsets
+    effective_mode = identity_mode(ctx)
+    multi_user = effective_mode != "local"
+    identity_cfg = lifespan_context.get("identity_config")
+    if not isinstance(identity_cfg, IdentityConfig):
+        identity_cfg = None
+    if multi_user:
+        tenant_ctx = tenant(ctx)
+        effective_tree = tenant_ctx.tenant_id.tree_id
+        service_principal = (
+            identity_cfg.service_principal
+            if identity_cfg is not None
+            else tenant_ctx.principal.service_principal
+        )
+    else:
+        effective_tree = (
+            identity_cfg.tree_id if identity_cfg is not None else None
+        ) or runtime.semantic_tree_id
+        service_principal = None
+    pool_max = (
+        identity_cfg.client_pool_max
+        if identity_cfg is not None
+        else runtime.client_pool_max
+    )
+    pool_idle_ttl = (
+        identity_cfg.client_pool_idle_ttl
+        if identity_cfg is not None
+        else runtime.client_pool_idle_ttl
+    )
+    monitor_toolset = "all" in toolsets or "monitor" in toolsets
+    supervisor = lifespan_context.get("monitor_supervisor")
+    supervisor_status = (
+        supervisor.status()
+        if supervisor is not None and hasattr(supervisor, "status")
+        else {
+            "enabled": False,
+            "healthy": False,
+            "active_monitors": 0,
+            "max_monitors": 0,
+        }
+    )
+    if multi_user:
+        monitor_enabled = bool(
+            monitor_toolset
+            and supervisor_status.get("enabled")
+            and supervisor_status.get("healthy")
+        )
+    else:
+        monitor_enabled = monitor_toolset
     privacy = lifespan_context.get("privacy")
     if not isinstance(privacy, ServerPrivacy):
         privacy = ServerPrivacy.from_settings(runtime)
@@ -1224,22 +1541,39 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
             "mode": runtime.http_auth_mode,
             "required_scopes": list(runtime.http_required_scopes),
         },
+        "identity": {
+            "mode": effective_mode,
+            "service_principal": service_principal,
+            "tree_id": effective_tree,
+            "principal": {
+                "issuer": principal(ctx).user_id.issuer,
+                "subject": principal(ctx).user_id.subject,
+                "auth_method": principal(ctx).auth_method,
+                "service": principal(ctx).service,
+            },
+            "client_pool": {
+                "max_clients": pool_max,
+                "idle_ttl": pool_idle_ttl,
+            },
+        },
+        "abuse": config.get("abuse", {"enabled": False}),
         "api_compatibility": version_summary(),
         "review": {
-            "directory": str(runtime.review_dir),
+            "directory": str(paths.review_dir),
             "actor": runtime.review_actor,
         },
+        "collaboration": _collaboration_capabilities(
+            runtime, effective_mode
+        ),
         "diff": {
-            "directory": str(runtime.diff_dir),
+            "directory": str(paths.diff_dir),
             "max_records": runtime.diff_max_records,
             "max_changes": runtime.diff_max_changes,
             "max_apply_changes": runtime.diff_max_apply_changes,
             "allow_deletions": runtime.diff_allow_deletions,
             "allowed_profiles": list(runtime.diff_allowed_profiles),
         },
-        "write_journal": _journal_capabilities(
-            lifespan_context, runtime
-        ),
+        "write_journal": _journal_capabilities(ctx),
         "monitoring": {
             "enabled": monitor_enabled,
             "background_polling": bool(
@@ -1248,6 +1582,19 @@ async def gramps_get_capabilities(ctx: Context) -> dict[str, Any]:
             "poll_interval": runtime.monitor_poll_interval,
             "subscriptions": monitor_enabled,
             "webhooks": monitor_enabled,
+            "supervisor": supervisor_status,
+            "disabled_reason": (
+                (
+                    "the monitor toolset is not selected"
+                    if not monitor_toolset
+                    else "multi-user background monitoring is disabled; set "
+                    "GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED=true"
+                    if not supervisor_status.get("enabled")
+                    else "the multi-user monitor supervisor is not healthy"
+                )
+                if multi_user and not monitor_enabled
+                else None
+            ),
             "push": {
                 "subscriptions_listen": True,
                 "legacy_resource_subscribe": False,
@@ -1282,6 +1629,7 @@ READ_TOOL_TITLES = {
     "gramps_get_dna_matches": "Get DNA matches",
     "gramps_get_living": "Estimate living status",
 }
+READ_TOOL_TITLES.update(CSV_READ_TITLES)
 READ_TOOL_TITLES.update(EXTRA_READ_TITLES)
 READ_TOOL_TITLES.update(QUALITY_TITLES)
 READ_TOOL_TITLES.update(MERGE_READ_TITLES)
@@ -1317,6 +1665,7 @@ READ_TOOLS = [
     gramps_get_living,
     gramps_get_capabilities,
 ]
+READ_TOOLS.extend(CSV_READ_TOOLS)
 READ_TOOLS.extend(EXTRA_READ_TOOLS)
 READ_TOOLS.extend(QUALITY_TOOLS)
 READ_TOOLS.extend(MERGE_READ_TOOLS)
@@ -1324,12 +1673,18 @@ READ_TOOLS.extend(EVIDENCE_TOOLS)
 READ_TOOLS.extend(SEMANTIC_TOOLS)
 READ_TOOLS.extend(PRIVACY_TOOLS)
 READ_TOOLS.extend(RESEARCH_ASSISTANT_TOOLS)
+READ_TOOLS.extend(RESEARCH_FEEDBACK_TOOLS)
 READ_TOOLS.extend(DIFF_READ_TOOLS)
 READ_TOOL_TITLES.update(SEMANTIC_TITLES)
+READ_TOOL_TITLES.update(RESEARCH_FEEDBACK_TITLES)
 
 
 def _read_tool_annotations(name: str):
-    return LOCAL_INDEX if name == "gramps_semantic_index" else READ_ONLY
+    return (
+        LOCAL_INDEX
+        if name in {"gramps_semantic_index", "gramps_record_match_feedback"}
+        else READ_ONLY
+    )
 
 
 def register_read_tools(mcp: MCPServer) -> None:
@@ -1462,6 +1817,96 @@ class _PrivacyRegistrationProxy:
         return getattr(self._mcp, name)
 
 
+class _AbuseProtectedMCPServer(MCPServer):
+    """MCPServer that installs the pre-auth HTTP IP limiter.
+
+    The SDK wraps its HTTP endpoints in ``RequireAuthMiddleware`` outside
+    ``ServerMiddleware``.  Adding an app-level ASGI middleware here ensures
+    missing/invalid-token requests still consume IP capacity before the 401.
+    """
+
+    _abuse_policy: AbusePolicy | None = None
+
+    def _install_abuse(
+        self,
+        app: Any,
+        paths: tuple[str, ...],
+        max_body_size: int,
+    ) -> Any:
+        policy = self._abuse_policy
+        if policy is not None and policy.enabled:
+            app.add_middleware(
+                IPAbuseASGIMiddleware,
+                policy=policy,
+                paths=paths,
+                max_body_size=max_body_size,
+            )
+        return app
+
+    def streamable_http_app(self, *args: Any, **kwargs: Any) -> Any:
+        path = kwargs.get("streamable_http_path", "/mcp")
+        max_body_size = kwargs.get(
+            "max_request_body_size", DEFAULT_MAX_REQUEST_BODY_SIZE
+        )
+        app = super().streamable_http_app(*args, **kwargs)
+        return self._install_abuse(app, (path,), max_body_size)
+
+    def sse_app(self, *args: Any, **kwargs: Any) -> Any:
+        sse_path = kwargs.get("sse_path", "/sse")
+        message_path = kwargs.get("message_path", "/messages/")
+        max_body_size = kwargs.get(
+            "max_request_body_size", DEFAULT_MAX_REQUEST_BODY_SIZE
+        )
+        app = super().sse_app(*args, **kwargs)
+        return self._install_abuse(
+            app, (sse_path, message_path), max_body_size
+        )
+
+
+def _initialize_first_run_directories() -> None:
+    """Best-effort local directory setup for the serving entrypoint.
+
+    The UV/MCPB launcher invokes ``gramps-mcp`` through :func:`main`, which
+    passes ``first_run=True``.  Failures are warnings: read-only tools can
+    still start, and ``gramps-mcp-doctor --first-run`` provides the detailed
+    redacted report.
+    """
+
+    try:
+        from .config import identity_config
+        from .first_run import build_first_run_report, redact_secrets
+
+        if identity_config().mode != "local":
+            return
+        report = build_first_run_report(
+            create=True,
+            probe=False,
+            include_uv=False,
+        )
+        if report["ok"]:
+            return
+        failed = [
+            name
+            for name, item in report["directories"].items()
+            if not item["ok"]
+        ]
+        print(
+            "warning: first-run directory initialization incomplete "
+            f"({', '.join(failed)}); run gramps-mcp-doctor --first-run",
+            file=sys.stderr,
+        )
+    except Exception as exc:
+        try:
+            detail = redact_secrets(f"{type(exc).__name__}: {exc}")
+        except Exception:
+            detail = type(exc).__name__
+        print(
+            "warning: first-run directory initialization failed "
+            f"({detail}); run gramps-mcp-doctor --first-run",
+            file=sys.stderr,
+        )
+
+
 def build_server(
     enable_writes: bool | None = None,
     *,
@@ -1471,8 +1916,28 @@ def build_server(
     http_token: str | None = None,
     http_issuer_url: str | None = None,
     http_resource_url: str | None = None,
+    transport: str | None = None,
+    identity: IdentityConfig | None = None,
+    credential_provider: Any = None,
+    credential_store: Any = None,
+    token_sink: Any = None,
+    serving: bool = True,
+    state: dict[str, Any] | None = None,
+    monitor_supervisor_enabled: bool | None = None,
+    first_run: bool = False,
 ) -> MCPServer:
-    """Build a server with a client profile, toolsets, and write/admin gates."""
+    """Build a server with a client profile, toolsets, and write/admin gates.
+
+    ``serving=False`` is for non-serving consumers such as doctor/tool-docs:
+    per-user configuration still requires subject-capable auth, but an
+    explicit transport is not required.
+
+    ``first_run=True`` is used by the console entrypoint to create the local
+    private directory set before serving.
+    """
+
+    if first_run:
+        _initialize_first_run_directories()
 
     from .config import admin_enabled as configured_admin
     from .config import configured_toolsets, http_auth_config
@@ -1494,8 +1959,49 @@ def build_server(
         auth_config = replace(auth_config, token=http_token or None)
     if http_issuer_url:
         auth_config = replace(auth_config, issuer_url=http_issuer_url)
+        if auth_config.jwt_enabled and not (
+            os.environ.get("GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL") or ""
+        ).strip():
+            auth_config = replace(auth_config, oidc_discovery_url=None)
     if http_resource_url:
         auth_config = replace(auth_config, resource_url=http_resource_url)
+        if auth_config.jwt_enabled and not (
+            os.environ.get("GRAMPS_MCP_HTTP_JWT_AUDIENCE") or ""
+        ).strip():
+            auth_config = replace(auth_config, jwt_audience=None)
+    identity_cfg = identity or identity_config()
+    validate_identity_config(
+        identity_cfg,
+        auth_config,
+        transport=(
+            transport
+            if transport is not None
+            else os.environ.get("GRAMPS_MCP_TRANSPORT")
+        ),
+        require_transport=serving,
+    )
+    abuse_policy = build_abuse_policy(
+        abuse_config(), identity_mode=identity_cfg.mode
+    )
+    monitor_requested = (
+        "all" in selected_toolsets or "monitor" in selected_toolsets
+    )
+    if identity_cfg.mode != "local" and monitor_requested:
+        # Avoid loading full Settings (which requires Gramps credentials and
+        # derives identity mode from the environment) for non-serving
+        # consumers and callers that supplied an explicit identity.
+        supervisor_enabled = (
+            configured_monitor_supervisor_enabled()
+            if monitor_supervisor_enabled is None
+            else bool(monitor_supervisor_enabled)
+        )
+        if not supervisor_enabled:
+            raise ValueError(
+                "multi-user identity mode requires "
+                "GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED=true for the monitor "
+                "toolset; remove 'monitor' (or 'all') from the selected "
+                "toolsets or enable the WS2b supervisor"
+            )
     extra_write_names = frozenset(
         EXTRA_WRITE_TOOL_NAMES
         | WORKFLOW_TOOL_NAMES
@@ -1517,9 +2023,23 @@ def build_server(
 
         auth_settings, token_verifier = build_http_auth(auth_config)
 
-    subscription_bus = InMemorySubscriptionBus()
-    runtime_state: dict[str, Any] = {}
-    server = MCPServer(
+    subscription_bus = TenantSubscriptionBus(mode=identity_cfg.mode)
+    runtime_state: dict[str, Any] = (
+        state if state is not None else {}
+    )
+    runtime_state.update(
+        {
+            "identity_mode": identity_cfg.mode,
+            "identity_config": identity_cfg,
+            "abuse_policy": abuse_policy,
+        }
+    )
+    identity_middleware = IdentityMiddleware(runtime_state)
+    # Outermost-first: IP limits (including unauthenticated initialize),
+    # then identity resolution, then per-principal limits.
+    ip_abuse_middleware = IPAbuseMiddleware(abuse_policy)
+    principal_abuse_middleware = PrincipalAbuseMiddleware(abuse_policy)
+    server = _AbuseProtectedMCPServer(
         name="gramps",
         title="Gramps Web",
         description="Read, query, analyze, and optionally edit a Gramps Web tree.",
@@ -1541,11 +2061,24 @@ def build_server(
             runtime_state,
             selection=selection,
             catalog=catalog,
+            identity=identity_cfg,
+            credential_provider=credential_provider,
+            credential_store=credential_store,
+            token_sink=token_sink,
+            transport=transport,
+            abuse=abuse_policy,
+            monitor_supervisor_enabled=monitor_supervisor_enabled,
         ),
         auth=auth_settings,
         token_verifier=token_verifier,
         subscriptions=subscription_bus,
+        middleware=[
+            ip_abuse_middleware,
+            identity_middleware,
+            principal_abuse_middleware,
+        ],
     )
+    server._abuse_policy = abuse_policy
 
     def enabled(name: str) -> bool:
         return tool_enabled(
@@ -1585,6 +2118,17 @@ def build_server(
         writes_enabled=writes,
         admin_enabled=admin,
     )
+    register_collaboration_tools(
+        server,
+        toolsets=selected_toolsets,
+        writes_enabled=writes,
+        admin_enabled=admin,
+    )
+    register_audit_tools(
+        server,
+        toolsets=selected_toolsets,
+        admin_enabled=admin,
+    )
     register_diff_tools(
         server,
         toolsets=selected_toolsets,
@@ -1597,6 +2141,7 @@ def build_server(
         toolsets=selected_toolsets,
         writes_enabled=writes,
         admin_enabled=admin,
+        availability=monitoring_enabled,
     )
     if writes:
         register_write_tools(
@@ -1689,7 +2234,16 @@ def build_server(
     return server
 
 
-mcp = build_server()
+def _non_serving_import() -> bool:
+    return os.environ.get(
+        "GRAMPS_MCP_NON_SERVING", ""
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+
+# External launchers import this object.  It is a serving build by default,
+# so per-user mode without an explicit HTTP transport fails at import.  The
+# doctor/tool-docs import path sets GRAMPS_MCP_NON_SERVING for this line only.
+mcp = build_server(serving=not _non_serving_import())
 
 
 def main() -> None:
@@ -1808,7 +2362,12 @@ def main() -> None:
     # Build after parsing CLI args so --client-profile and --profile affect
     # the served surface. The import-time ``mcp`` global remains available
     # for compatibility with existing launchers.
-    server = build_server(client_profile=args.client_profile)
+    server = build_server(
+        client_profile=args.client_profile,
+        transport=transport,
+        serving=True,
+        first_run=True,
+    )
     if transport == "stdio":
         server.run(transport="stdio")
     elif transport == "streamable-http":

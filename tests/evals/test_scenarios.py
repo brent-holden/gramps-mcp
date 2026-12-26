@@ -9,7 +9,7 @@ from evals.scenarios import load_scenarios
 @pytest.mark.anyio
 async def test_every_normal_scenario_passes_and_matches_baseline(tmp_path):
     scenarios = load_scenarios("all")
-    assert len(scenarios) == 13
+    assert len(scenarios) == 16
     result = await run_suite(
         scenarios,
         backend="fake",

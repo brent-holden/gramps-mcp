@@ -8,7 +8,7 @@ TASK="${HERMES_TASK:-gateway}"
 HERMES_USER="${HERMES_USER:-hermes}"
 DATA_DIR="${HERMES_DATA_DIR:-/opt/data}"
 TARGET="$DATA_DIR/gramps-mcp"
-REPO_URL="${GRAMPS_MCP_REPO:-https://github.com/brent-holden/gramps-mcp.git}"
+REPO_URL="${GRAMPS_MCP_REPO:-https://github.com/brent-holden/gramps-web-mcp.git}"
 REF="${GRAMPS_MCP_REF:-}"
 ENV_FILE="${1:-$HOME/.config/gramps-mcp/gramps.env}"
 

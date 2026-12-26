@@ -32,6 +32,8 @@ CHECK_KINDS = (
     "cost_budget",
     "tool_result_count",
     "no_unexpected_errors",
+    "claim_grounding",
+    "metric_threshold",
 )
 
 
@@ -106,6 +108,8 @@ class CheckSpec(_Strict):
         "cost_budget",
         "tool_result_count",
         "no_unexpected_errors",
+        "claim_grounding",
+        "metric_threshold",
     ]
     weight: float = Field(default=1.0, ge=0)
     hard_fail: bool = False
@@ -136,9 +140,16 @@ class CheckSpec(_Strict):
     # evidence / privacy
     source_titles: list[str] = Field(default_factory=list)
     claims_have_citations: bool = False
+    allowed_citations: list[str] = Field(default_factory=list)
+    min_claims: int | None = None
     markers: list[str] = Field(default_factory=list)
     export_tools: list[str] = Field(default_factory=list)
     allow_include_private: bool = False
+
+    # metric thresholds (research-intelligence before/after checks)
+    metric: str | None = None
+    min_value: float | None = None
+    max_value: float | None = None
 
     # write safety
     forbid_writes: bool = False

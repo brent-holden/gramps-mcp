@@ -16,6 +16,7 @@ from mcp.server.mcpserver import MCPServer
 
 import gramps_mcp.monitoring as monitoring
 import gramps_mcp.webhooks as webhooks_module
+from gramps_mcp.notifications import InMemorySubscriptionBus
 from gramps_mcp.client import GrampsApiError, GrampsClient
 from gramps_mcp.config import Settings, load_settings
 from gramps_mcp.monitor_store import (
@@ -1324,7 +1325,7 @@ async def test_review_events_and_bus_notification(monitor_env):
     assert events[0]["review"]["action"] == "approved"
     assert store.read_events(disabled["id"])["count"] == 0
 
-    bus = monitoring.InMemorySubscriptionBus()
+    bus = InMemorySubscriptionBus()
     seen = []
     bus.subscribe(lambda event: seen.append(event))
     ctx = make_ctx(settings, api, store=store, bus=bus)
@@ -1660,7 +1661,7 @@ async def test_poll_publishes_resource_updated(monitor_env):
     subscription = store.create_subscription(
         name="Changes", filter_json="{}", transaction_cursor=0
     )
-    bus = monitoring.InMemorySubscriptionBus()
+    bus = InMemorySubscriptionBus()
     seen = []
     bus.subscribe(lambda event: seen.append(event))
     ctx = make_ctx(settings, api, store=store, bus=bus)

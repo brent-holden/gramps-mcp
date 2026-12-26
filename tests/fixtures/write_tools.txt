@@ -4,6 +4,8 @@ gramps_apply_diff
 gramps_apply_proposal
 gramps_attach_media
 gramps_attach_note
+gramps_audit_export
+gramps_audit_search
 gramps_create_backup
 gramps_create_citation
 gramps_create_event

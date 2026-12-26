@@ -21,6 +21,7 @@ from .shared import (
     Page,
     PageSize,
     client,
+    identity_mode,
     pagination,
     settings,
     tool_errors,
@@ -149,8 +150,23 @@ async def _download(
         response, runtime.max_download_bytes, force_text=force_text
     )
     if runtime.download_dir is None:
+        # Saving downloads is opt-in.  Without a configured download
+        # directory, return the inline payload as before.
         return payload
-    directory = runtime.download_dir
+    if identity_mode(ctx) == "local":
+        directory = runtime.download_dir
+    else:
+        # Multi-user downloads must stay in the caller's private tenant root.
+        # Never fall back to the process-wide directory when tenant path
+        # resolution/confinement fails (for example a symlinked ancestor).
+        from .tenancy import download_directory
+
+        directory = download_directory(ctx)
+        if directory is None:
+            raise ValueError("tenant download directory is unavailable")
+    from .identity import confine_tenant_path
+
+    directory = confine_tenant_path(directory)
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     name = Path(filename).name if filename else f"gramps-{uuid.uuid4().hex}"
     if not Path(name).suffix:

@@ -80,6 +80,10 @@ RESEARCH_ASSISTANT_TOOL_NAMES = [
     "gramps_suggest_research_questions",
     "gramps_recommend_next_records",
     "gramps_research_query",
+    "gramps_suggest_matches",
+    "gramps_research_plan",
+    "gramps_suggest_source_quality",
+    "gramps_explain_conflicts",
 ]
 
 RESEARCH_ASSISTANT_TITLES = {
@@ -89,6 +93,15 @@ RESEARCH_ASSISTANT_TITLES = {
     "gramps_suggest_research_questions": "Suggest research questions",
     "gramps_recommend_next_records": "Recommend next records",
     "gramps_research_query": "Ask a natural-language research question",
+    "gramps_suggest_matches": "Suggest duplicate matches",
+    "gramps_research_plan": "Build a citation-grounded research plan",
+    "gramps_suggest_source_quality": "Suggest source-quality improvements",
+    "gramps_explain_conflicts": "Explain conflicting evidence",
+}
+
+RESEARCH_FEEDBACK_TOOL_NAMES = ["gramps_record_match_feedback"]
+RESEARCH_FEEDBACK_TITLES = {
+    "gramps_record_match_feedback": "Record an explicit match decision",
 }
 
 _HANDLE_REF_SCHEMA = {
@@ -326,6 +339,72 @@ RESEARCH_SCHEMAS = {
             "results": {"type": "object"},
         },
         ["query", "routing", "answer", "results"],
+    ),
+    "gramps_suggest_matches": _response_schema(
+        "Duplicate match suggestions",
+        {
+            "object_type": {"type": "string"},
+            "threshold": {"type": "number"},
+            "learned": {"type": "boolean"},
+            "weights_applied": {"type": "boolean"},
+            "suggestions": {"type": "array", "items": {"type": "object"}},
+            "claims": {"type": "array", "items": {"type": "object"}},
+            "citations": {"type": "array", "items": {"type": "object"}},
+            "sources": {"type": "array", "items": {"type": "object"}},
+        },
+        [
+            "object_type",
+            "threshold",
+            "learned",
+            "weights_applied",
+            "suggestions",
+            "claims",
+            "citations",
+            "sources",
+        ],
+    ),
+    "gramps_research_plan": _response_schema(
+        "Citation-grounded research plan",
+        {
+            "person": {"type": ["object", "null"]},
+            "question": {"type": ["string", "null"]},
+            "claims": {"type": "array", "items": {"type": "object"}},
+            "steps": {"type": "array", "items": {"type": "object"}},
+            "citations": {"type": "array", "items": {"type": "object"}},
+            "sources": {"type": "array", "items": {"type": "object"}},
+            "summary": {"type": "object"},
+        },
+        ["person", "claims", "steps", "citations", "sources", "summary"],
+    ),
+    "gramps_suggest_source_quality": _response_schema(
+        "Source-quality suggestions",
+        {
+            "source": {"type": "object"},
+            "suggestions": {"type": "array", "items": {"type": "object"}},
+            "claims": {"type": "array", "items": {"type": "object"}},
+            "citations": {"type": "array", "items": {"type": "object"}},
+            "sources": {"type": "array", "items": {"type": "object"}},
+        },
+        ["source", "suggestions", "claims", "citations", "sources"],
+    ),
+    "gramps_explain_conflicts": _response_schema(
+        "Conflict explanations",
+        {
+            "person": {"type": ["object", "null"]},
+            "explanations": {"type": "array", "items": {"type": "object"}},
+            "claims": {"type": "array", "items": {"type": "object"}},
+            "citations": {"type": "array", "items": {"type": "object"}},
+            "sources": {"type": "array", "items": {"type": "object"}},
+            "summary": {"type": "object"},
+        },
+        [
+            "person",
+            "explanations",
+            "claims",
+            "citations",
+            "sources",
+            "summary",
+        ],
     ),
 }
 
@@ -5812,6 +5891,132 @@ async def _router_default_search(
     return truncated
 
 
+async def gramps_suggest_matches(
+    ctx: Context,
+    object_type: Literal[
+        "person", "place", "source", "media", "family"
+    ] = "person",
+    left_handle: Handle | None = None,
+    right_handle: Handle | None = None,
+    threshold: Annotated[float | None, Field(ge=0.5, le=1.0)] = None,
+    limit: Annotated[int, Field(ge=1, le=25)] = 10,
+    policy: PrivacyPolicy | None = None,
+) -> dict[str, Any]:
+    """Suggest duplicate matches with handle/citation-grounded claims.
+
+    Candidates never trigger a merge. Review both records and their evidence,
+    then use the merge preview/planning tools before deciding. AI is opt-in;
+    deterministic scores are returned when it is disabled or fails.
+    """
+
+    from .research_intelligence import suggest_matches
+
+    return await suggest_matches(
+        ctx,
+        object_type=object_type,
+        left_handle=left_handle,
+        right_handle=right_handle,
+        threshold=threshold,
+        limit=limit,
+        policy=policy,
+    )
+
+
+async def gramps_research_plan(
+    ctx: Context,
+    handle: Handle,
+    question: Annotated[str | None, Field(max_length=500)] = None,
+    include_family: bool = True,
+    max_citations: Annotated[int, Field(ge=1, le=500)] = 100,
+    policy: PrivacyPolicy | None = None,
+) -> dict[str, Any]:
+    """Build a research plan whose claims cite existing evidence only."""
+
+    from .research_intelligence import research_plan
+
+    return await research_plan(
+        ctx,
+        handle,
+        question=question,
+        include_family=include_family,
+        max_citations=max_citations,
+        policy=policy,
+    )
+
+
+async def gramps_suggest_source_quality(
+    ctx: Context,
+    source_handle: Handle,
+    policy: PrivacyPolicy | None = None,
+) -> dict[str, Any]:
+    """Suggest source-quality improvements grounded in the source handle."""
+
+    from .research_intelligence import suggest_source_quality
+
+    return await suggest_source_quality(ctx, source_handle, policy=policy)
+
+
+async def gramps_explain_conflicts(
+    ctx: Context,
+    handle: Handle,
+    include_family: bool = True,
+    max_citations: Annotated[int, Field(ge=1, le=500)] = 100,
+    policy: PrivacyPolicy | None = None,
+) -> dict[str, Any]:
+    """Explain conflicting evidence without selecting a winning assertion."""
+
+    from .research_intelligence import explain_conflicts
+
+    return await explain_conflicts(
+        ctx,
+        handle,
+        include_family=include_family,
+        max_citations=max_citations,
+        policy=policy,
+    )
+
+
+async def gramps_record_match_feedback(
+    ctx: Context,
+    left_handle: Handle,
+    right_handle: Handle,
+    decision: Literal["accept", "reject"],
+    object_type: Literal[
+        "person", "place", "source", "media", "family"
+    ] = "person",
+    features: dict[str, float] | None = None,
+    score: Annotated[float | None, Field(ge=0.0, le=1.0)] = None,
+    query_id: Annotated[str | None, Field(max_length=200)] = None,
+    note: Annotated[str | None, Field(max_length=1000)] = None,
+) -> dict[str, Any]:
+    """Record an explicit duplicate decision for private local learning.
+
+    Feedback is stored only in this tenant/user scope. It is never shared
+    unless the user runs the explicit export/aggregation command with consent.
+    """
+
+    from .research_intelligence import record_match_feedback
+
+    return await record_match_feedback(
+        ctx,
+        left_handle=left_handle,
+        right_handle=right_handle,
+        decision=decision,
+        object_type=object_type,
+        features=features,
+        score=score,
+        query_id=query_id,
+        note=note,
+    )
+
+
+# Compatibility aliases for callers that use the plan's descriptive names.
+gramps_ai_match_suggestions = gramps_suggest_matches
+gramps_ai_research_plan = gramps_research_plan
+gramps_ai_source_quality = gramps_suggest_source_quality
+gramps_ai_conflict_explanation = gramps_explain_conflicts
+
+
 RESEARCH_ASSISTANT_TOOLS = [
     gramps_get_person_briefing,
     gramps_get_family_group_sheet,
@@ -5819,4 +6024,10 @@ RESEARCH_ASSISTANT_TOOLS = [
     gramps_suggest_research_questions,
     gramps_recommend_next_records,
     gramps_research_query,
+    gramps_suggest_matches,
+    gramps_research_plan,
+    gramps_suggest_source_quality,
+    gramps_explain_conflicts,
 ]
+
+RESEARCH_FEEDBACK_TOOLS = [gramps_record_match_feedback]

@@ -1,0 +1,62 @@
+0 HEAD
+1 GEDC
+2 VERS 7.0
+1 NOTE SYNTHETIC TEST DATA - NO REAL PEOPLE
+0 @I1@ INDI
+1 NAME Alice /Example/
+1 SEX F
+1 RESI
+2 DATE 1 JAN 1920
+2 PLAC Springfield
+2 ADDR 123 Main St
+3 CITY Springfield
+3 STAE IL
+3 CTRY USA
+1 NCHI 2
+2 TYPE exact
+1 CREA
+2 DATE 2 JAN 2020
+3 TIME 03:04:05
+1 CHAN
+2 DATE 3 JAN 2021
+3 TIME 04:05:06
+2 NOTE Synthetic change note
+1 EXID PERSON-1
+2 TYPE https://example.invalid/person
+1 BIRT
+2 DATE 1 JAN 1900
+2 SDATE 2 JAN 1900
+3 PHRASE alternate sort
+3 TIME 12:30:00
+2 EXID EVT-1
+3 TYPE https://example.invalid/event
+2 PLAC Boston
+3 UID PLACE-UID-1
+3 TRAN Boston-FR
+4 LANG fr
+1 DEAT
+2 DATE 1 JAN 1950
+2 PLAC Boston
+3 UID PLACE-UID-2
+3 TRAN Boston-ES
+4 LANG es
+0 @F1@ FAM
+1 HUSB @I1@
+1 NCHI 2
+2 TYPE exact
+2 DATE 1 JAN 1921
+1 RESI
+2 DATE 2 JAN 1921
+2 PLAC Springfield
+0 @S1@ SOUR
+1 TITL Synthetic source
+1 REPO @R1@
+2 CALN ABC-123
+3 MEDI BOOK
+4 PHRASE Synthetic media phrase
+2 CALN SECOND-456
+3 MEDI ELECTRONIC
+4 PHRASE Online database
+0 @R1@ REPO
+1 NAME Archive
+0 TRLR

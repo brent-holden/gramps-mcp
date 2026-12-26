@@ -160,13 +160,22 @@ def _lifespan(ctx: Context | None) -> dict[str, Any]:
 
 
 def _store(ctx: Context | None = None) -> WriteJournalStore:
-    store = _lifespan(ctx).get("journal_store")
-    if isinstance(store, WriteJournalStore):
-        return store
-    return WriteJournalStore()
+    if ctx is None:
+        return WriteJournalStore()
+    from .tenancy import journal_store
+
+    return journal_store(ctx)
 
 
 def _actor(ctx: Context | None, value: str | None = None) -> str:
+    if ctx is not None:
+        try:
+            from .shared import identity_mode, principal
+
+            if identity_mode(ctx) != "local":
+                return principal(ctx).audit_actor[:100]
+        except Exception:
+            pass
     if value and value.strip():
         return value.strip()[:100]
     try:
@@ -180,9 +189,43 @@ def _actor(ctx: Context | None, value: str | None = None) -> str:
     return str(configured or "local")[:100]
 
 
+def _attribution(ctx: Context | None) -> dict[str, str]:
+    """Return tenant/authenticated-actor fields for journal records."""
+
+    if ctx is None:
+        return {}
+    try:
+        from .tenancy import audit_identity
+
+        return audit_identity(ctx)
+    except Exception:
+        return {}
+
+
 def _tree_identity(ctx: Context | None):
     from .write_journal import TreeIdentity
 
+    if ctx is not None:
+        try:
+            from .shared import identity_mode, tenant
+
+            if identity_mode(ctx) != "local":
+                tenant_ctx = tenant(ctx)
+                from .tenancy import user_label
+
+                return TreeIdentity(
+                    api_url=tenant_ctx.tenant_id.api_instance,
+                    account_id=user_label(tenant_ctx.user_id),
+                    tree_id=tenant_ctx.tenant_id.tree_id,
+                    tree_identity_verified=True,
+                )
+        except Exception:
+            # Fail closed: a multi-user request without a resolved tenant must
+            # not fall back to lifespan/account identity.
+            from .shared import identity_mode
+
+            if identity_mode(ctx) != "local":
+                raise
     lifespan = _lifespan(ctx)
     explicit = lifespan.get("tree_identity")
     if isinstance(explicit, TreeIdentity):
@@ -1001,6 +1044,9 @@ class BatchRecorder:
             "warnings": warnings,
         }
         self._append("batch_finished", {"batch": patch})
+        from .write_journal import record_batch_outcome
+
+        record_batch_outcome(self.ctx, self.batch)
         return self.batch
 
 
@@ -1256,13 +1302,17 @@ def _new_batch(
     request_hash: str,
     requires_admin: bool,
     record_operations: bool = True,
+    attribution: dict[str, str] | None = None,
 ) -> WriteBatch:
     now = isoformat()
+    attribution = attribution or {}
     return WriteBatch(
         id=new_batch_id(),
         tool=tool,
         origin=origin,  # type: ignore[arg-type]
         actor=actor,
+        tenant=attribution.get("tenant"),
+        authenticated_actor=attribution.get("authenticated_actor"),
         status="prepared",
         created_at=now,
         updated_at=now,
@@ -1400,6 +1450,7 @@ async def _run_journaled(
             request_hash=request_hash,
             requires_admin=requires_admin,
             record_operations=record_operations,
+            attribution=_attribution(ctx),
         )
         batch = store.create_batch(batch)
         if key:
@@ -1503,6 +1554,12 @@ async def _run_journaled(
         else:
             status = "failed"
         error_text = f"{type(exc).__name__}: {exc}"
+        try:
+            from .write_journal import record_batch_outcome
+
+            record_batch_outcome(ctx, current, status=status)
+        except Exception:
+            pass
         if (
             not current.operations
             and not current.references
@@ -1873,11 +1930,9 @@ async def _native_state(
         proposal_id = batch.references.get("proposal_id")
         if isinstance(proposal_id, str):
             try:
-                from .review_store import ReviewStore
+                from .tenancy import active_review_store
 
-                runtime = get_settings(ctx)
-                review_store = ReviewStore(runtime.review_dir)
-                proposal = review_store.get(proposal_id)
+                proposal = active_review_store(ctx).get(proposal_id)
                 result["proposal"] = (
                     {
                         "id": proposal.id,
@@ -1940,10 +1995,9 @@ async def _envelope_native_status(
         if not isinstance(proposal_id, str):
             return "needs_reconciliation"
         try:
-            from .review_store import ReviewStore
+            from .tenancy import active_review_store
 
-            runtime = get_settings(ctx)
-            proposal = ReviewStore(runtime.review_dir).get(proposal_id)
+            proposal = active_review_store(ctx).get(proposal_id)
         except Exception:
             return "needs_reconciliation"
         if proposal is None:
@@ -3480,6 +3534,7 @@ async def gramps_undo_write_batch(
                 {"batch_id": batch_id, "mode": mode},
             ),
             requires_admin=batch.requires_admin,
+            attribution=_attribution(ctx),
         )
         system_batch.parent_batch_id = batch.id
         system_batch.references = {"undo_of": batch.id}
@@ -4463,6 +4518,7 @@ async def gramps_recover_write_batch(
         key_hash=None,
         request_hash=request_hash,
         requires_admin=batch.requires_admin,
+        attribution=_attribution(ctx),
     )
     system_batch.parent_batch_id = batch.id
     system_batch.references = {

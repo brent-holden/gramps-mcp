@@ -7,9 +7,9 @@
       ],
       "config_hint": "Claude Code is auto-detected via CLAUDECODE=1. Pin it with GRAMPS_MCP_CLIENT_PROFILE=claude-code.",
       "counts": {
-        "admin": 142,
-        "read_only": 73,
-        "writes": 124
+        "admin": 149,
+        "read_only": 78,
+        "writes": 129
       },
       "description": "Essential plus research tools for Claude Code. Auto-selected when CLAUDECODE=1 unless an explicit toolset or profile wins.",
       "name": "claude-code",
@@ -21,7 +21,7 @@
       ],
       "config_hint": "Set GRAMPS_MCP_CLIENT_PROFILE=claude-desktop in the extension or claude_desktop_config.json env block.",
       "counts": {
-        "admin": 93,
+        "admin": 95,
         "read_only": 24,
         "writes": 75
       },
@@ -35,7 +35,7 @@
       ],
       "config_hint": "Set GRAMPS_MCP_CLIENT_PROFILE=generic, or leave both GRAMPS_MCP_TOOLSETS and GRAMPS_MCP_CLIENT_PROFILE unset.",
       "counts": {
-        "admin": 93,
+        "admin": 95,
         "read_only": 24,
         "writes": 75
       },
@@ -51,9 +51,9 @@
       ],
       "config_hint": "Set GRAMPS_MCP_CLIENT_PROFILE=hermes in the Hermes mcp_servers env block.",
       "counts": {
-        "admin": 153,
-        "read_only": 84,
-        "writes": 135
+        "admin": 160,
+        "read_only": 89,
+        "writes": 140
       },
       "description": "Essential, research, and monitoring tools for Hermes, including local change subscriptions.",
       "name": "hermes",
@@ -65,9 +65,9 @@
       ],
       "config_hint": "Set GRAMPS_MCP_CLIENT_PROFILE=legacy or GRAMPS_MCP_TOOLSETS=all.",
       "counts": {
-        "admin": 192,
-        "read_only": 129,
-        "writes": 177
+        "admin": 213,
+        "read_only": 148,
+        "writes": 196
       },
       "description": "Every tool category, matching the pre-essential default. Use this to restore the old read-only surface without listing individual toolsets.",
       "name": "legacy",
@@ -123,6 +123,98 @@
       "safety": "local_write",
       "schema_hash": "sha256:7499c2372f65f70eaa4d9cea643fbb933ef393a52a0532335c8a4a75c06774d1",
       "title": "Acknowledge change events"
+    },
+    "gramps_ack_mentions": {
+      "categories": [
+        "review"
+      ],
+      "description": "Acknowledge some or all of the caller's @mentions.",
+      "description_hash": "sha256:6e05d129f96b27dba6363485331aa6a664ab45ce2315e2047b18644e38ad6f81",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_ack_mentions"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "mention_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_ack_mentions",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:636fea227967fa1131f31441f7719c0fe9cdc5bc3310f050287ec2b898270fa4",
+      "title": "Acknowledge mentions"
+    },
+    "gramps_ack_notifications": {
+      "categories": [
+        "review"
+      ],
+      "description": "Mark some or all of the caller's notifications as read.",
+      "description_hash": "sha256:1ae446806b213ac8f36c449a68e8b35022caf0a94545a46e079bf09b5b43f2ab",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_ack_notifications"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "notification_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_ack_notifications",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:074c2e8a374eee128b0fd55920769cec726c9b4ff962a82f49e28bcd947362ca",
+      "title": "Acknowledge notifications"
     },
     "gramps_add_event_to_person": {
       "categories": [
@@ -746,6 +838,18 @@
             "description": "Must be true after reviewing the proposal.",
             "type": "boolean"
           },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "force": {
             "default": false,
             "description": "Apply even if the captured ETag no longer matches.",
@@ -810,7 +914,7 @@
         "legacy"
       ],
       "safety": "write",
-      "schema_hash": "sha256:7d4e38d0f843cb85dd841f0a6b41681f2dafaa2af68c0d806908881655c5341e",
+      "schema_hash": "sha256:222cd086c5dd96c91aa8280016400cfe8c5eb794145eacef741da250162a75ad",
       "title": "Apply a proposal"
     },
     "gramps_approve_proposal": {
@@ -846,6 +950,18 @@
             ],
             "default": null
           },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "note": {
             "default": "",
             "maxLength": 1000,
@@ -870,8 +986,67 @@
         "legacy"
       ],
       "safety": "local_write",
-      "schema_hash": "sha256:31331869a06a9aeb802033259c363c0da2b24052c2181585cb1f90d3237da125",
+      "schema_hash": "sha256:4169aba27fc815a4514e37e8bd571fd2b6738b1978e18c6fb2d8ab79dc2ed76b",
       "title": "Approve a proposal"
+    },
+    "gramps_assign_proposal": {
+      "categories": [
+        "review"
+      ],
+      "description": "Assign a proposal to a tree member. Requires reviewer or owner.",
+      "description_hash": "sha256:a9a97ea8b9992e82ce09a5201570d79f982bf62469deb6626bceef2f4a779fca",
+      "example": {
+        "arguments": {
+          "assignee_issuer": "example",
+          "assignee_subject": "example",
+          "proposal_id": "example"
+        },
+        "title": "Example gramps_assign_proposal"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "assignee_issuer": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "assignee_subject": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "proposal_id": {
+            "pattern": "^prop_[0-9a-f]{16}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "assignee_issuer",
+          "assignee_subject"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_assign_proposal",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:795e64aaf4e27daa1c6b6ca1a8e52f9312843d0f5b2247a22ec4e618b9c76afc",
+      "title": "Assign a proposal"
     },
     "gramps_attach_media": {
       "categories": [
@@ -1074,6 +1249,324 @@
       "schema_hash": "sha256:368deb86fcd7ba8484a67c7e8f1f11ea28cf9095059470a64d8660edcfaf3f95",
       "title": "Create and attach a note"
     },
+    "gramps_audit_export": {
+      "categories": [
+        "admin"
+      ],
+      "description": "Export authorized audit entries as bounded, redacted JSONL.",
+      "description_hash": "sha256:decb3c3f885b568c5c66d09b1b5a45fc27bd7a878b87fe66c9521e182404b0bf",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_audit_export"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match authenticated_actor or actor subject."
+          },
+          "actor_issuer": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "actor_subject": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "file_limit": {
+            "default": 100,
+            "description": "Owner-only: audit logs per page.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "file_offset": {
+            "default": 0,
+            "description": "Owner-only: zero-based audit-log page.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 1000,
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "since": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ISO 8601 lower timestamp bound."
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "until": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ISO 8601 upper timestamp bound."
+          },
+          "user": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Owner-only: read one user scope hash."
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_audit_export",
+      "primary_category": "admin",
+      "profiles": [
+        "generic",
+        "claude-desktop",
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:65a553ad79402a1f4391d71b5d1c0d3e53a02c5e793d67319061a8dab81e5d64",
+      "title": "Export audit history"
+    },
+    "gramps_audit_search": {
+      "categories": [
+        "admin"
+      ],
+      "description": "Search the caller's authorized audit entries.\n\n    Owners may search every user in the tenant.  Reviewers may search only\n    their own entries.  Local mode reads only the configured local audit log.",
+      "description_hash": "sha256:0732e75892e85046455b9f194f9e600b909099b27c1fbf111f3fc95d7ca30b5a",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_audit_search"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match authenticated_actor or actor subject."
+          },
+          "actor_issuer": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "actor_subject": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "file_limit": {
+            "default": 100,
+            "description": "Owner-only: audit logs per page.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "file_offset": {
+            "default": 0,
+            "description": "Owner-only: zero-based audit-log page.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "since": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ISO 8601 lower timestamp bound."
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "until": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "ISO 8601 upper timestamp bound."
+          },
+          "user": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Owner-only: read one user scope hash."
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_audit_search",
+      "primary_category": "admin",
+      "profiles": [
+        "generic",
+        "claude-desktop",
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:29fc2ba4253712365d7a26e4001db691e650d7858d8eefbf0712937b900694c7",
+      "title": "Search audit history"
+    },
     "gramps_check_undo_transaction": {
       "categories": [
         "research"
@@ -1159,6 +1652,99 @@
       "schema_hash": "sha256:5a0974597c27795da3bcb3fad6edb0c02de2226bf468253b6faa81393628e7b0",
       "title": "Check a write batch"
     },
+    "gramps_collaboration_audit": {
+      "categories": [
+        "review"
+      ],
+      "description": "Read per-user collaboration audit history.\n\n    Members read their own rows.  Owners may read another member's rows or the\n    whole tree by supplying ``actor_issuer`` and ``actor_subject``.",
+      "description_hash": "sha256:68c94852620a8c4a7be7a6c0392e519278ab02b24d71fab4f3e24000e262f0c1",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_collaboration_audit"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "actor_issuer": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "actor_subject": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limit": {
+            "default": 100,
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_collaboration_audit",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:46b6a00743e3c157704f17076347e2732817f69d565a32d1ea292ea601038121",
+      "title": "Read collaboration audit history"
+    },
+    "gramps_collaboration_status": {
+      "categories": [
+        "review"
+      ],
+      "description": "Report the collaboration backend, workspace state, and caller role.",
+      "description_hash": "sha256:9c0db5e2c90cdf714e0a620bed85c19410f52761637151fe26e01165db2d5d83",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_collaboration_status"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "gramps_collaboration_status",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
+      "title": "Show collaboration status"
+    },
     "gramps_comment_proposal": {
       "categories": [
         "review"
@@ -1193,6 +1779,18 @@
             ],
             "default": null
           },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "proposal_id": {
             "description": "Proposal ID returned by a proposal tool.",
             "maxLength": 21,
@@ -1218,8 +1816,140 @@
         "legacy"
       ],
       "safety": "local_write",
-      "schema_hash": "sha256:ddb6241e5fad33c0dcb3cbf8ba5db5e65921908c62eaf9105418d191de80fa42",
+      "schema_hash": "sha256:8fa07e53535dfd81696c41daa23a22aec012a51ea99dbdad912181d3dfe20601",
       "title": "Comment on a proposal"
+    },
+    "gramps_compare_csv": {
+      "categories": [
+        "review"
+      ],
+      "description": "Parse a bounded people CSV and compare it to the active tree.\n\n    Creates a local diff session; no Gramps records are changed.  Rows are\n    privacy-filtered before they enter the session, and all changes remain\n    reviewable through the normal diff/apply path.\n\nUse when you need to compare a people CSV against the active tree.\n\nExample: Compare a people CSV: {\"file_path\": \"people.csv\"}",
+      "description_hash": "sha256:321b0d05ff9d5bf7168f1aa050747527aecc204cee0d7e7b1a4935cec82414af",
+      "example": {
+        "arguments": {
+          "file_path": "people.csv"
+        },
+        "title": "Compare a people CSV"
+      },
+      "guidance": {
+        "avoid_when": "you only need to read the tree; this creates a local diff session",
+        "examples": [
+          {
+            "arguments": {
+              "file_path": "people.csv"
+            },
+            "title": "Compare a people CSV"
+          }
+        ],
+        "related": [
+          "gramps_compare_gedcom",
+          "gramps_get_diff_session"
+        ],
+        "tags": [
+          "compare",
+          "csv",
+          "diff",
+          "import",
+          "review",
+          "spreadsheet"
+        ],
+        "use_when": "you need to compare a people CSV against the active tree"
+      },
+      "input_schema": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "auto_select": {
+            "default": "safe",
+            "enum": [
+              "safe",
+              "none",
+              "all"
+            ],
+            "type": "string"
+          },
+          "detect_deletions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "file_path": {
+            "description": "CSV file inside GRAMPS_MCP_IMPORT_ROOT.",
+            "type": "string"
+          },
+          "match_options": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "privacy": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "source_mode": {
+            "default": "patch",
+            "enum": [
+              "patch",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_compare_csv",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:0ebc9cc918f51da37f5b424199b58c307d3aab30a688d0326c9e379f2859bb42",
+      "title": "Compare a CSV file"
     },
     "gramps_compare_gedcom": {
       "categories": [
@@ -4191,6 +4921,196 @@
       "schema_hash": "sha256:cd7ffa4622b0514b6dd2b0aacaa07ea600574523e47bd6f528cd3cc3d3dbb3c0",
       "title": "Edit objects in bulk"
     },
+    "gramps_explain_conflicts": {
+      "categories": [
+        "research"
+      ],
+      "description": "Explain conflicting evidence without selecting a winning assertion.\n\nUse when you want conflicting evidence explained without choosing a winner.\n\nExample: Explain conflicts: {\"handle\": \"HANDLE\"}",
+      "description_hash": "sha256:326e72e30502e18c0d5354dc1c0d3c3ae7ef511f132cfcdf5edb455347b0ab98",
+      "example": {
+        "arguments": {
+          "handle": "HANDLE"
+        },
+        "title": "Explain conflicts"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [
+          {
+            "arguments": {
+              "handle": "HANDLE"
+            },
+            "title": "Explain conflicts"
+          }
+        ],
+        "related": [
+          "gramps_find_evidence_conflicts",
+          "gramps_get_proof_summary"
+        ],
+        "tags": [
+          "conflicts",
+          "evidence",
+          "citations",
+          "proof",
+          "ai"
+        ],
+        "use_when": "you want conflicting evidence explained without choosing a winner"
+      },
+      "input_schema": {
+        "$defs": {
+          "PrivacyPolicy": {
+            "description": "Controls how private and living-person data is shared.",
+            "properties": {
+              "include_private": {
+                "default": false,
+                "type": "boolean"
+              },
+              "living": {
+                "default": "exclude_all",
+                "enum": [
+                  "exclude_all",
+                  "full_name_only",
+                  "last_name_only",
+                  "initials",
+                  "replace_complete_name",
+                  "include_all"
+                ],
+                "type": "string"
+              },
+              "years_after_death": {
+                "default": 0,
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "title": "PrivacyPolicy",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "handle": {
+            "description": "Opaque Gramps object handle returned by search/list tools.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "include_family": {
+            "default": true,
+            "type": "boolean"
+          },
+          "max_citations": {
+            "default": 100,
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrivacyPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_explain_conflicts",
+      "primary_category": "research",
+      "profiles": [
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:da0c12545e0a8fa5d225719035d6283b3f94a051f9f8001727c4a3357819886e",
+      "title": "Explain conflicting evidence"
+    },
+    "gramps_export_csv": {
+      "categories": [
+        "core"
+      ],
+      "description": "Export people and vital events as bounded, privacy-filtered CSV.\n\n    Returns UTF-8 CSV text.  The export never writes to Gramps.  Private and\n    living people are filtered with the same policy machinery as other\n    exports; spreadsheet formula prefixes are escaped.\n\nUse when you need a bounded, privacy-filtered people CSV.\n\nExample: Export people CSV: {\"privacy\": {\"living\": \"include_all\"}}",
+      "description_hash": "sha256:f8c0f203c8cc80881d10ea9f8681bd8f438d6c69ccda1656dbadb695e604c4ef",
+      "example": {
+        "arguments": {
+          "privacy": {
+            "living": "include_all"
+          }
+        },
+        "title": "Export people CSV"
+      },
+      "guidance": {
+        "avoid_when": "you need a complete GEDCOM export; CSV is a people/vital-events subset",
+        "examples": [
+          {
+            "arguments": {
+              "privacy": {
+                "living": "include_all"
+              }
+            },
+            "title": "Export people CSV"
+          }
+        ],
+        "related": [
+          "gramps_export_tree",
+          "gramps_compare_csv"
+        ],
+        "tags": [
+          "export",
+          "csv",
+          "spreadsheet",
+          "privacy",
+          "people"
+        ],
+        "use_when": "you need a bounded, privacy-filtered people CSV"
+      },
+      "input_schema": {
+        "properties": {
+          "privacy": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_export_csv",
+      "primary_category": "core",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:a7efafa3c94932c68ba9026b27695f00911c8617905c3407cf1470b44b0c57b3",
+      "title": "Export people to CSV"
+    },
     "gramps_export_tree": {
       "categories": [
         "research"
@@ -4643,6 +5563,20 @@
               }
             ],
             "default": null
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "required": [
@@ -4658,7 +5592,7 @@
         "legacy"
       ],
       "safety": "read_only",
-      "schema_hash": "sha256:0376534e753ac4cfd4b7e594c8030179b37a3c5254469911b51d17c61ddad046",
+      "schema_hash": "sha256:15b03ea5947e6584ac24e1a35ce480974b3d845d58c38f1d030965ff1b278fd2",
       "title": "Find duplicate candidates"
     },
     "gramps_find_duplicate_people": {
@@ -4726,10 +5660,31 @@
             "default": null
           },
           "threshold": {
-            "default": 0.82,
-            "maximum": 1.0,
-            "minimum": 0.5,
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.5,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "weights": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           }
         },
         "type": "object"
@@ -4742,7 +5697,7 @@
         "legacy"
       ],
       "safety": "read_only",
-      "schema_hash": "sha256:5e8185dc76eebbd962ccaa91eb5b7f6476be9cfd565c56b2d8dfadfbaecde53b",
+      "schema_hash": "sha256:431c84582466a2a15e0fc63f6de7b9e66dea880993fdaf7abc09576198228509",
       "title": "Find duplicate people"
     },
     "gramps_find_evidence_conflicts": {
@@ -10043,6 +10998,65 @@
       "schema_hash": "sha256:8210bcc9e51cf33d2c09fadd3bd1a6d7efd426f31e55491a98b86d4fb5069e13",
       "title": "Get a write batch"
     },
+    "gramps_grant_collaboration_role": {
+      "categories": [
+        "review"
+      ],
+      "description": "Grant or change a member's role. Requires the owner role.",
+      "description_hash": "sha256:127980a68441283fdf1e9b1838e4f926b940c3bbe765d2b39f5ac96899d41d01",
+      "example": {
+        "arguments": {
+          "issuer": "example",
+          "role": "viewer",
+          "subject": "example"
+        },
+        "title": "Example gramps_grant_collaboration_role"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "issuer": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "viewer",
+              "commenter",
+              "reviewer",
+              "owner"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "subject",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_grant_collaboration_role",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:047a18244b7c2d25d3c4151ff31099ecc9c3e2c4d936cb8ec6a71cd4d4ba481e",
+      "title": "Grant a collaboration role"
+    },
     "gramps_import_file": {
       "categories": [
         "admin",
@@ -10393,6 +11407,89 @@
       "schema_hash": "sha256:8adf8b5c045d5823271d89be8ae49b55dc15fec5bbf15288254e9c5f2a139dfc",
       "title": "List Gramps objects"
     },
+    "gramps_list_assignments": {
+      "categories": [
+        "review"
+      ],
+      "description": "List assignments visible to the caller, defaulting to their own.",
+      "description_hash": "sha256:30f9cb75599a8bb34aadbb37907139660b0f7dc496a5c9caaa2aae0a1aea3221",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_list_assignments"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "assignee_issuer": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "assignee_subject": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "mine": {
+            "default": true,
+            "type": "boolean"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "pattern": "^prop_[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "default": "all",
+            "enum": [
+              "open",
+              "done",
+              "cancelled",
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_list_assignments",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:ff58a465be8a24a68a07b518274f4adf416ac9c148324c243b83deef30b3220a",
+      "title": "List proposal assignments"
+    },
     "gramps_list_backups": {
       "categories": [
         "admin"
@@ -10539,6 +11636,36 @@
       "schema_hash": "sha256:efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
       "title": "List change subscriptions"
     },
+    "gramps_list_collaboration_members": {
+      "categories": [
+        "review"
+      ],
+      "description": "List members and roles for this tree's collaboration workspace.",
+      "description_hash": "sha256:294e115cdc3252811026f7c369383aaf3eaad71344fe4b0651982f0b8d42194d",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_list_collaboration_members"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "gramps_list_collaboration_members",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
+      "title": "List collaboration members"
+    },
     "gramps_list_diff_sessions": {
       "categories": [
         "review"
@@ -10655,6 +11782,88 @@
       "safety": "read_only",
       "schema_hash": "sha256:efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
       "title": "List import formats"
+    },
+    "gramps_list_mentions": {
+      "categories": [
+        "review"
+      ],
+      "description": "List @mentions addressed to the authenticated user.",
+      "description_hash": "sha256:50ebbc64252fa01e67e28706772daac9dddf8892800bd3c0e1eb7a29c18f25a4",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_list_mentions"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "default": 100,
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "unread_only": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_list_mentions",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:523dc2791c96099f5cf70e3a7647564646d58d5f92130c032832b6e827fe6419",
+      "title": "List my mentions"
+    },
+    "gramps_list_notifications": {
+      "categories": [
+        "review"
+      ],
+      "description": "List the caller's collaboration notifications.",
+      "description_hash": "sha256:a79f4488de8aeceacb123604cc96a00528a745b8a7ae9124c19ee4edf1cb79fe",
+      "example": {
+        "arguments": {},
+        "title": "Example gramps_list_notifications"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "limit": {
+            "default": 100,
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "unread_only": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_list_notifications",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:523dc2791c96099f5cf70e3a7647564646d58d5f92130c032832b6e827fe6419",
+      "title": "List my notifications"
     },
     "gramps_list_proposals": {
       "categories": [
@@ -13046,6 +14255,149 @@
       "schema_hash": "sha256:b9b07f0b9c3df4132facfa49527b6d94cfe14d9d9260ae152721063c01072646",
       "title": "Recommend next records"
     },
+    "gramps_record_match_feedback": {
+      "categories": [
+        "research"
+      ],
+      "description": "Record an explicit duplicate decision for private local learning.\n\n    Feedback is stored only in this tenant/user scope. It is never shared\n    unless the user runs the explicit export/aggregation command with consent.\n\nUse when you want to record an explicit accept/reject decision for private local learning.\n\nExample: Reject a false duplicate: {\"decision\": \"reject\", \"left_handle\": \"HANDLE1\", \"right_handle\": \"HANDLE2\"}",
+      "description_hash": "sha256:c53fc5f457c8f501f80bc2ae8f4425d8f081a94ec48296527e31a4fe30fd8447",
+      "example": {
+        "arguments": {
+          "decision": "reject",
+          "left_handle": "HANDLE1",
+          "right_handle": "HANDLE2"
+        },
+        "title": "Reject a false duplicate"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [
+          {
+            "arguments": {
+              "decision": "reject",
+              "left_handle": "HANDLE1",
+              "right_handle": "HANDLE2"
+            },
+            "title": "Reject a false duplicate"
+          }
+        ],
+        "related": [
+          "gramps_suggest_matches",
+          "gramps_find_duplicate_people"
+        ],
+        "tags": [
+          "feedback",
+          "learning",
+          "duplicates",
+          "review",
+          "local"
+        ],
+        "use_when": "you want to record an explicit accept/reject decision for private local learning"
+      },
+      "input_schema": {
+        "properties": {
+          "decision": {
+            "enum": [
+              "accept",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "features": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "left_handle": {
+            "description": "Opaque Gramps object handle returned by search/list tools.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "object_type": {
+            "default": "person",
+            "enum": [
+              "person",
+              "place",
+              "source",
+              "media",
+              "family"
+            ],
+            "type": "string"
+          },
+          "query_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "right_handle": {
+            "description": "Opaque Gramps object handle returned by search/list tools.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "left_handle",
+          "right_handle",
+          "decision"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_record_match_feedback",
+      "primary_category": "research",
+      "profiles": [
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:967814502e25be4a8720dcbb190b9ce9a9205462da81b640d0b30a3eb6bb331a",
+      "title": "Record an explicit match decision"
+    },
     "gramps_recover_write_batch": {
       "categories": [
         "writes"
@@ -13218,6 +14570,18 @@
             ],
             "default": null
           },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "note": {
             "default": "",
             "maxLength": 1000,
@@ -13242,7 +14606,7 @@
         "legacy"
       ],
       "safety": "local_write",
-      "schema_hash": "sha256:31331869a06a9aeb802033259c363c0da2b24052c2181585cb1f90d3237da125",
+      "schema_hash": "sha256:4169aba27fc815a4514e37e8bd571fd2b6738b1978e18c6fb2d8ab79dc2ed76b",
       "title": "Reject a proposal"
     },
     "gramps_repair_tree": {
@@ -13324,6 +14688,133 @@
       "safety": "admin",
       "schema_hash": "sha256:cdef51c2563c8a7720d44a07ad780ffc1a5810e1062303b8ea4a834e9b0c3e67",
       "title": "Repair a tree"
+    },
+    "gramps_research_plan": {
+      "categories": [
+        "research"
+      ],
+      "description": "Build a research plan whose claims cite existing evidence only.\n\nUse when you want a citation-grounded research plan for one person.\n\nExample: Plan research for a person: {\"handle\": \"HANDLE\", \"question\": \"Which records support the birth date?\"}",
+      "description_hash": "sha256:dc3f62af1ba0674c8a4c2e3c55b253c7831772d3c5ca534090225e171007ce01",
+      "example": {
+        "arguments": {
+          "handle": "HANDLE",
+          "question": "Which records support the birth date?"
+        },
+        "title": "Plan research for a person"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [
+          {
+            "arguments": {
+              "handle": "HANDLE",
+              "question": "Which records support the birth date?"
+            },
+            "title": "Plan research for a person"
+          }
+        ],
+        "related": [
+          "gramps_get_person_briefing",
+          "gramps_suggest_research_questions"
+        ],
+        "tags": [
+          "research",
+          "plan",
+          "citations",
+          "evidence",
+          "ai"
+        ],
+        "use_when": "you want a citation-grounded research plan for one person"
+      },
+      "input_schema": {
+        "$defs": {
+          "PrivacyPolicy": {
+            "description": "Controls how private and living-person data is shared.",
+            "properties": {
+              "include_private": {
+                "default": false,
+                "type": "boolean"
+              },
+              "living": {
+                "default": "exclude_all",
+                "enum": [
+                  "exclude_all",
+                  "full_name_only",
+                  "last_name_only",
+                  "initials",
+                  "replace_complete_name",
+                  "include_all"
+                ],
+                "type": "string"
+              },
+              "years_after_death": {
+                "default": 0,
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "title": "PrivacyPolicy",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "handle": {
+            "description": "Opaque Gramps object handle returned by search/list tools.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "include_family": {
+            "default": true,
+            "type": "boolean"
+          },
+          "max_citations": {
+            "default": 100,
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrivacyPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "question": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_research_plan",
+      "primary_category": "research",
+      "profiles": [
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:200c583654ff1ea3d990c75f41e9fe78dfb1c1afd738aa1a9daad35933d1fe5f",
+      "title": "Build a citation-grounded research plan"
     },
     "gramps_research_query": {
       "categories": [
@@ -13962,6 +15453,54 @@
       "safety": "local_write",
       "schema_hash": "sha256:7d652dd1018df3748a2c15d33f88154e14f308b6e998031ddf6583ba7fadaa32",
       "title": "Retry a change webhook delivery"
+    },
+    "gramps_revoke_collaboration_role": {
+      "categories": [
+        "review"
+      ],
+      "description": "Revoke a member's role. Requires owner; the last owner is protected.",
+      "description_hash": "sha256:edf5aa050dc34550ccdd1a06e466bafd4e235b8e9144a69e8cb751979b4f6c19",
+      "example": {
+        "arguments": {
+          "issuer": "example",
+          "subject": "example"
+        },
+        "title": "Example gramps_revoke_collaboration_role"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "issuer": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "issuer",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_revoke_collaboration_role",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:109ed234b7a3b97c6db1320f2af3a7d0246c0a11e3fa629dc81285e15dff5687",
+      "title": "Revoke a collaboration role"
     },
     "gramps_save_custom_filter": {
       "categories": [
@@ -14884,6 +16423,169 @@
       "schema_hash": "sha256:42527b005c8ef168824e2b4c3889452ca14781f138ff073ce5a03bab382c3eb3",
       "title": "Enable or disable a tree"
     },
+    "gramps_suggest_matches": {
+      "categories": [
+        "research"
+      ],
+      "description": "Suggest duplicate matches with handle/citation-grounded claims.\n\n    Candidates never trigger a merge. Review both records and their evidence,\n    then use the merge preview/planning tools before deciding. AI is opt-in;\n    deterministic scores are returned when it is disabled or fails.\n\nUse when you want duplicate match suggestions with feature evidence; AI is optional and never merges.\n\nExample: Suggest duplicate matches: {\"limit\": 10, \"object_type\": \"person\"}",
+      "description_hash": "sha256:34c3f88acff34c371e33c8a345c41cf1572d8e65bcacadb7c447d806c95e1282",
+      "example": {
+        "arguments": {
+          "limit": 10,
+          "object_type": "person"
+        },
+        "title": "Suggest duplicate matches"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [
+          {
+            "arguments": {
+              "limit": 10,
+              "object_type": "person"
+            },
+            "title": "Suggest duplicate matches"
+          },
+          {
+            "arguments": {
+              "left_handle": "HANDLE1",
+              "object_type": "person",
+              "right_handle": "HANDLE2"
+            },
+            "title": "Compare two people"
+          }
+        ],
+        "related": [
+          "gramps_find_duplicate_people",
+          "gramps_preview_merge"
+        ],
+        "tags": [
+          "duplicates",
+          "matching",
+          "suggestions",
+          "evidence",
+          "learning"
+        ],
+        "use_when": "you want duplicate match suggestions with feature evidence; AI is optional and never merges"
+      },
+      "input_schema": {
+        "$defs": {
+          "PrivacyPolicy": {
+            "description": "Controls how private and living-person data is shared.",
+            "properties": {
+              "include_private": {
+                "default": false,
+                "type": "boolean"
+              },
+              "living": {
+                "default": "exclude_all",
+                "enum": [
+                  "exclude_all",
+                  "full_name_only",
+                  "last_name_only",
+                  "initials",
+                  "replace_complete_name",
+                  "include_all"
+                ],
+                "type": "string"
+              },
+              "years_after_death": {
+                "default": 0,
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "title": "PrivacyPolicy",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "left_handle": {
+            "anyOf": [
+              {
+                "description": "Opaque Gramps object handle returned by search/list tools.",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 25,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "object_type": {
+            "default": "person",
+            "enum": [
+              "person",
+              "place",
+              "source",
+              "media",
+              "family"
+            ],
+            "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrivacyPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "right_handle": {
+            "anyOf": [
+              {
+                "description": "Opaque Gramps object handle returned by search/list tools.",
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.5,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "gramps_suggest_matches",
+      "primary_category": "research",
+      "profiles": [
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:2ad3ae67e1770e8390a005f33503cf7be690c3ece7585fcbdb3d36a214225f0e",
+      "title": "Suggest duplicate matches"
+    },
     "gramps_suggest_research_questions": {
       "categories": [
         "essential",
@@ -15008,6 +16710,109 @@
       "safety": "read_only",
       "schema_hash": "sha256:14bca0f07d300fe684c8d933420149510df9f7865976ba01c00327d35407fde1",
       "title": "Suggest research questions"
+    },
+    "gramps_suggest_source_quality": {
+      "categories": [
+        "research"
+      ],
+      "description": "Suggest source-quality improvements grounded in the source handle.\n\nUse when you want source-quality improvements grounded in an existing source.\n\nExample: Review source quality: {\"source_handle\": \"HANDLE\"}",
+      "description_hash": "sha256:4ec75730e833cafe5ac410586492507c20bb3d3ea3a76ba0f159930478ad0770",
+      "example": {
+        "arguments": {
+          "source_handle": "HANDLE"
+        },
+        "title": "Review source quality"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [
+          {
+            "arguments": {
+              "source_handle": "HANDLE"
+            },
+            "title": "Review source quality"
+          }
+        ],
+        "related": [
+          "gramps_get_source_backed_biography",
+          "gramps_find_uncited_records"
+        ],
+        "tags": [
+          "source",
+          "quality",
+          "citations",
+          "repository",
+          "ai"
+        ],
+        "use_when": "you want source-quality improvements grounded in an existing source"
+      },
+      "input_schema": {
+        "$defs": {
+          "PrivacyPolicy": {
+            "description": "Controls how private and living-person data is shared.",
+            "properties": {
+              "include_private": {
+                "default": false,
+                "type": "boolean"
+              },
+              "living": {
+                "default": "exclude_all",
+                "enum": [
+                  "exclude_all",
+                  "full_name_only",
+                  "last_name_only",
+                  "initials",
+                  "replace_complete_name",
+                  "include_all"
+                ],
+                "type": "string"
+              },
+              "years_after_death": {
+                "default": 0,
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "title": "PrivacyPolicy",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PrivacyPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "source_handle": {
+            "description": "Opaque Gramps object handle returned by search/list tools.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_handle"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_suggest_source_quality",
+      "primary_category": "research",
+      "profiles": [
+        "claude-code",
+        "hermes",
+        "legacy"
+      ],
+      "safety": "read_only",
+      "schema_hash": "sha256:667c9fd53ed36eb367072677e6bda6ad2e6247ce2ae92d7dbdbeaa328a8c2834",
+      "title": "Suggest source-quality improvements"
     },
     "gramps_translate": {
       "categories": [
@@ -15401,6 +17206,68 @@
       "safety": "write",
       "schema_hash": "sha256:74ea94aadd5efb3117ed73f0b749996582de17064d078b81ed8356c9af5d5ce8",
       "title": "Undo a write batch"
+    },
+    "gramps_update_assignment": {
+      "categories": [
+        "review"
+      ],
+      "description": "Update an assignment's status with optimistic concurrency.",
+      "description_hash": "sha256:6eeab54b312d0915fed93c8f2daf80f2551070d3af8c6df470b8ed05256e429f",
+      "example": {
+        "arguments": {
+          "assignment_id": "example",
+          "status": "open"
+        },
+        "title": "Example gramps_update_assignment"
+      },
+      "guidance": {
+        "avoid_when": "",
+        "examples": [],
+        "related": [],
+        "tags": [],
+        "use_when": ""
+      },
+      "input_schema": {
+        "properties": {
+          "assignment_id": {
+            "pattern": "^asgn_[0-9a-f]{16}$",
+            "type": "string"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignment_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "name": "gramps_update_assignment",
+      "primary_category": "review",
+      "profiles": [
+        "legacy"
+      ],
+      "safety": "local_write",
+      "schema_hash": "sha256:153b8740f2d504232a3add0cee9757dcb371d5d6cd7aa07944c6fdcda1e035d1",
+      "title": "Update an assignment"
     },
     "gramps_update_change_subscription": {
       "categories": [

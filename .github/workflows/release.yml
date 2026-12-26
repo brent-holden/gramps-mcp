@@ -103,6 +103,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
@@ -111,7 +115,7 @@ jobs:
       - uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         id: meta
         with:
-          images: ghcr.io/brent-holden/gramps-mcp
+          images: ghcr.io/brent-holden/gramps-web-mcp
           tags: |
             type=raw,value=latest,enable=${{ !github.event.release.prerelease }}
             type=raw,value=${{ needs.verify.outputs.tag }}
@@ -119,6 +123,7 @@ jobs:
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -283,73 +288,46 @@ jobs:
       TAG: ${{ needs.verify.outputs.tag }}
       PRERELEASE: ${{ github.event.release.prerelease }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          platforms: arm64
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify tags and run the published image
+      - name: Verify manifest tags and run both architectures
+        env:
+          IMAGE: ghcr.io/brent-holden/gramps-web-mcp
         run: |
           set -euo pipefail
-          image="ghcr.io/brent-holden/gramps-mcp"
-          digest_for() {
-            docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'
-          }
-          expected=("$image:$VERSION" "$image:$TAG")
+          args=(
+            --image "$IMAGE"
+            --tag "$VERSION"
+            --tag "$TAG"
+            --platform linux/amd64
+            --platform linux/arm64
+            --expected-version "$VERSION"
+            --retries 1
+            --interval 0
+          )
           if [[ "$PRERELEASE" != "true" ]]; then
-            expected+=("$image:latest")
+            args+=(--tag latest)
           fi
           verified=false
           for attempt in $(seq 1 10); do
-            digests=()
-            ok=true
-            for ref in "${expected[@]}"; do
-              if digest="$(digest_for "$ref")"; then
-                digests+=("$digest")
-              else
-                ok=false
-                break
-              fi
-            done
-            if [[ "$ok" == true ]]; then
-              first="${digests[0]}"
-              for digest in "${digests[@]}"; do
-                if [[ "$digest" != "$first" ]]; then
-                  ok=false
-                  break
-                fi
-              done
-            fi
-            if [[ "$ok" == true ]]; then
+            if ./scripts/verify-container-manifest.sh "${args[@]}"; then
               verified=true
               break
             fi
-            echo "GHCR tag verification attempt ${attempt} failed; retrying"
+            echo "GHCR verification attempt ${attempt} failed; retrying"
             sleep 15
           done
           if [[ "$verified" != true ]]; then
-            echo "GHCR tags did not resolve to one digest: ${expected[*]}" >&2
+            echo "GHCR multi-architecture verification failed for ${IMAGE}:${VERSION}" >&2
             exit 1
           fi
-          docker pull "$image:$VERSION"
-          docker run -d --name gramps-mcp-verify \
-            -e GRAMPS_API_URL=http://127.0.0.1:59999 \
-            -e GRAMPS_USERNAME=test \
-            -e GRAMPS_PASSWORD=test \
-            -p 127.0.0.1:18000:8000 \
-            "$image:$VERSION"
-          for attempt in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18000/health >/tmp/gramps-health.json 2>/dev/null; then
-              cat /tmp/gramps-health.json
-              python3 -c 'import json; d=json.load(open("/tmp/gramps-health.json")); assert d.get("status") == "healthy", d'
-              docker rm -f gramps-mcp-verify >/dev/null
-              exit 0
-            fi
-            sleep 2
-          done
-          docker logs gramps-mcp-verify
-          docker rm -f gramps-mcp-verify >/dev/null 2>&1 || true
-          exit 1
 
   mcpb-smoke:
     needs: [verify, mcpb]
@@ -450,13 +428,13 @@ jobs:
       - name: Verify formula URL and SHA with Homebrew
         run: |
           set -euo pipefail
-          brew tap brent-holden/gramps-mcp "$GITHUB_WORKSPACE"
-          brew fetch --formula brent-holden/gramps-mcp/gramps-web-mcp
+          brew tap brent-holden/gramps-web-mcp "$GITHUB_WORKSPACE"
+          brew fetch --formula brent-holden/gramps-web-mcp/gramps-web-mcp
       - name: Build and test the refreshed formula
         run: |
           set -euo pipefail
-          brew install --build-from-source brent-holden/gramps-mcp/gramps-web-mcp
-          brew test brent-holden/gramps-mcp/gramps-web-mcp
+          brew install --build-from-source brent-holden/gramps-web-mcp/gramps-web-mcp
+          brew test brent-holden/gramps-web-mcp/gramps-web-mcp
       - name: Open formula refresh PR
         if: steps.refresh.outputs.changed == 'true'
         env:

@@ -246,6 +246,28 @@ BASE_BUDGETS: dict[str, Budget] = {
 }
 
 
+# Operational (non-harness) budgets.  These are checked by deployment
+# smoke tests and the WS8 budget gate rather than the synthetic-tree harness.
+OPERATIONAL_BUDGETS: dict[str, Budget] = {
+    "audit-search": Budget(
+        max_http_requests=0,
+        max_p95_ms=250.0,
+        max_rss_mb=32.0,
+        notes="Local JSONL audit search; no Gramps API calls.",
+    ),
+    "audit-export": Budget(
+        max_http_requests=0,
+        max_p95_ms=1_000.0,
+        max_rss_mb=64.0,
+        notes="Bounded redacted JSONL export; no Gramps API calls.",
+    ),
+    "dr-restore": Budget(
+        max_p95_ms=15 * 60 * 1000.0,
+        notes="Disposable-stack restore RTO target (15 minutes).",
+    ),
+}
+
+
 def _scan_pages(counts: dict[str, int], page_size: int) -> int:
     return sum(
         max(1, math.ceil(counts.get(object_type, 0) / max(1, page_size)))
@@ -311,12 +333,18 @@ def budget_names() -> tuple[str, ...]:
     return tuple(sorted(BASE_BUDGETS))
 
 
+def operational_budget_names() -> tuple[str, ...]:
+    return tuple(sorted(OPERATIONAL_BUDGETS))
+
+
 __all__ = [
     "BASE_BUDGETS",
+    "OPERATIONAL_BUDGETS",
     "Budget",
     "INDEX_TYPES",
     "OBJECT_TYPES",
     "READ_TYPES",
     "budget_names",
+    "operational_budget_names",
     "resolve_budget",
 ]

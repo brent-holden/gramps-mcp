@@ -33,6 +33,7 @@ from gramps_mcp.extras_read import gramps_get_task, gramps_list_tasks
 from gramps_mcp.http_auth import (
     CompositeTokenVerifier,
     IntrospectionTokenVerifier,
+    JwtTokenVerifier,
     StaticTokenVerifier,
     build_http_auth,
 )
@@ -1073,6 +1074,7 @@ async def test_introspection_active_token_and_request_shape():
         "iss": "https://idp.example.com",
         "sub": "user-1",
         "aud": ["https://other.example.com", "https://mcp.example.com"],
+        "auth_method": "introspection",
     }
 
     request = seen[0]
@@ -1354,6 +1356,265 @@ def test_http_auth_config_modes_and_validation(monkeypatch):
     monkeypatch.setenv("GRAMPS_MCP_HTTP_REQUIRED_SCOPES", "bad scope")
     with pytest.raises(ValueError, match="invalid scope"):
         http_auth_config()
+
+
+def test_http_auth_config_jwt_modes_and_validation(monkeypatch):
+    for name in (
+        "GRAMPS_MCP_HTTP_TOKEN",
+        "GRAMPS_MCP_HTTP_INTROSPECTION_URL",
+        "GRAMPS_MCP_HTTP_INTROSPECTION_CLIENT_ID",
+        "GRAMPS_MCP_HTTP_INTROSPECTION_CLIENT_SECRET",
+        "GRAMPS_MCP_HTTP_ISSUER_URL",
+        "GRAMPS_MCP_HTTP_RESOURCE_URL",
+        "GRAMPS_MCP_HTTP_JWT_ENABLED",
+        "GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL",
+        "GRAMPS_MCP_HTTP_JWKS_URL",
+        "GRAMPS_MCP_HTTP_JWT_ALGORITHMS",
+        "GRAMPS_MCP_HTTP_JWT_AUDIENCE",
+        "GRAMPS_MCP_HTTP_REQUIRED_SCOPES",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ENABLED", "true")
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_ISSUER_URL", "https://idp.example.com"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_RESOURCE_URL", "https://mcp.example.com"
+    )
+    config = http_auth_config()
+    assert config.enabled is True
+    assert config.mode == "jwt"
+    assert config.jwt_discovery_url == (
+        "https://idp.example.com/.well-known/openid-configuration"
+    )
+    assert config.jwt_audience_value == "https://mcp.example.com"
+    assert config.required_scopes == ("gramps",)
+    assert load_settings().http_auth_mode == "jwt"
+
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_TOKEN", "static")
+    assert http_auth_config().mode == "static+jwt"
+    monkeypatch.delenv("GRAMPS_MCP_HTTP_TOKEN")
+
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_INTROSPECTION_URL",
+        "https://idp.example.com/introspect",
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_INTROSPECTION_CLIENT_ID", "client"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_INTROSPECTION_CLIENT_SECRET", "secret"
+    )
+    assert http_auth_config().mode == "introspection+jwt"
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_TOKEN", "static")
+    assert (
+        http_auth_config().mode == "static+introspection+jwt"
+    )
+
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ALGORITHMS", "HS256")
+    with pytest.raises(ValueError, match="asymmetric"):
+        http_auth_config()
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ALGORITHMS", "none")
+    with pytest.raises(ValueError, match="asymmetric"):
+        http_auth_config()
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_JWT_ALGORITHMS", "RS256, ES256"
+    )
+    assert http_auth_config().jwt_algorithms == ("RS256", "ES256")
+
+
+def test_settings_http_auth_mode_jwt_composites():
+    assert make_settings().http_auth_mode == "none"
+    assert make_settings(http_jwt_enabled=True).http_auth_mode == "jwt"
+    assert (
+        make_settings(
+            http_token="static", http_jwt_enabled=True
+        ).http_auth_mode
+        == "static+jwt"
+    )
+    assert (
+        make_settings(
+            http_introspection_url="https://idp.example.com/introspect",
+            http_jwt_enabled=True,
+        ).http_auth_mode
+        == "introspection+jwt"
+    )
+    assert (
+        make_settings(
+            http_token="static",
+            http_introspection_url="https://idp.example.com/introspect",
+            http_jwt_enabled=True,
+        ).http_auth_mode
+        == "static+introspection+jwt"
+    )
+
+
+def test_http_auth_config_jwt_endpoints_and_cache_settings(monkeypatch):
+    for name in (
+        "GRAMPS_MCP_HTTP_TOKEN",
+        "GRAMPS_MCP_HTTP_INTROSPECTION_URL",
+        "GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL",
+        "GRAMPS_MCP_HTTP_JWKS_URL",
+        "GRAMPS_MCP_HTTP_JWT_AUDIENCE",
+        "GRAMPS_MCP_HTTP_CLOCK_SKEW",
+        "GRAMPS_MCP_HTTP_JWKS_CACHE_TTL",
+        "GRAMPS_MCP_HTTP_JWKS_MIN_REFRESH_INTERVAL",
+        "GRAMPS_MCP_HTTP_JWKS_NEGATIVE_TTL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ENABLED", "true")
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_ISSUER_URL", "https://idp.example.com"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_RESOURCE_URL", "https://mcp.example.com"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_JWKS_URL", "https://idp.example.com/jwks"
+    )
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_CLOCK_SKEW", "12.5")
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWKS_CACHE_TTL", "120")
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWKS_MIN_REFRESH_INTERVAL", "7")
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWKS_NEGATIVE_TTL", "9")
+
+    config = http_auth_config()
+    assert config.jwks_url == "https://idp.example.com/jwks"
+    assert config.jwt_clock_skew == 12.5
+    assert config.jwks_cache_ttl == 120.0
+    assert config.jwks_min_refresh_interval == 7.0
+    assert config.jwks_negative_ttl == 9.0
+    # Discovery remains the default when only an explicit JWKS URL is set.
+    assert config.jwt_discovery_url == (
+        "https://idp.example.com/.well-known/openid-configuration"
+    )
+
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_JWKS_URL", "http://idp.example.com/jwks"
+    )
+    with pytest.raises(ValueError, match="HTTPS"):
+        http_auth_config()
+
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_JWKS_URL", "https://idp.example.com/jwks"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL",
+        "http://idp.example.com/.well-known/openid-configuration",
+    )
+    with pytest.raises(ValueError, match="HTTPS"):
+        http_auth_config()
+
+
+def test_build_server_jwt_overrides_ignore_whitespace_env(monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ENABLED", "true")
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_ISSUER_URL", "https://old.example.com"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_RESOURCE_URL",
+        "https://old-resource.example.com",
+    )
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_OIDC_DISCOVERY_URL", "   ")
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_AUDIENCE", "   ")
+
+    server = build_server(
+        enable_writes=False,
+        http_issuer_url="https://new.example.com",
+        http_resource_url="https://new-resource.example.com",
+        transport="streamable-http",
+    )
+    verifier = server._token_verifier
+    assert isinstance(verifier, JwtTokenVerifier)
+    assert verifier._issuer == "https://new.example.com"
+    assert verifier._discovery_url == (
+        "https://new.example.com/.well-known/openid-configuration"
+    )
+    assert verifier._audience == ("https://new-resource.example.com",)
+
+
+def test_build_http_auth_jwt_only_and_composite_order():
+    from gramps_mcp.config import HttpAuthConfig
+
+    jwt_only = HttpAuthConfig(
+        jwt_enabled=True,
+        issuer_url="https://idp.example.com",
+        resource_url="https://mcp.example.com",
+    )
+    _, verifier = build_http_auth(jwt_only)
+    assert isinstance(verifier, JwtTokenVerifier)
+
+    composite_config = HttpAuthConfig(
+        token="static",
+        jwt_enabled=True,
+        issuer_url="https://idp.example.com",
+        resource_url="https://mcp.example.com",
+    )
+    _, composite = build_http_auth(composite_config)
+    assert isinstance(composite, CompositeTokenVerifier)
+    assert isinstance(composite._verifiers[0], StaticTokenVerifier)
+    assert isinstance(composite._verifiers[1], JwtTokenVerifier)
+
+
+@pytest.mark.anyio
+async def test_capabilities_reports_jwt_only_auth(gramps_env, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ENABLED", "true")
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_ISSUER_URL", "https://idp.example.com"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_RESOURCE_URL", "https://mcp.example.com"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        return httpx.Response(404, json={})
+
+    async with connect(monkeypatch, handler) as client:
+        result = await client.call_tool("gramps_get_capabilities", {})
+    assert result.structured_content["http_auth"] == {
+        "mode": "jwt",
+        "required_scopes": ["gramps"],
+    }
+
+
+@pytest.mark.anyio
+async def test_doctor_reports_jwt_only_auth(gramps_env, monkeypatch):
+    monkeypatch.setenv("GRAMPS_MCP_HTTP_JWT_ENABLED", "true")
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_ISSUER_URL", "https://idp.example.com"
+    )
+    monkeypatch.setenv(
+        "GRAMPS_MCP_HTTP_RESOURCE_URL", "https://mcp.example.com"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = token_response(request)
+        if token:
+            return token
+        if request.url.path == "/api/metadata/":
+            return httpx.Response(
+                200,
+                json={
+                    "gramps_webapi": {"version": "3.27.2"},
+                    "gramps": {"version": "6.0.8"},
+                },
+            )
+        return httpx.Response(404, json={})
+
+    real_client = GrampsClient
+
+    def factory(settings):
+        return real_client(settings, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(doctor_module, "GrampsClient", factory)
+    result = await doctor_module._check()
+    assert result["http_auth"] == {
+        "mode": "jwt",
+        "required_scopes": ["gramps"],
+    }
 
 
 @pytest.mark.anyio

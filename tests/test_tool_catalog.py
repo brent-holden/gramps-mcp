@@ -54,7 +54,7 @@ def test_manifest_matches_live_all_tools_surface():
     assert manifest is not None
     live = {tool.name for tool in _all_tools()}
     assert set(manifest["tools"]) == live
-    assert len(live) == 192
+    assert len(live) == 213
 
 
 def test_manifest_entries_have_required_metadata():

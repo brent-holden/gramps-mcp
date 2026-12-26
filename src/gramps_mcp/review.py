@@ -131,11 +131,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _store(ctx: Context) -> ReviewStore:
-    return ReviewStore(settings(ctx).review_dir)
+def _store(ctx: Context) -> Any:
+    from .tenancy import active_review_store
+
+    return active_review_store(ctx)
 
 
 def _actor(ctx: Context, value: str | None) -> str:
+    from .collaboration import authenticated_actor_label
+
+    authenticated = authenticated_actor_label(ctx)
+    if authenticated is not None:
+        return authenticated[:100]
     if value and value.strip():
         return value.strip()[:100]
     return settings(ctx).review_actor
@@ -177,6 +184,7 @@ def _summary(proposal: Proposal) -> dict[str, Any]:
         "created_at": proposal.created_at,
         "updated_at": proposal.updated_at,
         "created_by": proposal.created_by,
+        "revision": proposal.revision,
         "decision": proposal.decision.model_dump() if proposal.decision else None,
         "comment_count": len(proposal.comments),
         "apply_attempt_count": len(proposal.apply_history)
@@ -205,10 +213,29 @@ def _check_data_size(data: dict[str, Any]) -> None:
         raise ToolError("Proposal data exceeds the 256 KiB limit")
 
 
-async def _notify(ctx: Context, *uris: str) -> None:
+async def _notify(
+    ctx: Context,
+    *uris: str,
+    proposal: Proposal | None = None,
+    action: str | None = None,
+) -> None:
+    from .notifications import publish_scoped, scope_for_context
+
+    if proposal is not None and action is not None:
+        from .collaboration import notify_review_event
+
+        handled = await notify_review_event(
+            ctx, proposal=proposal, action=action, uris=uris
+        )
+        if handled:
+            return
+    scope = scope_for_context(ctx)
+    if scope is None:
+        # Multi-user request without a resolved identity: never broadcast.
+        return
     for uri in uris:
         try:
-            await ctx.notify_resource_updated(uri)
+            await publish_scoped(scope, uri, ctx=ctx)
         except Exception:
             pass
 
@@ -885,7 +912,12 @@ async def gramps_propose_create(
     await _emit_review_event(
         ctx, stored, action="created", status="pending"
     )
-    await _notify(ctx, "gramps://review-queue/active")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        proposal=stored,
+        action="created",
+    )
     return {"proposal": _summary(stored)}
 
 
@@ -963,7 +995,12 @@ async def gramps_propose_update(
     await _emit_review_event(
         ctx, stored, action="created", status="pending"
     )
-    await _notify(ctx, "gramps://review-queue/active")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        proposal=stored,
+        action="created",
+    )
     return {"proposal": _summary(stored)}
 
 
@@ -1170,7 +1207,12 @@ async def gramps_propose_merge(
     await _emit_review_event(
         ctx, stored, action="created", status="pending"
     )
-    await _notify(ctx, "gramps://review-queue/active")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        proposal=stored,
+        action="created",
+    )
     return {"proposal": _summary(stored), **response}
 
 
@@ -1260,6 +1302,7 @@ async def gramps_comment_proposal(
     proposal_id: ProposalId,
     text: Annotated[str, Field(min_length=1, max_length=4000)],
     author: Annotated[str | None, Field(max_length=100)] = None,
+    expected_revision: Annotated[int | None, Field(ge=1)] = None,
 ) -> dict[str, Any]:
     """Add a local comment to a proposal."""
 
@@ -1268,13 +1311,14 @@ async def gramps_comment_proposal(
     _check_integrity(proposal)
     comment_author = _actor(ctx, author)
     now = _now()
+    comment_id = f"cmt_{secrets.token_hex(8)}"
 
     def mutate(item: Proposal) -> None:
         if len(item.comments) >= MAX_COMMENTS:
             raise ToolError("This proposal has reached the 500-comment limit")
         item.comments.append(
             Comment(
-                id=f"cmt_{secrets.token_hex(8)}",
+                id=comment_id,
                 author=comment_author,
                 text=text,
                 created_at=now,
@@ -1284,11 +1328,33 @@ async def gramps_comment_proposal(
             HistoryEntry(at=now, action="commented", actor=comment_author)
         )
 
-    updated = store.update(proposal_id, mutate)
+    updated = store.update(
+        proposal_id, mutate, expected_revision=expected_revision
+    )
+    from .collaboration import audit_action, record_comment_mentions
+
+    try:
+        record_comment_mentions(
+            ctx, proposal=updated, comment_id=comment_id, text=text
+        )
+    except Exception:
+        pass
+    audit_action(
+        ctx,
+        "proposal_commented",
+        object_type="proposal",
+        object_id=proposal_id,
+        details={"comment_id": comment_id},
+    )
     await _emit_review_event(
         ctx, updated, action="commented", status=updated.status
     )
-    await _notify(ctx, "gramps://review-queue/active")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        proposal=updated,
+        action="commented",
+    )
     return {"proposal": _summary(updated)}
 
 
@@ -1297,9 +1363,13 @@ async def gramps_approve_proposal(
     proposal_id: ProposalId,
     note: Annotated[str, Field(max_length=1000)] = "",
     actor: Annotated[str | None, Field(max_length=100)] = None,
+    expected_revision: Annotated[int | None, Field(ge=1)] = None,
 ) -> dict[str, Any]:
     """Mark a proposal approved for application."""
 
+    from .collaboration import require_role
+
+    require_role(ctx, "reviewer")
     store = _store(ctx)
     proposal = await _proposal_or_error(ctx, store, proposal_id)
     _check_integrity(proposal)
@@ -1321,7 +1391,18 @@ async def gramps_approve_proposal(
             HistoryEntry(at=now, action="approved", actor=approver)
         )
 
-    updated = store.update(proposal_id, mutate)
+    updated = store.update(
+        proposal_id, mutate, expected_revision=expected_revision
+    )
+    from .collaboration import audit_action
+
+    audit_action(
+        ctx,
+        "proposal_approved",
+        object_type="proposal",
+        object_id=proposal_id,
+        details={"note": note},
+    )
     await _emit_review_event(
         ctx,
         updated,
@@ -1329,7 +1410,12 @@ async def gramps_approve_proposal(
         status="approved",
         previous_status="pending",
     )
-    await _notify(ctx, "gramps://review-queue/active")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        proposal=updated,
+        action="approved",
+    )
     return {"proposal": _summary(updated)}
 
 
@@ -1338,9 +1424,13 @@ async def gramps_reject_proposal(
     proposal_id: ProposalId,
     note: Annotated[str, Field(max_length=1000)] = "",
     actor: Annotated[str | None, Field(max_length=100)] = None,
+    expected_revision: Annotated[int | None, Field(ge=1)] = None,
 ) -> dict[str, Any]:
     """Reject a proposal."""
 
+    from .collaboration import require_role
+
+    require_role(ctx, "reviewer")
     store = _store(ctx)
     proposal = await _proposal_or_error(ctx, store, proposal_id)
     _check_integrity(proposal)
@@ -1362,7 +1452,18 @@ async def gramps_reject_proposal(
             HistoryEntry(at=now, action="rejected", actor=rejecter)
         )
 
-    updated = store.update(proposal_id, mutate)
+    updated = store.update(
+        proposal_id, mutate, expected_revision=expected_revision
+    )
+    from .collaboration import audit_action
+
+    audit_action(
+        ctx,
+        "proposal_rejected",
+        object_type="proposal",
+        object_id=proposal_id,
+        details={"note": note},
+    )
     await _emit_review_event(
         ctx,
         updated,
@@ -1370,7 +1471,12 @@ async def gramps_reject_proposal(
         status="rejected",
         previous_status=proposal.status,
     )
-    await _notify(ctx, "gramps://review-queue/active")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        proposal=updated,
+        action="rejected",
+    )
     return {"proposal": _summary(updated)}
 
 
@@ -1484,6 +1590,7 @@ async def gramps_apply_proposal(
             description="Override GRAMPS_MCP_WRITE_AUTO_BACKUP for this call."
         ),
     ] = None,
+    expected_revision: Annotated[int | None, Field(ge=1)] = None,
 ) -> dict[str, Any]:
     """Apply an approved proposal to the tree. Requires write access.
 
@@ -1497,6 +1604,9 @@ async def gramps_apply_proposal(
     config = ctx.request_context.lifespan_context.get("server_config", {})
     if not config.get("writes_enabled"):
         raise ToolError("Applying proposals requires GRAMPS_MCP_ENABLE_WRITES=true")
+    from .collaboration import require_role
+
+    require_role(ctx, "reviewer")
     if not confirm:
         raise ToolError(
             "Applying a proposal requires confirm=true after reviewing it."
@@ -1533,7 +1643,11 @@ async def gramps_apply_proposal(
                 previous_status=previous_status,
             )
             await _notify(
-                ctx, "gramps://review-queue/active", "gramps://recent-changes/0"
+                ctx,
+                "gramps://review-queue/active",
+                "gramps://recent-changes/0",
+                proposal=proposal,
+                action="reconciled",
             )
             return {
                 "proposal": _summary(proposal),
@@ -1569,7 +1683,11 @@ async def gramps_apply_proposal(
                 previous_status=previous_create_status,
             )
             await _notify(
-                ctx, "gramps://review-queue/active", "gramps://recent-changes/0"
+                ctx,
+                "gramps://review-queue/active",
+                "gramps://recent-changes/0",
+                proposal=proposal,
+                action="reconciled",
             )
             return {
                 "proposal": _summary(proposal),
@@ -1671,7 +1789,18 @@ async def gramps_apply_proposal(
         )
 
     apply_previous_status = proposal.status
-    proposal = store.update(proposal_id, mark_applying)
+    proposal = store.update(
+        proposal_id, mark_applying, expected_revision=expected_revision
+    )
+    from .collaboration import audit_action
+
+    audit_action(
+        ctx,
+        "proposal_apply_started",
+        object_type="proposal",
+        object_id=proposal_id,
+        details={"attempt_id": attempt_id, "forced": force},
+    )
     await _emit_review_event(
         ctx,
         proposal,
@@ -1824,7 +1953,12 @@ async def gramps_apply_proposal(
                     status="conflict",
                     previous_status="applying",
                 )
-            await _notify(ctx, "gramps://review-queue/active")
+            await _notify(
+                ctx,
+                "gramps://review-queue/active",
+                proposal=proposal,
+                action="conflict",
+            )
             raise ToolError(str(etag_error)) from etag_error
         except GrampsApiError as exc:
             api_error = exc
@@ -1865,7 +1999,12 @@ async def gramps_apply_proposal(
                         status="needs_reconciliation",
                         previous_status="applying",
                     )
-                await _notify(ctx, "gramps://review-queue/active")
+                await _notify(
+                ctx,
+                "gramps://review-queue/active",
+                proposal=proposal,
+                action="needs_reconciliation",
+            )
             elif api_error.status_code in {409, 412}:
 
                 def mark_api_conflict(item: Proposal) -> None:
@@ -1888,7 +2027,12 @@ async def gramps_apply_proposal(
                         status="conflict",
                         previous_status="applying",
                     )
-                await _notify(ctx, "gramps://review-queue/active")
+                await _notify(
+                    ctx,
+                    "gramps://review-queue/active",
+                    proposal=proposal,
+                    action="conflict",
+                )
             else:
 
                 def mark_failed(item: Proposal) -> None:
@@ -1911,7 +2055,12 @@ async def gramps_apply_proposal(
                         status="failed",
                         previous_status="applying",
                     )
-                await _notify(ctx, "gramps://review-queue/active")
+                await _notify(
+                    ctx,
+                    "gramps://review-queue/active",
+                    proposal=proposal,
+                    action="failed",
+                )
             raise
         except Exception as exc:
             unexpected = exc
@@ -1977,7 +2126,12 @@ async def gramps_apply_proposal(
                         status="failed",
                         previous_status="applying",
                     )
-            await _notify(ctx, "gramps://review-queue/active")
+            await _notify(
+                ctx,
+                "gramps://review-queue/active",
+                proposal=proposal,
+                action="failed",
+            )
             raise
     finally:
         heartbeat_task.cancel()
@@ -2040,7 +2194,12 @@ async def gramps_apply_proposal(
             status=updated.status,
             previous_status="applying",
         )
-        await _notify(ctx, "gramps://review-queue/active")
+        await _notify(
+            ctx,
+            "gramps://review-queue/active",
+            proposal=updated,
+            action=outcome,
+        )
         response: dict[str, Any] = {
             "proposal": _summary(updated),
             "result": result,
@@ -2083,7 +2242,13 @@ async def gramps_apply_proposal(
         previous_status="applying",
     )
     await ctx.report_progress(3, 3, "Proposal applied")
-    await _notify(ctx, "gramps://review-queue/active", "gramps://recent-changes/0")
+    await _notify(
+        ctx,
+        "gramps://review-queue/active",
+        "gramps://recent-changes/0",
+        proposal=updated,
+        action="applied",
+    )
     return {"proposal": _summary(updated), "result": result}
 
 

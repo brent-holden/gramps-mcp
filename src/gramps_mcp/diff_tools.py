@@ -28,6 +28,7 @@ from pydantic import Field
 
 from .audit import audit_tool, confirm_or_elicit
 from .client import GrampsApiError, GrampsClient
+from .csv_io import CsvError, read_csv, snapshot_from_csv
 from .diff import (
     ApplyPlan,
     ApplyState,
@@ -68,7 +69,6 @@ from .review_store import (
     ApplyAttemptError,
     BaseState,
     Proposal,
-    ReviewStore,
     new_attempt_id,
     new_proposal_id,
 )
@@ -106,6 +106,7 @@ from .writes import _create, _delete, _update
 
 DIFF_TITLES = {
     "gramps_compare_gedcom": "Compare a GEDCOM file",
+    "gramps_compare_csv": "Compare a CSV file",
     "gramps_compare_trees": "Compare another tree",
     "gramps_list_diff_sessions": "List diff sessions",
     "gramps_get_diff_session": "Get a diff session",
@@ -261,14 +262,24 @@ class DiffRuntimeConfig:
 def _runtime(ctx: Context | None = None) -> DiffRuntimeConfig:
     if ctx is not None:
         try:
-            return DiffRuntimeConfig.from_settings(settings(ctx))
+            config = DiffRuntimeConfig.from_settings(settings(ctx))
         except Exception:
-            pass
+            config = None
+        if config is not None:
+            from .shared import identity_mode, tenant_paths
+
+            if identity_mode(ctx) != "local":
+                return replace(config, root=tenant_paths(ctx).diff_dir)
+            return config
     return DiffRuntimeConfig.from_env()
 
 
 def _store(ctx: Context | None = None) -> DiffStore:
-    return DiffStore(_runtime(ctx).root)
+    if ctx is None:
+        return DiffStore(_runtime(None).root)
+    from .tenancy import diff_store
+
+    return diff_store(ctx)
 
 
 def _now() -> str:
@@ -276,6 +287,13 @@ def _now() -> str:
 
 
 def _actor(ctx: Context, actor: str | None) -> str:
+    try:
+        from .shared import identity_mode, principal
+
+        if identity_mode(ctx) != "local":
+            return principal(ctx).audit_actor[:100]
+    except Exception:
+        pass
     if actor:
         return actor.strip()[:100] or "local"
     configured = os.environ.get("GRAMPS_MCP_DIFF_ACTOR")
@@ -746,14 +764,22 @@ async def _compare_and_store(
     scope: dict[str, Any] | None = None,
 ) -> tuple[DiffSession, dict[str, Any]]:
     runtime = _runtime(ctx)
-    store = DiffStore(runtime.root)
+    store = _store(ctx)
     matches: Any = None
     result: Any = None
     target_sets: dict[str, set[str]] = {}
     etags: dict[str, str] = {}
     fingerprints: dict[str, str] = {}
+    from .matching import learned_person_weights
+
+    learned_weights = learned_person_weights(ctx)
     for attempt in range(3):
-        matches = match_records(incoming, current, options=options.match_options)
+        matches = match_records(
+            incoming,
+            current,
+            options=options.match_options,
+            weights=learned_weights,
+        )
         result = compare_snapshots(incoming, current, matches, options=options)
         if len(result.changes) > runtime.max_changes:
             raise ToolError(
@@ -954,6 +980,103 @@ async def gramps_compare_gedcom(
         source_bytes=data,
         scope=scope,
     )
+    return summary
+
+
+async def gramps_compare_csv(
+    ctx: Context,
+    file_path: Annotated[
+        str,
+        Field(description="CSV file inside GRAMPS_MCP_IMPORT_ROOT."),
+    ],
+    source_mode: Literal["patch", "full"] = "patch",
+    detect_deletions: bool | None = None,
+    scope: dict[str, Any] | None = None,
+    match_options: dict[str, Any] | None = None,
+    privacy: dict[str, Any] | None = None,
+    auto_select: Literal["safe", "none", "all"] = "safe",
+    actor: str | None = None,
+) -> dict[str, Any]:
+    """Parse a bounded people CSV and compare it to the active tree.
+
+    Creates a local diff session; no Gramps records are changed.  Rows are
+    privacy-filtered before they enter the session, and all changes remain
+    reviewable through the normal diff/apply path.
+    """
+
+    runtime = _runtime(ctx)
+    data, filename = _read_upload(ctx, file_path, root_kind="import")
+    if len(data) > runtime.max_bytes:
+        raise ToolError(
+            f"CSV file is {len(data)} bytes; the diff limit is "
+            f"{runtime.max_bytes} (GRAMPS_MCP_DIFF_MAX_BYTES)"
+        )
+    try:
+        parsed = read_csv(
+            data,
+            max_rows=runtime.max_records,
+            max_bytes=runtime.max_bytes,
+        )
+    except CsvError as exc:
+        raise ToolError(f"Invalid CSV: {exc}") from exc
+    requested_policy = _coerce_policy(
+        privacy or {"include_private": False, "living": "full_name_only"}
+    )
+    incoming, import_stats = snapshot_from_csv(
+        parsed.rows,
+        policy=requested_policy,
+        source_label=filename,
+    )
+    incoming.source_label = filename
+    current = await read_gramps_tree(
+        client(ctx), scope=scope, max_objects=runtime.max_records
+    )
+    resolved_match_options = _match_options(runtime, match_options)
+    options = DiffOptions(
+        source_mode=source_mode,
+        detect_deletions=detect_deletions,
+        deletion_min_match_ratio=resolved_match_options.deletion_min_match_ratio,
+        match_options=resolved_match_options,
+        privacy=privacy or {"include_private": False, "living": "full_name_only"},
+        auto_select=auto_select,
+    )
+    source_info = {
+        "kind": "csv",
+        "label": filename,
+        "filename": filename,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+        "encoding": parsed.encoding,
+        "delimiter": parsed.delimiter,
+        "row_count": len(parsed.rows),
+        "record_counts": _record_counts(incoming),
+    }
+    _, summary = await _compare_and_store(
+        ctx,
+        incoming=incoming,
+        current=current,
+        source_info=source_info,
+        options=options,
+        actor=_actor(ctx, actor),
+        source_bytes=data,
+        scope=scope,
+    )
+    summary["csv"] = {
+        "encoding": parsed.encoding,
+        "delimiter": parsed.delimiter,
+        "rows_read": import_stats.rows_read,
+        "rows_imported": import_stats.rows_imported,
+        "rows_skipped_private": import_stats.rows_skipped_private,
+        "rows_skipped_living": import_stats.rows_skipped_living,
+        "events": import_stats.events,
+        "places": import_stats.places,
+        "events_skipped_private": import_stats.events_skipped_private,
+        "places_skipped_private": import_stats.places_skipped_private,
+        "warnings": [
+            *parsed.warnings,
+            *import_stats.warnings,
+        ],
+    }
     return summary
 
 
@@ -1358,11 +1481,9 @@ async def gramps_diff_to_proposals(
     selected = [change for change in session.changes if change.selected]
     if not selected:
         raise ToolError("No changes are selected")
-    try:
-        review_dir = settings(ctx).review_dir
-    except Exception:
-        review_dir = Path("~/.local/state/gramps-mcp/reviews").expanduser()
-    review_store = ReviewStore(review_dir)
+    from .tenancy import active_review_store
+
+    review_store = active_review_store(ctx)
     author = _actor(ctx, actor)
     now = _now()
     created: list[dict[str, Any]] = []
@@ -1533,7 +1654,9 @@ async def _preflight(
     changes = {change.id: change for change in session.changes}
     review_store = None
     try:
-        review_store = ReviewStore(settings(ctx).review_dir)
+        from .tenancy import active_review_store
+
+        review_store = active_review_store(ctx)
     except Exception:
         review_store = None
 
@@ -2274,7 +2397,7 @@ async def gramps_apply_diff(
     """Dry-run or apply the selected diff plan with ETag/fingerprint safety."""
 
     runtime = _runtime(ctx)
-    store = DiffStore(runtime.root)
+    store = _store(ctx)
     session = _load_working(store, session_id)
     await _sync_proposal_status(ctx, session)
     if session.status == "applied":
@@ -2987,7 +3110,9 @@ async def _sync_proposal_status(ctx: Context, session: DiffSession) -> dict[str,
     """Refresh proposal statuses stored on changes."""
 
     try:
-        review_store = ReviewStore(settings(ctx).review_dir)
+        from .tenancy import active_review_store
+
+        review_store = active_review_store(ctx)
     except Exception:
         return {}
     statuses: dict[str, Any] = {}
@@ -3070,6 +3195,7 @@ def register_diff_tools(
                 )(tool_errors(privacy_guard(func)))
     for func in (
         gramps_compare_gedcom,
+        gramps_compare_csv,
         gramps_compare_trees,
         gramps_resolve_diff,
         gramps_select_diff_changes,
@@ -3110,6 +3236,7 @@ DIFF_READ_TOOLS = [
 ]
 DIFF_LOCAL_WRITE_TOOLS = [
     gramps_compare_gedcom,
+    gramps_compare_csv,
     gramps_compare_trees,
     gramps_resolve_diff,
     gramps_select_diff_changes,
@@ -3131,6 +3258,7 @@ __all__ = [
     "DiffRuntimeConfig",
     "OPEN_WORLD_LOCAL_WRITE",
     "gramps_apply_diff",
+    "gramps_compare_csv",
     "gramps_compare_gedcom",
     "gramps_compare_trees",
     "gramps_diff_to_proposals",

@@ -31,7 +31,8 @@ from .semantic_store import (
     SemanticStore,
     normalize_vector,
 )
-from .shared import client, settings
+from .identity import user_scope_segment
+from .shared import client, identity_mode, settings, tenant, tenant_paths
 
 # Set by the server-wide privacy guard for the duration of a semantic tool
 # call.  A ContextVar keeps concurrent requests isolated without mutating the
@@ -461,7 +462,20 @@ async def _report_progress(
         pass
 
 
-def _account_id(config: Settings) -> str:
+def _tenant_scope(ctx: Context | None) -> tuple[Any, Any] | None:
+    """Return ``(TenantContext, TenantPaths)`` outside local mode."""
+
+    if ctx is None:
+        return None
+    if identity_mode(ctx) == "local":
+        return None
+    return tenant(ctx), tenant_paths(ctx)
+
+
+def _account_id(config: Settings, ctx: Context | None = None) -> str:
+    scope = _tenant_scope(ctx)
+    if scope is not None:
+        return user_scope_segment(scope[0].user_id)
     return account_identity(config.username, config.access_token, config.refresh_token)
 
 
@@ -542,13 +556,42 @@ def _path_stat(path: Path) -> os.stat_result:
 
 
 def _ensure_index_directory(path: Path) -> None:
+    from .identity import confine_tenant_path
+
+    path = confine_tenant_path(path)
     try:
         path.mkdir(parents=True, mode=0o700, exist_ok=True)
     except OSError as exc:
         raise _local_index_error(path, exc, "create the directory for") from exc
 
 
-def _path_for_tree(config: Settings, tree_id: str) -> Path:
+def _temporary_spool(ctx: Context) -> Any:
+    """Create a temp file in the caller's private temp directory."""
+
+    from .tenancy import temp_directory
+
+    directory = temp_directory(ctx)
+    if directory is not None:
+        from .identity import confine_tenant_path
+
+        directory = confine_tenant_path(directory)
+        try:
+            directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+        except OSError as exc:
+            raise _local_index_error(directory, exc, "create the directory for") from exc
+    return tempfile.TemporaryFile(dir=directory)
+
+
+def _path_for_tree(
+    config: Settings, tree_id: str, ctx: Context | None = None
+) -> Path:
+    scope = _tenant_scope(ctx)
+    if scope is not None:
+        # Tenant identity comes from TenantContext; a configured local
+        # semantic tree/path must not redirect another user's index.
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(scope[1].semantic_index_path)
     if config.semantic_index_path_explicit:
         return config.semantic_index_path
     if config.semantic_tree_id and tree_id == config.semantic_tree_id:
@@ -561,7 +604,14 @@ def _path_for_tree(config: Settings, tree_id: str) -> Path:
     return base.with_name(f"{base.stem}-{digest}{base.suffix}")
 
 
-def _pointer_path(config: Settings) -> Path:
+def _pointer_path(config: Settings, ctx: Context | None = None) -> Path:
+    scope = _tenant_scope(ctx)
+    if scope is not None:
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(
+            scope[1].data_dir / ".semantic-tree.json"
+        )
     digest = hashlib.sha256(
         f"{config.api_url}\n{_account_id(config)}".encode("utf-8")
     ).hexdigest()[:16]
@@ -592,17 +642,21 @@ def _stored_identity_verified(
     return bool(tree_id and tree_id != "default")
 
 
-def _read_pointer(config: Settings) -> dict[str, Any] | None:
-    path = _pointer_path(config)
+def _read_pointer(
+    config: Settings, ctx: Context | None = None
+) -> dict[str, Any] | None:
+    scope = _tenant_scope(ctx)
+    expected_api = scope[0].tenant_id.api_instance if scope else config.api_url
+    path = _pointer_path(config, ctx)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(payload, dict):
         return None
-    if payload.get("source_api_url") != config.api_url:
+    if payload.get("source_api_url") != expected_api:
         return None
-    if (payload.get("account_id") or "") != _account_id(config):
+    if (payload.get("account_id") or "") != _account_id(config, ctx):
         return None
     if not _string(payload.get("tree_id")):
         return None
@@ -616,11 +670,15 @@ def _write_pointer(
     index_path: Path,
     *,
     verified: bool = True,
+    ctx: Context | None = None,
 ) -> bool:
-    path = _pointer_path(config)
+    scope = _tenant_scope(ctx)
+    path = _pointer_path(config, ctx)
     payload = {
-        "source_api_url": config.api_url,
-        "account_id": _account_id(config),
+        "source_api_url": (
+            scope[0].tenant_id.api_instance if scope else config.api_url
+        ),
+        "account_id": _account_id(config, ctx),
         "tree_id": tree_id,
         "tree_identity_verified": bool(verified),
         "index_path": str(index_path),
@@ -698,8 +756,19 @@ def _peek_tree_identity(path: Path) -> tuple[str | None, bool]:
 
 
 async def _resolve_tree_for_index(
-    gramps: Any, config: Settings
+    gramps: Any, config: Settings, ctx: Context | None = None
 ) -> tuple[str, str, Path, bool]:
+    scope = _tenant_scope(ctx)
+    if scope is not None:
+        from .identity import confine_tenant_path
+
+        tenant_ctx, paths = scope
+        return (
+            tenant_ctx.tenant_id.tree_id,
+            "tenant",
+            confine_tenant_path(paths.semantic_index_path),
+            True,
+        )
     configured_tree = config.semantic_tree_id
     api_tree_id: str | None = None
     try:
@@ -767,7 +836,19 @@ async def _resolve_tree_for_index(
 
 def _resolve_tree_for_read(
     config: Settings,
+    ctx: Context | None = None,
 ) -> tuple[Path, str | None, str | None, bool]:
+    scope = _tenant_scope(ctx)
+    if scope is not None:
+        from .identity import confine_tenant_path
+
+        tenant_ctx, paths = scope
+        return (
+            confine_tenant_path(paths.semantic_index_path),
+            tenant_ctx.tenant_id.tree_id,
+            "tenant",
+            True,
+        )
     if config.semantic_tree_id:
         return (
             _path_for_tree(config, config.semantic_tree_id),
@@ -799,7 +880,10 @@ def _verify_identity(
     index_path: Path,
     *,
     expected_verified: bool = True,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
+    scope = _tenant_scope(ctx)
+    expected_api = scope[0].tenant_id.api_instance if scope else config.api_url
     source_api_url = SemanticStore.get_meta(connection, "source_api_url")
     tree_id = SemanticStore.get_meta(connection, "tree_id")
     account_id = SemanticStore.get_meta(connection, "account_id")
@@ -807,12 +891,12 @@ def _verify_identity(
     verified_raw = SemanticStore.get_meta(connection, "tree_identity_verified")
     stored_verified = _stored_identity_verified(tree_id, identity_source, verified_raw)
 
-    if source_api_url and source_api_url != config.api_url:
+    if source_api_url and source_api_url != expected_api:
         raise ToolError(
             f"The semantic index at {index_path} belongs to a different "
             "Gramps Web server."
         )
-    current_account = _account_id(config)
+    current_account = _account_id(config, ctx)
     if not (account_id or "").strip() and current_account:
         raise IndexRebindRequired(
             f"The semantic index at {index_path} has no verified account "
@@ -861,11 +945,14 @@ def _verify_rebuild_target(
     config: Settings,
     tree_id: str,
     tree_verified: bool,
+    ctx: Context | None = None,
 ) -> None:
     """Refuse to overwrite a verified index belonging to another tree."""
 
     if not _path_is_file(path) or _path_stat(path).st_size == 0:
         return
+    scope = _tenant_scope(ctx)
+    expected_api = scope[0].tenant_id.api_instance if scope else config.api_url
     try:
         store = SemanticStore(path)
         with store.connect() as connection:
@@ -883,12 +970,12 @@ def _verify_rebuild_target(
         existing_tree, existing_source, verified_raw
     )
 
-    if source and source != config.api_url:
+    if source and source != expected_api:
         raise ToolError(
             "The existing semantic index belongs to a different Gramps Web "
             "server; choose another GRAMPS_MCP_SEMANTIC_INDEX_PATH."
         )
-    current_account = _account_id(config)
+    current_account = _account_id(config, ctx)
     if (account or "").strip() and current_account and account != current_account:
         raise ToolError(
             "The existing semantic index belongs to a different Gramps "
@@ -1264,7 +1351,7 @@ async def _index_documents(
             spools: dict[str, Any] = {}
             seen_by_type: dict[str, set[str]] = {}
             for object_type in object_types:
-                spool = tempfile.TemporaryFile()
+                spool = _temporary_spool(ctx)
                 spools[object_type] = spool
                 seen = seen_by_type.setdefault(object_type, set())
                 async for item in _iter_type_items(
@@ -1509,12 +1596,14 @@ async def gramps_semantic_index(
         identity_source,
         target,
         tree_identity_verified,
-    ) = await _resolve_tree_for_index(gramps, config)
-    account_id = _account_id(config)
+    ) = await _resolve_tree_for_index(gramps, config, ctx)
+    account_id = _account_id(config, ctx)
     _ensure_index_directory(target.parent)
     needs_full = full or not _path_exists(target)
     if needs_full:
-        _verify_rebuild_target(target, config, tree_id, tree_identity_verified)
+        _verify_rebuild_target(
+            target, config, tree_id, tree_identity_verified, ctx
+        )
         temporary = target.with_name(
             f"{target.name}.tmp-{os.getpid()}-{int(time.time() * 1000)}"
         )
@@ -1544,6 +1633,7 @@ async def gramps_semantic_index(
                 tree_id,
                 target,
                 verified=tree_identity_verified,
+                ctx=ctx,
             ):
                 result["warnings"].append(
                     "Could not write the local tree identity pointer."
@@ -1570,6 +1660,7 @@ async def gramps_semantic_index(
                 tree_id,
                 target,
                 expected_verified=tree_identity_verified,
+                ctx=ctx,
             )
     except ToolError:
         raise
@@ -1585,7 +1676,9 @@ async def gramps_semantic_index(
     except OSError as exc:
         raise _local_index_error(target, exc) from exc
 
-    if not _write_pointer(config, tree_id, target, verified=tree_identity_verified):
+    if not _write_pointer(
+        config, tree_id, target, verified=tree_identity_verified, ctx=ctx
+    ):
         # The index remains usable; only offline tree selection is degraded.
         pass
     try:
@@ -1604,7 +1697,9 @@ async def gramps_semantic_index(
         if isinstance(exc, OSError):
             raise _local_index_error(target, exc) from exc
         raise
-    if not _write_pointer(config, tree_id, target, verified=tree_identity_verified):
+    if not _write_pointer(
+        config, tree_id, target, verified=tree_identity_verified, ctx=ctx
+    ):
         result["warnings"].append("Could not write the local tree identity pointer.")
     return result
 
@@ -1669,7 +1764,7 @@ async def gramps_semantic_search(
         expected_tree_id,
         _identity_source,
         expected_verified,
-    ) = _resolve_tree_for_read(config)
+    ) = _resolve_tree_for_read(config, ctx)
     if not _path_is_file(path) or _path_stat(path).st_size == 0:
         raise ToolError(
             "No usable semantic index exists yet. Run gramps_semantic_index "
@@ -1695,6 +1790,7 @@ async def gramps_semantic_search(
                 expected_tree_id,
                 path,
                 expected_verified=expected_verified,
+                ctx=ctx,
             )
             if not identity.get("tree_identity_verified"):
                 warnings.append(
@@ -1924,7 +2020,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
         expected_tree_id,
         identity_source,
         expected_verified,
-    ) = _resolve_tree_for_read(config)
+    ) = _resolve_tree_for_read(config, ctx)
     exists = _path_is_file(path)
     result: dict[str, Any] = {
         "index_path": str(path),
@@ -1971,6 +2067,7 @@ async def gramps_semantic_index_status(ctx: Context) -> dict[str, Any]:
                 expected_tree_id,
                 path,
                 expected_verified=expected_verified,
+                ctx=ctx,
             )
             result["valid"] = True
             result["identity_matches"] = True
