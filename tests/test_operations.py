@@ -1359,6 +1359,9 @@ def test_http_auth_config_modes_and_validation(monkeypatch):
 
 
 def test_http_auth_config_jwt_modes_and_validation(monkeypatch):
+    monkeypatch.setenv("GRAMPS_API_URL", "https://gramps.example.com")
+    monkeypatch.setenv("GRAMPS_USERNAME", "test-user")
+    monkeypatch.setenv("GRAMPS_PASSWORD", "test-password")
     for name in (
         "GRAMPS_MCP_HTTP_TOKEN",
         "GRAMPS_MCP_HTTP_INTROSPECTION_URL",

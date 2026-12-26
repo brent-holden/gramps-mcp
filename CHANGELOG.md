@@ -48,7 +48,8 @@ All notable changes to this project are documented here. The format follows
 - MCPB first-run experience: idempotent directory initialization, redacted
   doctor output, `--first-run`, and isolated-HOME packaging checks.
 - Nix verification: committed `flake.lock`, `scripts/nix-verify.sh`, and
-  packaging checks for both console scripts and tool-docs.
+  packaging checks that run `nix flake check --no-update-lock-file`, build
+  `.#gramps-web-mcp`, and smoke-test both console scripts and tool-docs.
 - Multi-architecture container images: one `linux/amd64` + `linux/arm64`
   manifest list with per-architecture health verification, plus
   `scripts/build-multiarch.sh` and
