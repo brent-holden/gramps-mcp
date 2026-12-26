@@ -236,7 +236,7 @@ Verify with `hermes mcp test gramps`. With
 `GRAMPS_MCP_CLIENT_PROFILE=hermes`, Hermes should report **89 tools** in the
 read-only default.
 
-### Reusable prompt for Claude or ChatGPT
+### Reusable prompt for an AI assistant
 
 Give this prompt to an AI assistant that can edit files and run commands:
 

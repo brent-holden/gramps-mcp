@@ -12,13 +12,13 @@
 <g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#c9d1d9">
 <text x="18" y="63" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> python3.11 -m venv .venv</tspan></text>
 <text x="18" y="82" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> .venv/bin/python -m pip install -e .</tspan></text>
-<text x="18" y="101" xml:space="preserve">Successfully installed gramps-web-mcp-0.7.0</text>
+<text x="18" y="101" xml:space="preserve">Successfully installed gramps-web-mcp-0.8.0</text>
 <text x="18" y="120" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> claude mcp add --scope user gramps -- &quot;$PWD/.venv/bin/gramps-mcp&quot;</tspan></text>
 <text x="18" y="139" xml:space="preserve">Added stdio MCP server gramps</text>
 <text x="18" y="158" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> .venv/bin/gramps-mcp-doctor</tspan></text>
 <text x="18" y="177" xml:space="preserve">{</text>
 <text x="18" y="196" xml:space="preserve">  &quot;ok&quot;: true,</text>
-<text x="18" y="215" xml:space="preserve">  &quot;server_version&quot;: &quot;0.7.0&quot;,</text>
+<text x="18" y="215" xml:space="preserve">  &quot;server_version&quot;: &quot;0.8.0&quot;,</text>
 <text x="18" y="234" xml:space="preserve">  &quot;api_url&quot;: &quot;https://gramps.example.com&quot;,</text>
 <text x="18" y="253" xml:space="preserve">  &quot;api_version&quot;: &quot;3.27.2&quot;,</text>
 <text x="18" y="272" xml:space="preserve">  &quot;gramps_version&quot;: &quot;6.0.8&quot;,</text>
