@@ -430,6 +430,10 @@ jobs:
           set -euo pipefail
           brew tap brent-holden/gramps-web-mcp "$GITHUB_WORKSPACE"
           brew trust --formula brent-holden/gramps-web-mcp/gramps-web-mcp 2>/dev/null || true
+          # `brew tap` clones the committed workspace, so copy the refreshed
+          # (still uncommitted) formula into the tap before fetching.
+          tap_dir="$(brew --repository brent-holden/gramps-web-mcp)"
+          cp Formula/gramps-web-mcp.rb "$tap_dir/Formula/gramps-web-mcp.rb"
           brew fetch --formula brent-holden/gramps-web-mcp/gramps-web-mcp
       - name: Build and test the refreshed formula
         run: |
