@@ -13,6 +13,7 @@ deletes files.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import posixpath
@@ -384,7 +385,15 @@ def confine_media_path(
     if not path.is_absolute():
         path = root_path / path
     try:
-        resolved = path.resolve()
+        try:
+            # Strict resolution detects symlink loops on every supported
+            # Python.  Missing paths are allowed when must_exist is false,
+            # so fall back to non-strict resolution for ENOENT only.
+            resolved = path.resolve(strict=True)
+        except OSError as exc:
+            if exc.errno != errno.ENOENT:
+                raise
+            resolved = path.resolve()
     except (OSError, RuntimeError) as exc:
         raise MediaPathError(f"Media path cannot be resolved: {exc}") from exc
     if resolved != root_path and root_path not in resolved.parents:

@@ -460,7 +460,7 @@ def test_rss_sampler_observes_scenario_allocation() -> None:
         pytest.skip("current RSS is unavailable on this platform")
     sampler = _RssSampler()
     sampler.start()
-    block = bytearray(24 * 1024 * 1024)
+    block = bytearray(32 * 1024 * 1024)
     for index in range(0, len(block), 4096):
         block[index] = 1
     time.sleep(0.02)
