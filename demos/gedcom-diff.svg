@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="886" height="3011" viewBox="0 0 886 3011" role="img" aria-labelledby="title desc">
+<title id="title">gramps-mcp — gedcom-diff</title>
+<desc id="desc">Deterministic terminal demo recorded against the synthetic Gramps MCP fake backend.</desc>
+<rect width="886" height="3011" rx="10" fill="#0d1117"/>
+<rect width="886" height="34" rx="10" fill="#161b22"/>
+<rect y="26" width="886" height="8" fill="#161b22"/>
+<circle cx="20" cy="17" r="6" fill="#ff5f56"/>
+<circle cx="40" cy="17" r="6" fill="#ffbd2e"/>
+<circle cx="60" cy="17" r="6" fill="#27c93f"/>
+<text x="443.0" y="22" fill="#8b949e" font-family="sans-serif" font-size="12" text-anchor="middle">gramps-mcp — gedcom-diff</text>
+<g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#c9d1d9">
+<text x="18" y="63" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> mcp call gramps_compare_gedcom '{&quot;file_path&quot;:&quot;demo.ged&quot;}'</tspan></text>
+<text x="18" y="82" xml:space="preserve">{</text>
+<text x="18" y="101" xml:space="preserve">  &quot;session_id&quot;: &quot;diff_0000000000000020&quot;,</text>
+<text x="18" y="120" xml:space="preserve">  &quot;status&quot;: &quot;open&quot;,</text>
+<text x="18" y="139" xml:space="preserve">  &quot;source&quot;: {</text>
+<text x="18" y="158" xml:space="preserve">    &quot;filename&quot;: &quot;demo.ged&quot;,</text>
+<text x="18" y="177" xml:space="preserve">    &quot;gedcom_version&quot;: &quot;5.5.1&quot;,</text>
+<text x="18" y="196" xml:space="preserve">    &quot;record_counts&quot;: {</text>
+<text x="18" y="215" xml:space="preserve">      &quot;HEAD&quot;: 1,</text>
+<text x="18" y="234" xml:space="preserve">      &quot;INDI&quot;: 2,</text>
+<text x="18" y="253" xml:space="preserve">      &quot;TRLR&quot;: 1</text>
+<text x="18" y="272" xml:space="preserve">    }</text>
+<text x="18" y="291" xml:space="preserve">  },</text>
+<text x="18" y="310" xml:space="preserve">  &quot;stats&quot;: {</text>
+<text x="18" y="329" xml:space="preserve">    &quot;by_action&quot;: {</text>
+<text x="18" y="348" xml:space="preserve">      &quot;noop&quot;: 2,</text>
+<text x="18" y="367" xml:space="preserve">      &quot;add&quot;: 2,</text>
+<text x="18" y="386" xml:space="preserve">      &quot;update&quot;: 1</text>
+<text x="18" y="405" xml:space="preserve">    },</text>
+<text x="18" y="424" xml:space="preserve">    &quot;by_type&quot;: {</text>
+<text x="18" y="443" xml:space="preserve">      &quot;event&quot;: 2,</text>
+<text x="18" y="462" xml:space="preserve">      &quot;person&quot;: 2,</text>
+<text x="18" y="481" xml:space="preserve">      &quot;place&quot;: 1</text>
+<text x="18" y="500" xml:space="preserve">    },</text>
+<text x="18" y="519" xml:space="preserve">    &quot;by_status&quot;: {</text>
+<text x="18" y="538" xml:space="preserve">      &quot;noop&quot;: 2,</text>
+<text x="18" y="557" xml:space="preserve">      &quot;selected&quot;: 3</text>
+<text x="18" y="576" xml:space="preserve">    },</text>
+<text x="18" y="595" xml:space="preserve">    &quot;match_methods&quot;: {</text>
+<text x="18" y="614" xml:space="preserve">      &quot;xref&quot;: 1,</text>
+<text x="18" y="633" xml:space="preserve">      &quot;exact_place&quot;: 1,</text>
+<text x="18" y="652" xml:space="preserve">      &quot;event_in_parent&quot;: 1</text>
+<text x="18" y="671" xml:space="preserve">    },</text>
+<text x="18" y="690" xml:space="preserve">    &quot;omitted&quot;: 0</text>
+<text x="18" y="709" xml:space="preserve">  },</text>
+<text x="18" y="728" xml:space="preserve">  &quot;match&quot;: {</text>
+<text x="18" y="747" xml:space="preserve">    &quot;incoming&quot;: 5,</text>
+<text x="18" y="766" xml:space="preserve">    &quot;current&quot;: 24,</text>
+<text x="18" y="785" xml:space="preserve">    &quot;matched&quot;: 3,</text>
+<text x="18" y="804" xml:space="preserve">    &quot;unmatched_incoming&quot;: 2,</text>
+<text x="18" y="823" xml:space="preserve">    &quot;unmatched_current&quot;: 21,</text>
+<text x="18" y="842" xml:space="preserve">    &quot;conflicts&quot;: 0</text>
+<text x="18" y="861" xml:space="preserve">  },</text>
+<text x="18" y="880" xml:space="preserve">  &quot;change_count&quot;: 5,</text>
+<text x="18" y="899" xml:space="preserve">  &quot;conflict_count&quot;: 0</text>
+<text x="18" y="918" xml:space="preserve">}</text>
+<text x="18" y="937" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> mcp call gramps_get_diff_session '{&quot;session_id&quot;:&quot;diff_0000000000000020&quot;,&quot;pagesize&quot;:10}'</tspan></text>
+<text x="18" y="956" xml:space="preserve">{</text>
+<text x="18" y="975" xml:space="preserve">  &quot;session_id&quot;: &quot;diff_0000000000000020&quot;,</text>
+<text x="18" y="994" xml:space="preserve">  &quot;page&quot;: 1,</text>
+<text x="18" y="1013" xml:space="preserve">  &quot;pagesize&quot;: 10,</text>
+<text x="18" y="1032" xml:space="preserve">  &quot;total&quot;: 5,</text>
+<text x="18" y="1051" xml:space="preserve">  &quot;changes&quot;: [</text>
+<text x="18" y="1070" xml:space="preserve">    {</text>
+<text x="18" y="1089" xml:space="preserve">      &quot;id&quot;: &quot;chg_000000000000001b&quot;,</text>
+<text x="18" y="1108" xml:space="preserve">      &quot;action&quot;: &quot;noop&quot;,</text>
+<text x="18" y="1127" xml:space="preserve">      &quot;object_type&quot;: &quot;event&quot;,</text>
+<text x="18" y="1146" xml:space="preserve">      &quot;status&quot;: &quot;noop&quot;,</text>
+<text x="18" y="1165" xml:space="preserve">      &quot;gramps_id&quot;: &quot;E0000&quot;</text>
+<text x="18" y="1184" xml:space="preserve">    },</text>
+<text x="18" y="1203" xml:space="preserve">    {</text>
+<text x="18" y="1222" xml:space="preserve">      &quot;id&quot;: &quot;chg_000000000000001c&quot;,</text>
+<text x="18" y="1241" xml:space="preserve">      &quot;action&quot;: &quot;add&quot;,</text>
+<text x="18" y="1260" xml:space="preserve">      &quot;object_type&quot;: &quot;event&quot;,</text>
+<text x="18" y="1279" xml:space="preserve">      &quot;status&quot;: &quot;selected&quot;,</text>
+<text x="18" y="1298" xml:space="preserve">      &quot;gramps_id&quot;: null</text>
+<text x="18" y="1317" xml:space="preserve">    },</text>
+<text x="18" y="1336" xml:space="preserve">    {</text>
+<text x="18" y="1355" xml:space="preserve">      &quot;id&quot;: &quot;chg_000000000000001d&quot;,</text>
+<text x="18" y="1374" xml:space="preserve">      &quot;action&quot;: &quot;noop&quot;,</text>
+<text x="18" y="1393" xml:space="preserve">      &quot;object_type&quot;: &quot;person&quot;,</text>
+<text x="18" y="1412" xml:space="preserve">      &quot;status&quot;: &quot;noop&quot;,</text>
+<text x="18" y="1431" xml:space="preserve">      &quot;gramps_id&quot;: &quot;I0001&quot;</text>
+<text x="18" y="1450" xml:space="preserve">    },</text>
+<text x="18" y="1469" xml:space="preserve">    {</text>
+<text x="18" y="1488" xml:space="preserve">      &quot;id&quot;: &quot;chg_000000000000001e&quot;,</text>
+<text x="18" y="1507" xml:space="preserve">      &quot;action&quot;: &quot;add&quot;,</text>
+<text x="18" y="1526" xml:space="preserve">      &quot;object_type&quot;: &quot;person&quot;,</text>
+<text x="18" y="1545" xml:space="preserve">      &quot;status&quot;: &quot;selected&quot;,</text>
+<text x="18" y="1564" xml:space="preserve">      &quot;gramps_id&quot;: null</text>
+<text x="18" y="1583" xml:space="preserve">    },</text>
+<text x="18" y="1602" xml:space="preserve">    {</text>
+<text x="18" y="1621" xml:space="preserve">      &quot;id&quot;: &quot;chg_000000000000001f&quot;,</text>
+<text x="18" y="1640" xml:space="preserve">      &quot;action&quot;: &quot;update&quot;,</text>
+<text x="18" y="1659" xml:space="preserve">      &quot;object_type&quot;: &quot;place&quot;,</text>
+<text x="18" y="1678" xml:space="preserve">      &quot;status&quot;: &quot;selected&quot;,</text>
+<text x="18" y="1697" xml:space="preserve">      &quot;gramps_id&quot;: &quot;P0000&quot;</text>
+<text x="18" y="1716" xml:space="preserve">    }</text>
+<text x="18" y="1735" xml:space="preserve">  ]</text>
+<text x="18" y="1754" xml:space="preserve">}</text>
+<text x="18" y="1773" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> mcp call gramps_get_diff_change '{&quot;session_id&quot;:&quot;diff_0000000000000020&quot;,&quot;change_id&quot;:&quot;chg_000000000000001e&quot;}'</tspan></text>
+<text x="18" y="1792" xml:space="preserve">{</text>
+<text x="18" y="1811" xml:space="preserve">  &quot;id&quot;: &quot;chg_000000000000001e&quot;,</text>
+<text x="18" y="1830" xml:space="preserve">  &quot;action&quot;: &quot;add&quot;,</text>
+<text x="18" y="1849" xml:space="preserve">  &quot;object_type&quot;: &quot;person&quot;,</text>
+<text x="18" y="1868" xml:space="preserve">  &quot;status&quot;: &quot;selected&quot;,</text>
+<text x="18" y="1887" xml:space="preserve">  &quot;payload&quot;: {</text>
+<text x="18" y="1906" xml:space="preserve">    &quot;handle&quot;: &quot;0000000000000000000000000000001a&quot;,</text>
+<text x="18" y="1925" xml:space="preserve">    &quot;gender&quot;: 0,</text>
+<text x="18" y="1944" xml:space="preserve">    &quot;family_list&quot;: [],</text>
+<text x="18" y="1963" xml:space="preserve">    &quot;parent_family_list&quot;: [],</text>
+<text x="18" y="1982" xml:space="preserve">    &quot;primary_name&quot;: {</text>
+<text x="18" y="2001" xml:space="preserve">      &quot;_class&quot;: &quot;Name&quot;,</text>
+<text x="18" y="2020" xml:space="preserve">      &quot;first_name&quot;: &quot;New&quot;,</text>
+<text x="18" y="2039" xml:space="preserve">      &quot;surname_list&quot;: [</text>
+<text x="18" y="2058" xml:space="preserve">        {</text>
+<text x="18" y="2077" xml:space="preserve">          &quot;_class&quot;: &quot;Surname&quot;,</text>
+<text x="18" y="2096" xml:space="preserve">          &quot;surname&quot;: &quot;Person&quot;</text>
+<text x="18" y="2115" xml:space="preserve">        }</text>
+<text x="18" y="2134" xml:space="preserve">      ]</text>
+<text x="18" y="2153" xml:space="preserve">    }</text>
+<text x="18" y="2172" xml:space="preserve">  },</text>
+<text x="18" y="2191" xml:space="preserve">  &quot;dependencies&quot;: [</text>
+<text x="18" y="2210" xml:space="preserve">    &quot;event:person:I0009:birt:0&quot;</text>
+<text x="18" y="2229" xml:space="preserve">  ]</text>
+<text x="18" y="2248" xml:space="preserve">}</text>
+<text x="18" y="2267" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> mcp call gramps_apply_diff '{&quot;session_id&quot;:&quot;diff_0000000000000020&quot;,&quot;dry_run&quot;:true}'</tspan></text>
+<text x="18" y="2286" xml:space="preserve">{</text>
+<text x="18" y="2305" xml:space="preserve">  &quot;session_id&quot;: &quot;diff_0000000000000020&quot;,</text>
+<text x="18" y="2324" xml:space="preserve">  &quot;dry_run&quot;: true,</text>
+<text x="18" y="2343" xml:space="preserve">  &quot;requires_plan_confirmation&quot;: true,</text>
+<text x="18" y="2362" xml:space="preserve">  &quot;plan&quot;: {</text>
+<text x="18" y="2381" xml:space="preserve">    &quot;stats&quot;: {</text>
+<text x="18" y="2400" xml:space="preserve">      &quot;creates&quot;: 2,</text>
+<text x="18" y="2419" xml:space="preserve">      &quot;updates&quot;: 1,</text>
+<text x="18" y="2438" xml:space="preserve">      &quot;merges&quot;: 0,</text>
+<text x="18" y="2457" xml:space="preserve">      &quot;deletes&quot;: 0,</text>
+<text x="18" y="2476" xml:space="preserve">      &quot;total&quot;: 3,</text>
+<text x="18" y="2495" xml:space="preserve">      &quot;incompatible&quot;: 0</text>
+<text x="18" y="2514" xml:space="preserve">    },</text>
+<text x="18" y="2533" xml:space="preserve">    &quot;operations&quot;: [</text>
+<text x="18" y="2552" xml:space="preserve">      {</text>
+<text x="18" y="2571" xml:space="preserve">        &quot;order&quot;: 1,</text>
+<text x="18" y="2590" xml:space="preserve">        &quot;op&quot;: &quot;create&quot;,</text>
+<text x="18" y="2609" xml:space="preserve">        &quot;object_type&quot;: &quot;event&quot;,</text>
+<text x="18" y="2628" xml:space="preserve">        &quot;handle&quot;: &quot;00000000000000000000000000000019&quot;,</text>
+<text x="18" y="2647" xml:space="preserve">        &quot;status&quot;: &quot;pending&quot;</text>
+<text x="18" y="2666" xml:space="preserve">      },</text>
+<text x="18" y="2685" xml:space="preserve">      {</text>
+<text x="18" y="2704" xml:space="preserve">        &quot;order&quot;: 2,</text>
+<text x="18" y="2723" xml:space="preserve">        &quot;op&quot;: &quot;create&quot;,</text>
+<text x="18" y="2742" xml:space="preserve">        &quot;object_type&quot;: &quot;person&quot;,</text>
+<text x="18" y="2761" xml:space="preserve">        &quot;handle&quot;: &quot;0000000000000000000000000000001a&quot;,</text>
+<text x="18" y="2780" xml:space="preserve">        &quot;status&quot;: &quot;pending&quot;</text>
+<text x="18" y="2799" xml:space="preserve">      },</text>
+<text x="18" y="2818" xml:space="preserve">      {</text>
+<text x="18" y="2837" xml:space="preserve">        &quot;order&quot;: 3,</text>
+<text x="18" y="2856" xml:space="preserve">        &quot;op&quot;: &quot;update&quot;,</text>
+<text x="18" y="2875" xml:space="preserve">        &quot;object_type&quot;: &quot;place&quot;,</text>
+<text x="18" y="2894" xml:space="preserve">        &quot;handle&quot;: &quot;h_place_1&quot;,</text>
+<text x="18" y="2913" xml:space="preserve">        &quot;status&quot;: &quot;pending&quot;</text>
+<text x="18" y="2932" xml:space="preserve">      }</text>
+<text x="18" y="2951" xml:space="preserve">    ]</text>
+<text x="18" y="2970" xml:space="preserve">  }</text>
+<text x="18" y="2989" xml:space="preserve">}</text>
+</g>
+</svg>

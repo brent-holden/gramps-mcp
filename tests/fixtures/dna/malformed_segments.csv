@@ -1,0 +1,4 @@
+Match Name,Chromosome,Start Location,End Location,Centimorgans,SNPs
+Synthetic Bad Row,1,900,100,5.0,10
+Synthetic Bad Chromosome,NotAChromosome,1,2,3.0,4
+Synthetic Bad Number,2,abc,20,3.0,4

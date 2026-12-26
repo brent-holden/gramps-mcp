@@ -6,12 +6,13 @@ from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
-from typing import Annotated, Any, Literal, Sequence, cast
+from typing import Annotated, Any, Literal, Mapping, Sequence, cast
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
+from .media import checksum_hex, checksum_matches, normalize_checksum
 from .shared import OBJECT_PATHS, client, pagination, tool_errors
 
 
@@ -21,6 +22,16 @@ DEFAULT_DUPLICATE_THRESHOLDS = {
     "source": 0.70,
     "media": 0.55,
     "family": 0.80,
+}
+
+# Deterministic person-duplicate feature weights.  Learned weights use the
+# same canonical names and are only consumed when GRAMPS_MCP_LEARNING is on.
+DUPLICATE_PERSON_WEIGHTS = {
+    "surname": 0.35,
+    "given": 0.35,
+    "birth": 0.15,
+    "death": 0.10,
+    "birth_place": 0.05,
 }
 
 _DUPLICATE_SELECTS = {
@@ -142,7 +153,7 @@ def _normalize_duplicate_record(
             "desc": item.get("desc"),
             "path": item.get("path"),
             "mime": item.get("mime"),
-            "checksum": item.get("checksum"),
+            "checksum": normalize_checksum(item.get("checksum")),
         }
     return {
         "handle": item.get("handle"),
@@ -157,7 +168,11 @@ def _normalize_duplicate_record(
 
 
 def _duplicate_evidence(
-    object_type: str, left: dict[str, Any], right: dict[str, Any]
+    object_type: str,
+    left: dict[str, Any],
+    right: dict[str, Any],
+    *,
+    weights: dict[str, float] | None = None,
 ) -> tuple[float, dict[str, Any]]:
     if object_type == "person":
         evidence = {
@@ -177,7 +192,7 @@ def _duplicate_evidence(
                 _similarity(left.get("birth_place"), right.get("birth_place")), 4
             ),
         }
-        score = _duplicate_score(left, right)
+        score = _duplicate_score(left, right, weights=weights)
         return score, evidence
     if object_type == "place":
         name = _similarity(left.get("name"), right.get("name"))
@@ -212,10 +227,8 @@ def _duplicate_evidence(
             "abbrev": round(abbrev, 4),
         }
     if object_type == "media":
-        checksum_match = bool(
-            left.get("checksum")
-            and right.get("checksum")
-            and left.get("checksum") == right.get("checksum")
+        checksum_match = checksum_matches(
+            left.get("checksum"), right.get("checksum")
         )
         desc = _similarity(left.get("desc"), right.get("desc"))
         basename = _similarity(
@@ -341,7 +354,10 @@ def _component_series(
             for record in records
         ]
     if name == "checksum":
-        return [record.get("checksum") or None for record in records]
+        return [
+            checksum_hex(record.get("checksum")) or None
+            for record in records
+        ]
     if name == "basename":
         return [_basename(record.get("path")) for record in records]
     if name == "child":
@@ -510,9 +526,12 @@ def _blocking_conditions(
     """Derive admissible per-field bounds and positive-subset conditions."""
 
     required = max(0.0, threshold - 0.00005)
-    total_weight = sum(component.weight for component in components)
+    weighted_components = [
+        component for component in components if component.weight > 0
+    ]
+    total_weight = sum(component.weight for component in weighted_components)
     bounds: dict[str, float] = {}
-    for component in components:
+    for component in weighted_components:
         bound = (required - (total_weight - component.weight)) / component.weight
         if bound > 0:
             bounds[component.name] = min(bound, 1.0)
@@ -758,7 +777,16 @@ def _blocked_candidate_pairs(
     object_type: str,
     records: list[dict[str, Any]],
     threshold: float,
+    *,
+    weights: dict[str, float] | None = None,
 ) -> set[int]:
+    if object_type == "person":
+        return _candidate_pairs_for_components(
+            object_type,
+            _person_components(weights),
+            records,
+            threshold,
+        )
     if object_type != "media":
         return _candidate_pairs_for_components(
             object_type, _COMPONENTS[object_type], records, threshold
@@ -815,12 +843,49 @@ def _length_similarity_bound(left: Any, right: Any) -> float:
     )
 
 
+def _person_components(
+    weights: dict[str, float] | None = None,
+) -> tuple[_Component, ...]:
+    """Return person blocking components for the active weight vector."""
+
+    if not weights:
+        return _PERSON_COMPONENTS
+    canonical = {
+        "surname": float(weights.get("surname", 0.0)),
+        "given": float(weights.get("given", weights.get("given_name", 0.0))),
+        "birth": float(weights.get("birth", 0.0)),
+        "death": float(weights.get("death", 0.0)),
+        "birth_place": float(weights.get("birth_place", 0.0)),
+    }
+    total = sum(max(0.0, value) for value in canonical.values())
+    if total <= 0:
+        return _PERSON_COMPONENTS
+    return (
+        _Component("surname", max(0.0, canonical["surname"]) / total, "similarity"),
+        _Component("given_name", max(0.0, canonical["given"]) / total, "similarity"),
+        _Component("birth_year", max(0.0, canonical["birth"]) / total, "exact"),
+        _Component("death_year", max(0.0, canonical["death"]) / total, "exact"),
+        _Component(
+            "birth_place",
+            max(0.0, canonical["birth_place"]) / total,
+            "similarity",
+        ),
+    )
+
+
 def _pair_upper_bound(
     object_type: str,
-    left: dict[str, Any],
-    right: dict[str, Any],
+    left: Mapping[str, Any],
+    right: Mapping[str, Any],
+    *,
+    weights: dict[str, float] | None = None,
 ) -> float:
-    """Cheap admissible score bound used before full evidence scoring."""
+    """Cheap admissible score bound used before full evidence scoring.
+
+    When learned person weights are active, the bound uses the same
+    coefficients as the scorer so a pair that can pass the learned threshold
+    is never pruned by a deterministic-only bound.
+    """
 
     if object_type == "person":
         birth = bool(
@@ -829,14 +894,27 @@ def _pair_upper_bound(
         death = bool(
             left.get("death_year") and left.get("death_year") == right.get("death_year")
         )
-        return (
-            0.35 * _similarity_upper_bound(left.get("surname"), right.get("surname"))
-            + 0.35
-            * _similarity_upper_bound(left.get("given_name"), right.get("given_name"))
-            + 0.15 * birth
-            + 0.10 * death
-            + 0.05
-            * _similarity_upper_bound(left.get("birth_place"), right.get("birth_place"))
+        components = _person_components(weights)
+        values = {
+            "surname": _similarity_upper_bound(
+                left.get("surname"), right.get("surname")
+            ),
+            "given_name": _similarity_upper_bound(
+                left.get("given_name"), right.get("given_name")
+            ),
+            "birth_year": float(birth),
+            "death_year": float(death),
+            "birth_place": _similarity_upper_bound(
+                left.get("birth_place"), right.get("birth_place")
+            ),
+        }
+        return min(
+            1.0,
+            sum(
+                component.weight * values[component.name]
+                for component in components
+            )
+            + 1e-6,
         )
     if object_type == "place":
         coordinates = bool(
@@ -859,10 +937,8 @@ def _pair_upper_bound(
             + 0.10 * _similarity_upper_bound(left.get("abbrev"), right.get("abbrev"))
         )
     if object_type == "media":
-        checksum_match = bool(
-            left.get("checksum")
-            and right.get("checksum")
-            and left.get("checksum") == right.get("checksum")
+        checksum_match = checksum_matches(
+            left.get("checksum"), right.get("checksum")
         )
         if left.get("checksum") and right.get("checksum"):
             return (
@@ -949,6 +1025,7 @@ async def gramps_find_duplicate_candidates(
     threshold: Annotated[float | None, Field(ge=0.5, le=1.0)] = None,
     limit: Annotated[int, Field(ge=1, le=100)] = 20,
     scan_limit: Annotated[int, Field(ge=2, le=2000)] = 500,
+    weights: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Find possible duplicate records for review; scores are not proof.
 
@@ -956,12 +1033,24 @@ async def gramps_find_duplicate_candidates(
     then use gramps_preview_merge or gramps_plan_merge before deciding.
     """
 
+    from .ai_provider import learning_enabled
+
+    if weights is not None and not learning_enabled():
+        weights = None
+    learned = None
+    if weights is None and threshold is None and object_type == "person":
+        learned = _learned_duplicate_model(ctx)
+    if learned is not None:
+        weights = dict(learned.duplicate_weights)
+        threshold = learned.duplicate_threshold
     resolved_threshold = (
         DEFAULT_DUPLICATE_THRESHOLDS[object_type] if threshold is None else threshold
     )
     raw_items, has_more = await _query_duplicate_records(ctx, object_type, scan_limit)
     records = [_normalize_duplicate_record(object_type, item) for item in raw_items]
-    blocked = _blocked_candidate_pairs(object_type, records, resolved_threshold)
+    blocked = _blocked_candidate_pairs(
+        object_type, records, resolved_threshold, weights=weights
+    )
     candidates: list[dict[str, Any]] = []
     examined_pairs = 0
     required = resolved_threshold - 0.00005
@@ -969,10 +1058,15 @@ async def gramps_find_duplicate_candidates(
         left_index, right_index = divmod(code, len(records))
         left = records[left_index]
         right = records[right_index]
-        if _pair_upper_bound(object_type, left, right) < required:
+        if (
+            _pair_upper_bound(object_type, left, right, weights=weights)
+            < required
+        ):
             continue
         examined_pairs += 1
-        score, evidence = _duplicate_evidence(object_type, left, right)
+        score, evidence = _duplicate_evidence(
+            object_type, left, right, weights=weights
+        )
         if score >= resolved_threshold:
             candidates.append(
                 {
@@ -994,6 +1088,8 @@ async def gramps_find_duplicate_candidates(
         "has_more": has_more,
         "candidate_count": len(candidates),
         "candidates_truncated": len(candidates) > limit,
+        "weights_applied": bool(weights),
+        "learned": learned is not None,
         "candidates": candidates[:limit],
     }
 
@@ -1010,7 +1106,19 @@ def _year(value: Any) -> int | None:
     return None
 
 
-def _duplicate_score(left: dict[str, Any], right: dict[str, Any]) -> float:
+def _duplicate_score(
+    left: Mapping[str, Any],
+    right: Mapping[str, Any],
+    *,
+    weights: dict[str, float] | None = None,
+) -> float:
+    """Score a person duplicate pair.
+
+    With no explicit weights this is the historical deterministic formula.
+    Learned weights use the canonical names in ``DUPLICATE_PERSON_WEIGHTS``
+    and are only loaded automatically when ``GRAMPS_MCP_LEARNING`` is on.
+    """
+
     surname = _similarity(left.get("surname"), right.get("surname"))
     given = _similarity(left.get("given_name"), right.get("given_name"))
     birth = (
@@ -1024,18 +1132,53 @@ def _duplicate_score(left: dict[str, Any], right: dict[str, Any]) -> float:
         else 0.0
     )
     place = _similarity(left.get("birth_place"), right.get("birth_place"))
-    return round(
-        0.35 * surname + 0.35 * given + 0.15 * birth + 0.10 * death + 0.05 * place,
-        4,
+    if weights is None:
+        return round(
+            0.35 * surname
+            + 0.35 * given
+            + 0.15 * birth
+            + 0.10 * death
+            + 0.05 * place,
+            4,
+        )
+    values = {
+        "surname": surname,
+        "given": given,
+        "birth": birth,
+        "death": death,
+        "birth_place": place,
+    }
+    total = sum(float(weights.get(name, 0.0)) for name in values)
+    if total <= 0:
+        return 0.0
+    score = sum(
+        float(weights.get(name, 0.0)) * value for name, value in values.items()
     )
+    return round(score / total, 4)
+
+
+def _learned_duplicate_model(ctx: Any) -> Any:
+    """Return the active learned model only when learning is enabled."""
+
+    from .ai_provider import learning_enabled
+
+    if not learning_enabled():
+        return None
+    try:
+        from .feedback_store import load_active_model
+
+        return load_active_model(ctx)
+    except Exception:
+        return None
 
 
 async def gramps_find_duplicate_people(
     ctx: Context,
     surname: Annotated[str | None, Field(min_length=1, max_length=100)] = None,
-    threshold: Annotated[float, Field(ge=0.5, le=1.0)] = 0.82,
+    threshold: Annotated[float | None, Field(ge=0.5, le=1.0)] = None,
     limit: Annotated[int, Field(ge=1, le=100)] = 20,
     scan_limit: Annotated[int, Field(ge=2, le=10000)] = 1000,
+    weights: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Find possible duplicate people using names, dates, and birth places.
 
@@ -1043,6 +1186,19 @@ async def gramps_find_duplicate_people(
     their sources before merging.
     """
 
+    from .ai_provider import learning_enabled
+
+    if weights is not None and not learning_enabled():
+        weights = None
+    learned = None
+    if weights is None and threshold is None:
+        learned = _learned_duplicate_model(ctx)
+    if learned is not None:
+        weights = dict(learned.duplicate_weights)
+        threshold = learned.duplicate_threshold
+    resolved_threshold = (
+        DEFAULT_DUPLICATE_THRESHOLDS["person"] if threshold is None else threshold
+    )
     where_expr = "surname == Env.SURNAME" if surname else None
     env = {"SURNAME": surname} if surname else None
     raw_items, has_more = await _query_duplicate_records(
@@ -1064,19 +1220,24 @@ async def gramps_find_duplicate_people(
         }
         for item in raw_items
     ]
-    blocked = _blocked_candidate_pairs("person", people, threshold)
+    blocked = _blocked_candidate_pairs(
+        "person", people, resolved_threshold, weights=weights
+    )
     candidates = []
     examined_pairs = 0
-    required = threshold - 0.00005
+    required = resolved_threshold - 0.00005
     for code in sorted(blocked):
         left_index, right_index = divmod(code, len(people))
         left = people[left_index]
         right = people[right_index]
-        if _pair_upper_bound("person", left, right) < required:
+        if (
+            _pair_upper_bound("person", left, right, weights=weights)
+            < required
+        ):
             continue
         examined_pairs += 1
-        score = _duplicate_score(left, right)
-        if score >= threshold:
+        score = _duplicate_score(left, right, weights=weights)
+        if score >= resolved_threshold:
             candidates.append(
                 {
                     "score": score,
@@ -1086,7 +1247,9 @@ async def gramps_find_duplicate_people(
             )
     candidates.sort(key=lambda item: cast(float, item["score"]), reverse=True)
     return {
-        "threshold": threshold,
+        "threshold": resolved_threshold,
+        "weights_applied": bool(weights),
+        "learned": learned is not None,
         "examined": len(people),
         "examined_pairs": examined_pairs,
         "candidate_pairs": len(blocked),
@@ -1271,6 +1434,34 @@ async def gramps_get_data_quality_report(
         "counts": counts,
         "findings": findings,
     }
+
+
+def media_checksum_duplicate_groups(
+    records: Any,
+    *,
+    root: Any = None,
+    verify: bool = False,
+    algorithm: str | None = None,
+    max_files: int = 10_000,
+) -> list[dict[str, Any]]:
+    """Return checksum/path duplicate-media groups for review.
+
+    This is the quality-module entry point for the WS9b duplicate detector;
+    it never merges or deletes media.
+    """
+
+    from .media_sync import find_duplicate_media
+
+    return [
+        group.to_dict()
+        for group in find_duplicate_media(
+            records,
+            root=root,
+            verify=verify,
+            algorithm=algorithm,
+            max_files=max_files,
+        )
+    ]
 
 
 QUALITY_TOOLS = [

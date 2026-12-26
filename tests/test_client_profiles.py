@@ -134,9 +134,9 @@ def test_profile_derived_write_and_admin_expansion():
     [
         ("generic", 24),
         ("claude-desktop", 24),
-        ("claude-code", 73),
-        ("hermes", 84),
-        ("legacy", 129),
+        ("claude-code", 78),
+        ("hermes", 89),
+        ("legacy", 148),
     ],
 )
 def test_profile_read_only_surfaces(profile, expected):
@@ -150,11 +150,11 @@ def test_profile_read_only_surfaces(profile, expected):
 @pytest.mark.parametrize(
     ("profile", "writes_expected", "admin_expected"),
     [
-        ("generic", 75, 93),
-        ("claude-desktop", 75, 93),
-        ("claude-code", 124, 142),
-        ("hermes", 135, 153),
-        ("legacy", 177, 192),
+        ("generic", 75, 95),
+        ("claude-desktop", 75, 95),
+        ("claude-code", 129, 149),
+        ("hermes", 140, 160),
+        ("legacy", 196, 213),
     ],
 )
 def test_profile_write_and_admin_surfaces(
@@ -200,7 +200,7 @@ def test_empty_environment_toolsets_uses_profile(monkeypatch):
     monkeypatch.setenv("GRAMPS_MCP_TOOLSETS", "")
     monkeypatch.setenv("GRAMPS_MCP_CLIENT_PROFILE", "hermes")
     names = _names(build_server(enable_writes=False))
-    assert len(names) == 84
+    assert len(names) == 89
 
 
 def test_claudecode_environment_selects_claude_code(monkeypatch):
@@ -208,7 +208,7 @@ def test_claudecode_environment_selects_claude_code(monkeypatch):
     monkeypatch.delenv("GRAMPS_MCP_CLIENT_PROFILE", raising=False)
     monkeypatch.setenv("CLAUDECODE", "1")
     names = _names(build_server(enable_writes=False))
-    assert len(names) == 73
+    assert len(names) == 78
 
 
 def test_profile_matrix_matches_documented_counts():

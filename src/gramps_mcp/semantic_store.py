@@ -115,18 +115,23 @@ class SemanticStore:
         self.path = Path(path)
 
     def exists(self) -> bool:
-        return self.path.is_file()
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(self.path).is_file()
 
     @contextmanager
     def connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.path)
         if write:
-            self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-            connection = sqlite3.connect(self.path, timeout=30)
-            _secure_file(self.path)
+            confined.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            connection = sqlite3.connect(confined, timeout=30)
+            _secure_file(confined)
         else:
             # Path.as_uri() percent-escapes ?, #, %, spaces, and non-ASCII
             # characters, all of which have meaning in a SQLite URI filename.
-            uri = f"{self.path.expanduser().resolve().as_uri()}?mode=ro"
+            uri = f"{confined.expanduser().resolve().as_uri()}?mode=ro"
             connection = sqlite3.connect(uri, uri=True, timeout=30)
         connection.row_factory = sqlite3.Row
         try:
@@ -145,8 +150,8 @@ class SemanticStore:
             raise
         finally:
             connection.close()
-            if write and self.path.exists():
-                _secure_file(self.path)
+            if write and confined.exists():
+                _secure_file(confined)
 
     @staticmethod
     def _table_exists(connection: sqlite3.Connection, name: str) -> bool:

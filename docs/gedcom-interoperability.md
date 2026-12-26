@@ -10,6 +10,11 @@ matrix.  It is intentionally independent of a live Gramps server.
 # Corpus integrity, licenses, hashes, and privacy checks
 python scripts/check_gedcom_corpus.py --strict
 
+# Local fidelity report for GEDCOM 7, CSV, and the GEDCOM X subset
+python scripts/check_gedcom_corpus.py --strict --fidelity-report /tmp/fidelity.json
+# Or stream one format to stdout
+python scripts/check_gedcom_corpus.py --fidelity-report - --format gedcomx
+
 # Unit, corpus, round-trip, encoding/date/media, and protocol tests
 pytest -q
 
@@ -207,6 +212,47 @@ Media:
 - Common MIME types use a static deterministic map; `mimetypes` is only a
   fallback.  GEDCOM 7 `FILE.FORM` values containing `/` are used directly.
 - `BLOB` content is skipped with a warning.
+
+## GEDCOM X subset
+
+`src/gramps_mcp/gedcomx.py` implements a separate, documented GEDCOM X JSON
+subset (persons, relationships, facts, places, sources/citations, and
+repository agents).  It is a local library surface, not an MCP toolset and not
+a full GEDCOM X implementation.  `docs/gedcomx.md` is the field-level contract.
+
+The subset has local round-trip fidelity reports:
+
+```python
+from gramps_mcp.gedcomx import roundtrip_gedcomx
+
+result = roundtrip_gedcomx(snapshot)
+assert result.report.exact       # supported fields survived
+assert not result.report.complete  # local extension carries some fields
+```
+
+`exact` and `complete` are deliberately separate.  A tree containing media or
+other unsupported records can still round-trip its supported subset exactly,
+while the report lists every skipped structure.  Canonical keys, exact dates,
+private flags, family grouping, and citation metadata are preserved only
+through the documented local extension, so they are listed in
+`local_extension` and make `complete` false.  Unknown JSON members, extension
+namespaces, type URIs, broken references, and top-level collections are
+reported, never silently dropped.
+
+FamilySearch synchronization is behind the `FamilySearchSyncClient` protocol.
+The local `UnconfiguredFamilySearchSync` implementation raises
+`FamilySearchNotConfiguredError`; credentials, application approval, and
+licensing are external, and this repository never contacts FamilySearch.
+
+The corpus checker's `--fidelity-report` option extends the same explicit
+accounting to all three local formats:
+
+- GEDCOM 7: corpus parse/canonical/test-emitter round trips plus the
+  standalone GEDCOM 7 fixtures (known fixture gaps are itemized);
+- CSV: people/first-birth/first-death projection round trip, with
+  `complete: false` because CSV is intentionally a projection;
+- GEDCOM X: corpus export/import/compare plus the synthetic
+  `tests/fixtures/gedcomx/` fixtures.
 
 ## MCP protocol matrix
 

@@ -11,6 +11,16 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .client import GrampsApiError, GrampsClient
+from .identity import (
+    IDENTITY_MODES,
+    MissingResolvedContextError,
+    Principal,
+    TenantContext,
+    TenantId,
+    TenantPaths,
+    current_resolved_context,
+    local_principal,
+)
 from .telemetry import NullTelemetry
 
 ObjectType = Literal[
@@ -202,8 +212,97 @@ DESTRUCTIVE_WRITE = ToolAnnotations(
 )
 
 
+def _lifespan_state(ctx: Context) -> Any:
+    try:
+        return ctx.request_context.lifespan_context
+    except Exception:
+        return None
+
+
+def _identity_mode(ctx: Context) -> str:
+    """Return the immutable server mode; legacy fixtures default to local."""
+
+    state = _lifespan_state(ctx)
+    if state is None or not hasattr(state, "get"):
+        return "local"
+    mode = state.get("identity_mode", "local")
+    if mode not in IDENTITY_MODES:
+        raise MissingResolvedContextError(
+            "server identity mode is invalid or unavailable"
+        )
+    return str(mode)
+
+
+def identity_mode(ctx: Context) -> str:
+    """Public accessor for the immutable server identity mode."""
+
+    return _identity_mode(ctx)
+
+
 def client(ctx: Context) -> GrampsClient:
-    return ctx.request_context.lifespan_context["client"]
+    """Return the request's resolved client.
+
+    The legacy ``lifespan_context["client"]`` fallback is available only in
+    local mode (including existing local-mode unit fixtures).  In per-user or
+    service mode a missing resolved context fails closed.
+    """
+
+    resolved = current_resolved_context()
+    if resolved is not None:
+        return resolved.client
+    if _identity_mode(ctx) == "local":
+        return ctx.request_context.lifespan_context["client"]
+    raise MissingResolvedContextError(
+        "no resolved identity for this request"
+    )
+
+
+def principal(ctx: Context) -> Principal:
+    """Return the authenticated caller, or the local principal in local mode."""
+
+    resolved = current_resolved_context()
+    if resolved is not None:
+        return resolved.principal
+    if _identity_mode(ctx) == "local":
+        return local_principal()
+    raise MissingResolvedContextError(
+        "no resolved identity for this request"
+    )
+
+
+def tenant(ctx: Context) -> TenantContext:
+    """Return the request's tenant context, or the local legacy identity."""
+
+    resolved = current_resolved_context()
+    if resolved is not None:
+        return resolved.tenant
+    if _identity_mode(ctx) != "local":
+        raise MissingResolvedContextError(
+            "no resolved identity for this request"
+        )
+    state = _lifespan_state(ctx)
+    runtime = state.get("settings") if hasattr(state, "get") else None
+    api_url = str(getattr(runtime, "api_url", "") or "local")
+    tree_id = str(getattr(runtime, "semantic_tree_id", "") or "local")
+    return TenantContext(
+        tenant_id=TenantId(api_url, tree_id),
+        principal=local_principal(),
+        identity_mode="local",
+        credential_version=0,
+    )
+
+
+def tenant_paths(ctx: Context) -> TenantPaths:
+    """Return private tenant/user paths, or the exact v0.7.0 local paths."""
+
+    resolved = current_resolved_context()
+    if resolved is not None:
+        return resolved.paths
+    if _identity_mode(ctx) != "local":
+        raise MissingResolvedContextError(
+            "no resolved identity for this request"
+        )
+    return TenantPaths.local_from_settings(settings(ctx))
 
 
 def settings(ctx: Context) -> Any:
@@ -239,6 +338,12 @@ def tool_errors(func):
                 except ToolError:
                     outcome, error_type = "error", "ToolError"
                     raise
+                except MissingResolvedContextError as exc:
+                    outcome, error_type = (
+                        "error",
+                        "MissingResolvedContextError",
+                    )
+                    raise ToolError("Authorization failed") from exc
                 except GrampsApiError as exc:
                     outcome, error_type = "error", type(exc).__name__
                     raise ToolError(str(exc)) from exc

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import random
 import secrets
+import time
 from dataclasses import dataclass, field
 from functools import wraps
 from datetime import datetime, timezone
@@ -13,18 +15,16 @@ from urllib.parse import quote
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.server.subscriptions import (
-    InMemorySubscriptionBus,
-    ResourceUpdated,
-    SubscriptionBus,
-)
+from mcp.server.subscriptions import ResourceUpdated, SubscriptionBus
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .audit import audit_tool
 from .client import GrampsApiError, GrampsClient
 from .config import Settings
+from .identity import resolved_context_scope
 from .monitor_store import (
     MonitorStore,
+    TreeIdentityError,
     TreeIdentityUnresolvedError,
     new_delivery_id,
     new_event_id,
@@ -559,8 +559,18 @@ def make_context(
     *,
     store: MonitorStore | None = None,
     bus: SubscriptionBus | None = None,
+    scope: Any | None = None,
+    identity_mode: str | None = None,
+    privacy: Any | None = None,
+    supervisor: Any | None = None,
 ) -> Context:
-    """Build the small lifespan context used by monitoring helpers."""
+    """Build the small lifespan context used by monitoring helpers.
+
+    Multi-user monitor contexts carry the owner's explicit
+    ``notification_scope`` and ``identity_mode``.  Callers that also install
+    a ``ResolvedContext`` scope make every ``client(ctx)``/``tenant(ctx)``
+    lookup use the owner's pooled client rather than a lifespan fallback.
+    """
 
     lifespan: dict[str, Any] = {
         "client": gramps,
@@ -570,6 +580,14 @@ def make_context(
         lifespan["monitor_store"] = store
     if bus is not None:
         lifespan["subscription_bus"] = bus
+    if scope is not None:
+        lifespan["notification_scope"] = scope
+    if identity_mode is not None:
+        lifespan["identity_mode"] = identity_mode
+    if privacy is not None:
+        lifespan["privacy"] = privacy
+    if supervisor is not None:
+        lifespan["monitor_supervisor"] = supervisor
     return type(
         "MonitorContext",
         (),
@@ -681,7 +699,39 @@ def _attach_monitor_store(
     monitor.tree_id = tree_id
 
 
+def _mode(ctx: Context) -> str:
+    try:
+        state = ctx.request_context.lifespan_context
+    except Exception:
+        return "local"
+    if not hasattr(state, "get"):
+        return "local"
+    return str(state.get("identity_mode", "local"))
+
+
+def _tenant_monitor_store(ctx: Context) -> MonitorStore:
+    """Return the request's private monitor store (multi-user modes)."""
+
+    from .tenancy import tenant_stores
+
+    stores = tenant_stores(ctx)
+    store = stores.monitor
+    tree_id = stores.tenant_id.tree_id
+    try:
+        existing_tree = store.tree_id()
+    except FileNotFoundError:
+        existing_tree = None
+    if existing_tree is None:
+        store.initialize(tree_id)
+    elif existing_tree != tree_id:
+        raise TreeIdentityError(existing_tree, tree_id)
+    return store
+
+
 def get_monitor_store(ctx: Context) -> MonitorStore:
+    if _mode(ctx) != "local":
+        # Never fall back to a process-wide monitor store in multi-user mode.
+        return _tenant_monitor_store(ctx)
     lifespan = ctx.request_context.lifespan_context
     store = lifespan.get("monitor_store")
     if store is not None:
@@ -704,6 +754,8 @@ def get_monitor_store(ctx: Context) -> MonitorStore:
 async def ensure_monitor_store(ctx: Context) -> MonitorStore:
     """Return the lifespan store, resolving the API tree when necessary."""
 
+    if _mode(ctx) != "local":
+        return _tenant_monitor_store(ctx)
     lifespan = ctx.request_context.lifespan_context
     store = lifespan.get("monitor_store")
     if store is not None:
@@ -716,6 +768,24 @@ async def ensure_monitor_store(ctx: Context) -> MonitorStore:
     return store
 
 
+def existing_tenant_monitor_store(ctx: Context) -> MonitorStore | None:
+    """Return the caller's existing tenant store without creating a database."""
+
+    from .tenancy import tenant_stores
+
+    stores = tenant_stores(ctx)
+    store = stores.monitor
+    if not store.path.is_file():
+        return None
+    try:
+        existing_tree = store.tree_id()
+    except Exception:
+        return None
+    if existing_tree != stores.tenant_id.tree_id:
+        return None
+    return store
+
+
 async def existing_monitor_store(ctx: Context) -> MonitorStore | None:
     """Return an existing store without creating an empty database.
 
@@ -723,6 +793,8 @@ async def existing_monitor_store(ctx: Context) -> MonitorStore | None:
     database merely because a proposal changed.
     """
 
+    if _mode(ctx) != "local":
+        return existing_tenant_monitor_store(ctx)
     lifespan = ctx.request_context.lifespan_context
     store = lifespan.get("monitor_store")
     if store is not None:
@@ -741,12 +813,36 @@ async def existing_monitor_store(ctx: Context) -> MonitorStore | None:
 
 
 def monitoring_enabled(ctx: Context) -> bool:
-    """Return whether monitoring tools are exposed by this server."""
+    """Return whether monitoring tools are exposed by this server.
+
+    Local mode keeps the v0.7.0 lifespan monitor.  Multi-user monitoring is
+    available only when the WS2b supervisor is explicitly enabled, healthy,
+    and the monitor toolset was selected; there is no process-wide fallback.
+    """
 
     try:
-        config = ctx.request_context.lifespan_context.get("server_config")
+        state = ctx.request_context.lifespan_context
     except Exception:
+        state = None
+    if _mode(ctx) != "local":
+        if state is None or not hasattr(state, "get"):
+            return False
+        supervisor = state.get("monitor_supervisor")
+        if supervisor is None:
+            return False
+        if not bool(getattr(supervisor, "enabled", False)):
+            return False
+        if not bool(getattr(supervisor, "healthy", False)):
+            return False
+        config = state.get("server_config")
+        if isinstance(config, dict):
+            toolsets = config.get("toolsets")
+            if toolsets and not ("all" in toolsets or "monitor" in toolsets):
+                return False
         return True
+    if state is None or not hasattr(state, "get"):
+        return True
+    config = state.get("server_config")
     if not isinstance(config, dict):
         return True
     toolsets = config.get("toolsets")
@@ -1433,25 +1529,42 @@ async def publish_resource_update(
     *,
     ctx: Context | None = None,
     bus: SubscriptionBus | None = None,
+    scope: Any | None = None,
 ) -> None:
-    """Best-effort publish to a subscription bus or request context."""
+    """Best-effort publish to a tenant/user-scoped subscription bus.
+
+    Background publishers must pass an explicit ``scope``.  Request-scoped
+    callers derive it from the resolved identity; an unscoped multi-user
+    publish is dropped rather than broadcast.
+    """
+
+    from .notifications import publish_scoped, scope_for_context
 
     if bus is None and ctx is not None:
         try:
             bus = ctx.request_context.lifespan_context.get("subscription_bus")
         except Exception:
             bus = None
-    if bus is not None:
+    if scope is None and ctx is not None:
         try:
-            await bus.publish(ResourceUpdated(uri=uri))
-            return
+            scope = ctx.request_context.lifespan_context.get(
+                "notification_scope"
+            )
         except Exception:
-            pass
-    if ctx is not None:
-        try:
-            await ctx.notify_resource_updated(uri)
-        except Exception:
-            pass
+            scope = None
+    if scope is None:
+        scope = scope_for_context(ctx)
+    if scope is None:
+        return
+    try:
+        # Background monitor publishers always use the scoped entry point.
+        # A multi-user event can therefore never fall through to an unscoped
+        # bus broadcast.
+        await publish_scoped(
+            scope, ResourceUpdated(uri=uri), bus=bus, ctx=ctx
+        )
+    except Exception:
+        pass
 
 
 async def emit_review_status(
@@ -1994,17 +2107,54 @@ async def poll_subscriptions(
 
 
 async def _ensure_monitor_running(ctx: Context) -> None:
-    """Start the lifespan monitor after a subscription becomes active."""
+    """Reconcile the caller's background monitor after a subscription change.
 
+    Local mode keeps the lifespan monitor.  Multi-user mode delegates to the
+    WS2b supervisor, which lazily starts a monitor when an enabled
+    subscription exists and stops it when none remain.  This is also called
+    after disable/delete so the monitor and its store are closed promptly.
+    """
+
+    lifespan: Any = None
     try:
-        monitor = ctx.request_context.lifespan_context.get("monitor")
+        lifespan = ctx.request_context.lifespan_context
     except Exception:
-        monitor = None
-    if monitor is not None:
-        try:
-            await monitor.ensure_started()
-        except Exception:
-            pass
+        lifespan = None
+    if _mode(ctx) == "local":
+        monitor = lifespan.get("monitor") if hasattr(lifespan, "get") else None
+        if monitor is not None:
+            try:
+                await monitor.ensure_started()
+            except Exception:
+                pass
+        return
+    supervisor = (
+        lifespan.get("monitor_supervisor")
+        if hasattr(lifespan, "get")
+        else None
+    )
+    if supervisor is None:
+        return
+    try:
+        await supervisor.ensure_for_context(ctx)
+    except Exception:
+        # Subscription writes must not fail because a background monitor
+        # could not start; the supervisor records the failure.
+        pass
+
+
+async def _sync_monitor_state(ctx: Context) -> None:
+    """Reconcile after a delete without changing local-mode behavior.
+
+    Local mode keeps its pre-WS2b lifecycle: create/update may start the
+    lifespan monitor, but deletion never starts a stopped one.  Multi-user
+    mode delegates to the supervisor, which stops the monitor when the last
+    enabled subscription is gone.
+    """
+
+    if _mode(ctx) == "local":
+        return
+    await _ensure_monitor_running(ctx)
 
 
 async def gramps_create_change_subscription(
@@ -2031,6 +2181,9 @@ async def gramps_create_change_subscription(
     """Create a named local subscription with a server-held cursor."""
 
     runtime = settings(ctx)
+    # ``ensure_monitor_store`` is the caller's private (tenant, user) store in
+    # multi-user mode, so this limit is enforced per tenant/user scope, never
+    # as a process-wide counter and never against another user's store.
     store = await ensure_monitor_store(ctx)
     if store.count_subscriptions() >= runtime.monitor_max_subscriptions:
         raise ToolError(
@@ -2092,8 +2245,7 @@ async def gramps_create_change_subscription(
         webhook_secret=stored_secret,
         enabled=enabled,
     )
-    if enabled:
-        await _ensure_monitor_running(ctx)
+    await _ensure_monitor_running(ctx)
     return {
         "subscription": public_subscription(record, store=store, detail=True),
         "webhook_secret": generated_secret,
@@ -2239,8 +2391,9 @@ async def gramps_update_change_subscription(
     updated = store.update_subscription(subscription_id, **updates)
     if updated is None:
         raise ToolError(f"Subscription {subscription_id} not found")
-    if updated["enabled"]:
-        await _ensure_monitor_running(ctx)
+    # Starts lazily when enabled; stops and closes the monitor/store when the
+    # last enabled subscription was disabled.
+    await _ensure_monitor_running(ctx)
     return {
         "subscription": public_subscription(updated, store=store, detail=True),
         "webhook_secret": generated_secret,
@@ -2257,6 +2410,9 @@ async def gramps_delete_change_subscription(
     deleted = store.delete_subscription(subscription_id)
     if not deleted:
         raise ToolError(f"Subscription {subscription_id} not found")
+    # Stop/close the caller's monitor when the last enabled subscription was
+    # deleted (WS2b lifecycle contract).
+    await _sync_monitor_state(ctx)
     return {"subscription_id": subscription_id, "deleted": True}
 
 
@@ -2429,6 +2585,12 @@ class ChangeMonitor:
         store: MonitorStore | None = None,
         tree_id: str | None = None,
         bus: SubscriptionBus | None = None,
+        scope: Any | None = None,
+        resolved: Any | None = None,
+        identity_mode: str | None = None,
+        privacy: Any | None = None,
+        supervisor: Any | None = None,
+        validate: Any | None = None,
         webhook_transport: Any = None,
         webhook_resolver: Any = None,
         delivery_interval: float = 1.0,
@@ -2439,6 +2601,17 @@ class ChangeMonitor:
         self.store = store
         self.tree_id = tree_id
         self.bus = bus
+        # Explicit owner scope for background publishes (WS2b supplies a
+        # per-tenant scope; local mode uses the single local scope).
+        self.scope = scope
+        # WS2b: the monitor's own pooled client and explicit resolved context.
+        # Background work runs inside ``resolved_context_scope`` so no helper
+        # can fall back to a process-wide client.
+        self.resolved = resolved
+        self.identity_mode = identity_mode
+        self.privacy = privacy
+        self.supervisor = supervisor
+        self._validate = validate
         self.webhook_transport = webhook_transport
         self.webhook_resolver = webhook_resolver
         self.delivery_interval = max(0.1, float(delivery_interval))
@@ -2447,6 +2620,38 @@ class ChangeMonitor:
         self._delivery_task: asyncio.Task[Any] | None = None
         self._stopping = False
         self._started = False
+
+    def _context(self) -> Context:
+        return make_context(
+            self.gramps,
+            self.settings,
+            store=self.store,
+            bus=self.bus,
+            scope=self.scope,
+            identity_mode=self.identity_mode,
+            privacy=self.privacy,
+            supervisor=self.supervisor,
+        )
+
+    async def _validation_passed(self) -> bool:
+        if self._validate is None:
+            return True
+        try:
+            result = self._validate()
+            if inspect.isawaitable(result):
+                result = await result
+            return bool(result)
+        except Exception as exc:
+            logger.warning("Change monitor owner validation failed: %s", exc)
+            return False
+
+    async def _run_scoped(self, operation: Any) -> Any:
+        """Run one monitor operation with the owner's explicit context."""
+
+        if self.resolved is None:
+            return await operation()
+        with resolved_context_scope(self.resolved):
+            return await operation()
 
     @property
     def running(self) -> bool:
@@ -2502,8 +2707,11 @@ class ChangeMonitor:
 
     async def stop(self) -> None:
         self._stopping = True
+        current = asyncio.current_task()
         tasks = [
-            task for task in (self._poll_task, self._delivery_task) if task is not None
+            task
+            for task in (self._poll_task, self._delivery_task)
+            if task is not None and task is not current
         ]
         for task in tasks:
             task.cancel()
@@ -2521,21 +2729,43 @@ class ChangeMonitor:
         subscription_id: str | None = None,
         deliver: bool = False,
     ) -> dict[str, Any]:
+        if self.store is not None and getattr(self.store, "_closed", False):
+            return {
+                "subscriptions": [],
+                "events": 0,
+                "has_more": False,
+                "next_after_id": None,
+                "warnings": [],
+                "stopped": True,
+            }
         if not self._started:
             await self.start()
         assert self.store is not None
-        ctx = make_context(self.gramps, self.settings, store=self.store, bus=self.bus)
-        return await poll_subscriptions(
-            ctx,
-            self.store,
-            subscription_id=subscription_id,
-            publish=True,
-            deliver=deliver,
-            tool_name="gramps_poll_change_subscription",
+        if not await self._validation_passed():
+            self._stopping = True
+            await self.stop()
+            return {
+                "subscriptions": [],
+                "events": 0,
+                "has_more": False,
+                "next_after_id": None,
+                "warnings": [],
+                "stopped": True,
+            }
+        ctx = self._context()
+        return await self._run_scoped(
+            lambda: poll_subscriptions(
+                ctx,
+                self.store,
+                subscription_id=subscription_id,
+                publish=True,
+                deliver=deliver,
+                tool_name="gramps_poll_change_subscription",
+            )
         )
 
     async def deliver_due(self) -> dict[str, int]:
-        if self.store is None:
+        if self.store is None or getattr(self.store, "_closed", False):
             return {
                 "attempted": 0,
                 "delivered": 0,
@@ -2543,28 +2773,48 @@ class ChangeMonitor:
                 "dead": 0,
                 "disabled": 0,
             }
-        ctx = make_context(self.gramps, self.settings, store=self.store, bus=self.bus)
+        if not await self._validation_passed():
+            self._stopping = True
+            await self.stop()
+            return {
+                "attempted": 0,
+                "delivered": 0,
+                "retry": 0,
+                "dead": 0,
+                "disabled": 0,
+            }
+        ctx = self._context()
         server = _server_privacy(ctx)
         mode = server.mode_for("gramps_poll_change_subscription")
         event_filter = (
             None if mode == "off" else lambda event: _refilter_webhook_event(ctx, event)
         )
-        return await deliver_due_webhooks(
-            self.store,
-            timeout=self.settings.webhook_timeout,
-            allowed_hosts=self.settings.webhook_allowed_hosts,
-            allow_private=self.settings.webhook_allow_private,
-            resolver=self.webhook_resolver,
-            transport=self.webhook_transport,
-            event_filter=event_filter,
+        return await self._run_scoped(
+            lambda: deliver_due_webhooks(
+                self.store,
+                timeout=self.settings.webhook_timeout,
+                allowed_hosts=self.settings.webhook_allowed_hosts,
+                allow_private=self.settings.webhook_allow_private,
+                resolver=self.webhook_resolver,
+                transport=self.webhook_transport,
+                event_filter=event_filter,
+            )
         )
 
     async def _poll_loop(self) -> None:
         assert self.store is not None
         while not self._stopping:
+            started = time.monotonic()
+            outcome = "ok"
             try:
-                await self.poll_once()
+                result = await self.poll_once()
+                if isinstance(result, dict) and result.get("stopped"):
+                    outcome = "stopped"
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
             except Exception as exc:
+                outcome = "error"
                 logger.warning("Change monitor poll failed: %s", exc)
                 for subscription in self.store.list_subscriptions():
                     if subscription["enabled"]:
@@ -2572,6 +2822,18 @@ class ChangeMonitor:
                             subscription["id"],
                             last_error=f"{type(exc).__name__}: {exc}"[:500],
                         )
+            finally:
+                try:
+                    from .telemetry import emit_background_task
+
+                    emit_background_task(
+                        getattr(self.gramps, "telemetry", None),
+                        "monitor.poll",
+                        outcome,
+                        time.monotonic() - started,
+                    )
+                except Exception:
+                    pass
             interval = self.settings.monitor_poll_interval
             if interval <= 0:
                 return
@@ -2580,10 +2842,28 @@ class ChangeMonitor:
 
     async def _delivery_loop(self) -> None:
         while not self._stopping:
+            started = time.monotonic()
+            outcome = "ok"
             try:
                 await self.deliver_due()
+            except asyncio.CancelledError:
+                outcome = "cancelled"
+                raise
             except Exception as exc:
+                outcome = "error"
                 logger.warning("Webhook delivery pass failed: %s", exc)
+            finally:
+                try:
+                    from .telemetry import emit_background_task
+
+                    emit_background_task(
+                        getattr(self.gramps, "telemetry", None),
+                        "monitor.delivery",
+                        outcome,
+                        time.monotonic() - started,
+                    )
+                except Exception:
+                    pass
             await self._sleep(self.delivery_interval)
 
 
@@ -2625,11 +2905,16 @@ def register_monitor_tools(
     toolsets: frozenset[str] = frozenset({"all"}),
     writes_enabled: bool = False,
     admin_enabled: bool = False,
+    availability: Any | None = None,
 ) -> None:
     """Register monitoring tools when their toolset category is enabled.
 
     Subscription management is local state, so it remains available on the
     read-only server; only Gramps write tools use ``writes_enabled``.
+
+    ``availability`` is an optional runtime gate (WS2b).  In multi-user mode
+    the server passes :func:`monitoring_enabled`, so a registered tool still
+    returns an explicit disabled error if the supervisor is not healthy.
     """
 
     from .privacy_mode import privacy_guard
@@ -2643,6 +2928,21 @@ def register_monitor_tools(
             extra_write_names=frozenset(),
         )
 
+    def guarded(handler: Any) -> Any:
+        if availability is None:
+            return handler
+
+        @wraps(handler)
+        async def wrapper(ctx: Context, *args: Any, **kwargs: Any) -> Any:
+            if not availability(ctx):
+                raise ToolError(
+                    "monitoring_disabled: multi-user background monitoring "
+                    "is not enabled or the monitor supervisor is unhealthy"
+                )
+            return await handler(ctx, *args, **kwargs)
+
+        return wrapper
+
     for func in MONITOR_READ_TOOLS:
         if enabled(func.__name__):
             mcp.tool(
@@ -2650,7 +2950,7 @@ def register_monitor_tools(
                 title=MONITOR_TITLES[func.__name__],
                 description=compose_description(func.__name__, func.__doc__),
                 annotations=READ_ONLY,
-            )(tool_errors(privacy_guard(func)))
+            )(guarded(tool_errors(privacy_guard(func))))
     for func in MONITOR_LOCAL_WRITE_TOOLS:
         if enabled(func.__name__):
             mcp.tool(
@@ -2658,7 +2958,7 @@ def register_monitor_tools(
                 title=MONITOR_TITLES[func.__name__],
                 description=compose_description(func.__name__, func.__doc__),
                 annotations=LOCAL_WRITE,
-            )(audit_tool(tool_errors(privacy_guard(func))))
+            )(guarded(audit_tool(tool_errors(privacy_guard(func)))))
 
 
 # Convenience aliases for callers that prefer shorter model names.
@@ -2686,7 +2986,6 @@ __all__ = [
     "ChangeMonitor",
     "ChangeEvent",
     "EventFilter",
-    "InMemorySubscriptionBus",
     "MONITOR_TITLES",
     "MONITOR_LOCAL_WRITE_TOOLS",
     "MONITOR_READ_TOOLS",
@@ -2701,6 +3000,7 @@ __all__ = [
     "TreeIdentityUnresolvedError",
     "ensure_monitor_store",
     "existing_monitor_store",
+    "existing_tenant_monitor_store",
     "fetch_task_snapshot",
     "monitor_store_exists",
     "monitoring_enabled",

@@ -6,11 +6,11 @@ Selection precedence: explicit `build_server(toolsets=...)` / `GRAMPS_MCP_TOOLSE
 
 | Profile | Base toolsets | Read-only | With writes | With writes + admin |
 |---|---|---:|---:|---:|
-| `generic` | essential | 24 | 75 | 93 |
-| `claude-desktop` | essential | 24 | 75 | 93 |
-| `claude-code` | essential, research | 73 | 124 | 142 |
-| `hermes` | essential, monitor, research | 84 | 135 | 153 |
-| `legacy` | all | 129 | 177 | 192 |
+| `generic` | essential | 24 | 75 | 95 |
+| `claude-desktop` | essential | 24 | 75 | 95 |
+| `claude-code` | essential, research | 78 | 129 | 149 |
+| `hermes` | essential, monitor, research | 89 | 140 | 160 |
+| `legacy` | all | 148 | 196 | 213 |
 
 Read-only counts include the two always-on discovery tools. Profile-derived selections automatically add `writes` when `GRAMPS_MCP_ENABLE_WRITES=true`, and `admin` when both gates are true. Explicit `GRAMPS_MCP_TOOLSETS` never auto-expands.
 

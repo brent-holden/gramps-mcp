@@ -64,6 +64,7 @@ async def _list_all_tools() -> list[Any]:
         enable_writes=True,
         enable_admin=True,
         toolsets=frozenset({"all"}),
+        serving=False,
     )
     return list(await server.list_tools())
 

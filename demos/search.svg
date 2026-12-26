@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="484" viewBox="0 0 720 484" role="img" aria-labelledby="title desc">
+<title id="title">gramps-mcp — search</title>
+<desc id="desc">Deterministic terminal demo recorded against the synthetic Gramps MCP fake backend.</desc>
+<rect width="720" height="484" rx="10" fill="#0d1117"/>
+<rect width="720" height="34" rx="10" fill="#161b22"/>
+<rect y="26" width="720" height="8" fill="#161b22"/>
+<circle cx="20" cy="17" r="6" fill="#ff5f56"/>
+<circle cx="40" cy="17" r="6" fill="#ffbd2e"/>
+<circle cx="60" cy="17" r="6" fill="#27c93f"/>
+<text x="360.0" y="22" fill="#8b949e" font-family="sans-serif" font-size="12" text-anchor="middle">gramps-mcp — search</text>
+<g font-family="'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="13" fill="#c9d1d9">
+<text x="18" y="63" xml:space="preserve"><tspan fill="#7ee787">$</tspan><tspan fill="#f0f6fc"> mcp call gramps_search '{&quot;query&quot;:&quot;Smith&quot;,&quot;types&quot;:[&quot;person&quot;],&quot;pagesize&quot;:10}'</tspan></text>
+<text x="18" y="82" xml:space="preserve">{</text>
+<text x="18" y="101" xml:space="preserve">  &quot;query&quot;: &quot;Smith&quot;,</text>
+<text x="18" y="120" xml:space="preserve">  &quot;page&quot;: 1,</text>
+<text x="18" y="139" xml:space="preserve">  &quot;pagesize&quot;: 10,</text>
+<text x="18" y="158" xml:space="preserve">  &quot;count&quot;: 2,</text>
+<text x="18" y="177" xml:space="preserve">  &quot;total&quot;: 2,</text>
+<text x="18" y="196" xml:space="preserve">  &quot;items&quot;: [</text>
+<text x="18" y="215" xml:space="preserve">    {</text>
+<text x="18" y="234" xml:space="preserve">      &quot;handle&quot;: &quot;h_person_1&quot;,</text>
+<text x="18" y="253" xml:space="preserve">      &quot;gramps_id&quot;: &quot;I0001&quot;,</text>
+<text x="18" y="272" xml:space="preserve">      &quot;name&quot;: &quot;John Smith&quot;,</text>
+<text x="18" y="291" xml:space="preserve">      &quot;object_type&quot;: &quot;person&quot;</text>
+<text x="18" y="310" xml:space="preserve">    },</text>
+<text x="18" y="329" xml:space="preserve">    {</text>
+<text x="18" y="348" xml:space="preserve">      &quot;handle&quot;: &quot;h_person_3&quot;,</text>
+<text x="18" y="367" xml:space="preserve">      &quot;gramps_id&quot;: &quot;I0003&quot;,</text>
+<text x="18" y="386" xml:space="preserve">      &quot;name&quot;: &quot;Child Smith&quot;,</text>
+<text x="18" y="405" xml:space="preserve">      &quot;object_type&quot;: &quot;person&quot;</text>
+<text x="18" y="424" xml:space="preserve">    }</text>
+<text x="18" y="443" xml:space="preserve">  ]</text>
+<text x="18" y="462" xml:space="preserve">}</text>
+</g>
+</svg>

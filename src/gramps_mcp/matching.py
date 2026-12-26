@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, cast
 
 from .evidence import _dates_compatible, _norm
+from .media import checksum_hex, checksum_matches
 from .merge import _values_equal
 from .quality import DEFAULT_DUPLICATE_THRESHOLDS, _similarity
 from .tree_model import CanonicalRecord, TreeSnapshot, type_string
@@ -37,6 +38,7 @@ class MatchOptions:
     max_candidates: int = 10
     deletion_min_match_ratio: float = 0.8
     allow_fuzzy: bool = True
+    person_weights: dict[str, float] | None = None
 
     @classmethod
     def from_value(cls, value: "MatchOptions | dict[str, Any] | None") -> "MatchOptions":
@@ -46,6 +48,43 @@ class MatchOptions:
             return value
         data = dict(cast(dict[str, Any], value))
         return cls(**{key: data[key] for key in data if key in cls.__dataclass_fields__})
+
+
+def _active_person_weights(
+    weights: "dict[str, float] | None",
+) -> dict[str, float]:
+    """Return learned weights only when the learning flag is enabled."""
+
+    if not weights:
+        return PERSON_WEIGHTS
+    from .ai_provider import learning_enabled
+
+    if not learning_enabled():
+        return PERSON_WEIGHTS
+    cleaned = {
+        name: max(0.0, float(weights.get(name, 0.0)))
+        for name in PERSON_WEIGHTS
+    }
+    total = sum(cleaned.values())
+    if total <= 0:
+        return PERSON_WEIGHTS
+    return {name: value / total for name, value in cleaned.items()}
+
+
+def learned_person_weights(ctx: Any) -> dict[str, float] | None:
+    """Load the current user's learned person weights when enabled."""
+
+    from .ai_provider import learning_enabled
+
+    if not learning_enabled():
+        return None
+    try:
+        from .feedback_store import load_active_model
+
+        model = load_active_model(ctx)
+    except Exception:
+        return None
+    return dict(model.person_weights) if model is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,8 +353,14 @@ def _context_similarity(
 def score_person(
     incoming: CanonicalRecord,
     current: CanonicalRecord,
+    *,
+    weights: dict[str, float] | None = None,
 ) -> tuple[float, dict[str, float]]:
-    """Score a person pair using the documented weighted feature model."""
+    """Score a person pair using the documented weighted feature model.
+
+    ``weights`` is only honored when ``GRAMPS_MCP_LEARNING`` is enabled; the
+    deterministic default is unchanged otherwise.
+    """
 
     features: dict[str, float] = {}
     surname = _best_name_similarity(incoming, current, 1)
@@ -367,7 +412,8 @@ def score_person(
 
     total_weight = 0.0
     weighted = 0.0
-    for name, weight in PERSON_WEIGHTS.items():
+    active_weights = _active_person_weights(weights)
+    for name, weight in active_weights.items():
         if name in features:
             total_weight += weight
             weighted += weight * features[name]
@@ -380,6 +426,21 @@ def _has_strong_feature(features: dict[str, float]) -> bool:
         name in features and features[name] > 0
         for name in ("birth", "death", "family_context")
     )
+
+
+def media_identity_keys(record: CanonicalRecord) -> list[tuple[str, ...]]:
+    """Return exact identity keys for a media record.
+
+    Checksums are normalized so ``ABC123`` and ``md5:abc123`` compare equal.
+    Paths are only a fallback when no checksum is present.
+    """
+
+    if record.object_type != "media":
+        return []
+    checksum = checksum_hex(record.data.get("checksum"))
+    if checksum:
+        return [("checksum", checksum)]
+    return [("path", _norm(str(record.data.get("path") or "")))]
 
 
 def _exact_key(record: CanonicalRecord) -> tuple[str, ...] | None:
@@ -396,10 +457,8 @@ def _exact_key(record: CanonicalRecord) -> tuple[str, ...] | None:
             text = text.get("string")
         return (_norm(str(text or "")),)
     if record.object_type == "media":
-        checksum = str(record.data.get("checksum") or "")
-        if checksum:
-            return ("checksum", checksum)
-        return ("path", _norm(str(record.data.get("path") or "")))
+        keys = media_identity_keys(record)
+        return keys[0] if keys else None
     if record.object_type == "place":
         name = record.data.get("name")
         if isinstance(name, dict):
@@ -730,9 +789,8 @@ def _generic_score(
         score = _similarity(_norm(str(left or "")), _norm(str(right or "")))
         return round(score, 4), {"text": round(score, 4)}
     if incoming.object_type == "media":
-        checksum_match = bool(
-            incoming.data.get("checksum")
-            and incoming.data.get("checksum") == current.data.get("checksum")
+        checksum_match = checksum_matches(
+            incoming.data.get("checksum"), current.data.get("checksum")
         )
         path = _similarity(
             _norm(str(incoming.data.get("path") or "")),
@@ -773,10 +831,13 @@ def match_records(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
     """Match an incoming snapshot against the current tree."""
 
     options = MatchOptions.from_value(options)
+    active_weights = _active_person_weights(weights or options.person_weights)
+    learned_applied = active_weights is not PERSON_WEIGHTS
     index = build_candidate_index(current)
     matches: dict[str, MatchInfo] = {}
     conflicts: list[dict[str, Any]] = []
@@ -978,7 +1039,9 @@ def match_records(
                 if current_key in used_current:
                     continue
                 current_record = current.records[current_key]
-                score, features = score_person(record, current_record)
+                score, features = score_person(
+                    record, current_record, weights=active_weights
+                )
                 if score >= options.fuzzy_threshold:
                     scored.append(
                         _candidate(
@@ -1261,7 +1324,9 @@ def match_records(
             candidate_record = current.records.get(candidate.current_key)
             if candidate_record is None or candidate_record.key in used_current:
                 continue
-            score, features = score_person(record, candidate_record)
+            score, features = score_person(
+                record, candidate_record, weights=active_weights
+            )
             if score > best_score:
                 best_score = score
                 best_candidate = _candidate(
@@ -1401,6 +1466,7 @@ def match_records(
         "unmatched_current": len(unmatched_current),
         "match_methods": method_counts,
         "conflicts": len(conflicts),
+        "learned_weights": learned_applied,
         "thresholds": {
             "fuzzy": options.fuzzy_threshold,
             "auto": options.auto_match_threshold,
@@ -1423,8 +1489,9 @@ def match_people(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_families(
@@ -1432,8 +1499,9 @@ def match_families(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_events(
@@ -1441,8 +1509,9 @@ def match_events(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_sources(
@@ -1450,8 +1519,9 @@ def match_sources(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_places(
@@ -1459,8 +1529,9 @@ def match_places(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_notes(
@@ -1468,8 +1539,9 @@ def match_notes(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_media(
@@ -1477,8 +1549,9 @@ def match_media(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 def match_citations(
@@ -1486,8 +1559,9 @@ def match_citations(
     current: TreeSnapshot,
     *,
     options: MatchOptions | dict[str, Any] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> MatchPlan:
-    return match_records(incoming, current, options=options)
+    return match_records(incoming, current, options=options, weights=weights)
 
 
 __all__ = [
@@ -1498,6 +1572,7 @@ __all__ = [
     "PERSON_WEIGHTS",
     "assign_one_to_one",
     "build_candidate_index",
+    "learned_person_weights",
     "match_citations",
     "match_events",
     "match_families",
@@ -1507,5 +1582,6 @@ __all__ = [
     "match_places",
     "match_records",
     "match_sources",
+    "media_identity_keys",
     "score_person",
 ]

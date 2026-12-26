@@ -123,16 +123,19 @@ class DiffStore:
     # -- paths and permissions ------------------------------------------
 
     def ensure_dir(self) -> None:
-        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.root)
+        confined.mkdir(parents=True, mode=0o700, exist_ok=True)
         if os.name == "nt":  # pragma: no cover - Windows ACLs are authoritative
             return
-        info = os.lstat(self.root)
+        info = os.lstat(confined)
         if not stat.S_ISDIR(info.st_mode):
-            raise ValueError(f"Diff path {self.root} is not a directory")
+            raise ValueError(f"Diff path {confined} is not a directory")
         mode = stat.S_IMODE(info.st_mode)
         if mode & 0o077:
             try:
-                os.chmod(self.root, 0o700)
+                os.chmod(confined, 0o700)
             except OSError as exc:
                 warnings.warn(
                     f"Diff directory {self.root} is accessible by group/other "
@@ -151,7 +154,9 @@ class DiffStore:
     def dir_for(self, session_id: str) -> Path:
         if not DIFF_ID_RE.fullmatch(session_id):
             raise ValueError("Invalid diff session ID")
-        return self.root / session_id
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(self.root / session_id)
 
     def session_path(self, session_id: str) -> Path:
         return self.dir_for(session_id) / "session.json"
@@ -179,7 +184,9 @@ class DiffStore:
     def _locked(self, session_id: str | None = None) -> Iterator[None]:
         self.ensure_dir()
         if session_id is None:
-            lock_path = self.root / ".lock"
+            from .identity import confine_tenant_path
+
+            lock_path = confine_tenant_path(self.root / ".lock")
         else:
             lock_path = self._ensure_session_dir(session_id) / ".lock"
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
@@ -522,11 +529,17 @@ class DiffStore:
         conflicts: list[Conflict] | None = None,
     ) -> DiffSession:
         self.ensure_dir()
+        from .identity import confine_tenant_path
+
         if not DIFF_ID_RE.fullmatch(session.id):
             raise ValueError("Invalid diff session ID")
         with self._locked():
             existing = len(
-                [path for path in self.root.glob("diff_*") if path.is_dir()]
+                [
+                    path
+                    for path in confine_tenant_path(self.root).glob("diff_*")
+                    if path.is_dir()
+                ]
             )
             if existing >= MAX_SESSIONS:
                 raise ValueError(
@@ -621,11 +634,14 @@ class DiffStore:
         return session
 
     def list_all(self) -> tuple[list[DiffSession], list[str]]:
-        if not self.root.is_dir():
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.root)
+        if not confined.is_dir():
             return [], []
         sessions: list[DiffSession] = []
         skipped: list[str] = []
-        for path in sorted(self.root.glob("diff_*")):
+        for path in sorted(confined.glob("diff_*")):
             if not path.is_dir():
                 continue
             try:
@@ -1038,13 +1054,16 @@ class DiffStore:
     ) -> list[str]:
         """Remove old terminal sessions; never silently drop undo state."""
 
-        if not self.root.is_dir():
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.root)
+        if not confined.is_dir():
             return []
         cutoff = (now or datetime.now(timezone.utc)) - timedelta(
             days=max(0, retention_days)
         )
         removed: list[str] = []
-        for path in sorted(self.root.glob("diff_*")):
+        for path in sorted(confined.glob("diff_*")):
             if not path.is_dir() or path.is_symlink():
                 continue
             if not (path / "session.json").exists():

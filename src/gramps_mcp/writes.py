@@ -3,6 +3,7 @@ from __future__ import annotations
 import mimetypes
 import re
 from copy import deepcopy
+from functools import wraps
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -280,6 +281,86 @@ def _transaction_ids(payload: Any) -> list[int]:
 
     visit(payload)
     return list(dict.fromkeys(found))
+
+
+def _write_result_outcome(result: Any) -> str:
+    """Classify a direct write result for the write-outcome metric."""
+
+    if isinstance(result, dict):
+        if result.get("dry_run"):
+            return "dry_run"
+        if result.get("needs_reconciliation"):
+            return "needs_reconciliation"
+        if result.get("conflict") is True:
+            return "conflict"
+        operation = result.get("operation")
+        if operation in {"merge_failed", "aborted"}:
+            return str(operation)
+        status = result.get("status")
+        if isinstance(status, str) and status in {
+            "failed",
+            "conflict",
+            "partial",
+            "needs_reconciliation",
+        }:
+            return status
+    return "ok"
+
+
+def _emit_direct_write_outcome(
+    ctx: Any,
+    tool: str,
+    outcome: str,
+    *,
+    error_type: str | None = None,
+) -> None:
+    """Emit direct-write metrics only when no journal batch will do so.
+
+    Journaled writes are counted from ``write_journal`` when their batch
+    reaches a terminal state, so this avoids double counting while still
+    covering dry-runs, confirmation failures, and journaling-disabled mode.
+    """
+
+    if current_recorder() is not None:
+        return
+    try:
+        from .telemetry import emit_write_outcome
+
+        emit_write_outcome(
+            ctx,
+            tool,
+            outcome,
+            source="direct",
+            error_type=error_type,
+        )
+    except Exception:
+        return
+
+
+def _direct_write_metrics(tool_name: str) -> Any:
+    """Wrap a direct write tool with best-effort outcome metrics."""
+
+    def decorate(inner: Any) -> Any:
+        @wraps(inner)
+        async def wrapper(ctx: Any, *args: Any, **kwargs: Any) -> Any:
+            try:
+                result = await inner(ctx, *args, **kwargs)
+            except Exception as exc:
+                _emit_direct_write_outcome(
+                    ctx,
+                    tool_name,
+                    "error",
+                    error_type=type(exc).__name__,
+                )
+                raise
+            _emit_direct_write_outcome(
+                ctx, tool_name, _write_result_outcome(result)
+            )
+            return result
+
+        return wrapper
+
+    return decorate
 
 
 def _after_object(
@@ -891,8 +972,12 @@ def register_write_tools(
             f"unless merge=false. Example data: {example} Returns the handle "
             "and Gramps ID."
         )
-        journaled_create = journal_tool(origin="direct")(create_tool)
-        journaled_update = journal_tool(origin="direct")(update_tool)
+        journaled_create = journal_tool(origin="direct")(
+            _direct_write_metrics(f"gramps_create_{object_type}")(create_tool)
+        )
+        journaled_update = journal_tool(origin="direct")(
+            _direct_write_metrics(f"gramps_update_{object_type}")(update_tool)
+        )
         if enabled(create_tool.__name__):
             mcp.tool(
                 name=f"gramps_create_{object_type}",
@@ -1038,16 +1123,16 @@ def register_write_tools(
 
     journaled_delete = journal_tool(
         origin="direct", destructive=True, requires_confirm=True
-    )(gramps_delete_object)
+    )(_direct_write_metrics("gramps_delete_object")(gramps_delete_object))
     journaled_upload = journal_tool(
         origin="direct", request_hasher=_upload_request_hasher
-    )(gramps_upload_media)
+    )(_direct_write_metrics("gramps_upload_media")(gramps_upload_media))
     journaled_undo = journal_tool(
         origin="direct",
         destructive=True,
         requires_confirm=True,
         record_operations=False,
-    )(gramps_undo_transaction)
+    )(_direct_write_metrics("gramps_undo_transaction")(gramps_undo_transaction))
     if enabled("gramps_delete_object"):
         mcp.tool(
             name="gramps_delete_object",

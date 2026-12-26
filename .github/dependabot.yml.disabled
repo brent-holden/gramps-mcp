@@ -1,0 +1,36 @@
+# INERT: GitHub does not read the .disabled suffix.
+#
+# Activation is an explicit, user-approved external step:
+#   git mv .github/dependabot.yml.disabled .github/dependabot.yml
+#
+# Do not activate this file as part of an unattended change.  Once renamed,
+# Dependabot will open update pull requests on the schedule below; review the
+# resulting PRs and the security workflow before merging anything.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "python"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "ci"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+    labels:
+      - "dependencies"
+      - "container"

@@ -90,7 +90,7 @@ Important values:
 | `datacenters` | `["dc1"]` | Eligible datacenters |
 | `node_name` | `""` | Exact hostname owning the config volume; empty matches any node |
 | `http_port` | `8000` | Host port for the MCP HTTP endpoint |
-| `image` | `ghcr.io/brent-holden/gramps-mcp:0.7.0` | Pinned server image |
+| `image` | `ghcr.io/brent-holden/gramps-web-mcp:0.7.0` | Pinned server image |
 | `config_volume` | `gramps-mcp-config` | Host volume for the audit log, downloads, and write journal |
 | `api_url` | `http://grampsweb.service.consul:5001` | Gramps Web base URL, without `/api` |
 | `toolsets` | `all` | Enabled tool categories |

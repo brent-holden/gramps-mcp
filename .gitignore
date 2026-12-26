@@ -21,3 +21,6 @@ dist/
 # Evaluation harness artifacts
 evals/results/
 evals/.cache/
+
+# Generated documentation site
+site/

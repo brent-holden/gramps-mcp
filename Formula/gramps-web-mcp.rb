@@ -2,14 +2,14 @@ class GrampsWebMcp < Formula
   include Language::Python::Virtualenv
 
   desc "Model Context Protocol server for Gramps Web"
-  homepage "https://github.com/brent-holden/gramps-mcp"
+  homepage "https://github.com/brent-holden/gramps-web-mcp"
   url "https://files.pythonhosted.org/packages/71/4b/1da1dfd9e78fb04c722af8b251bd62aed88da99c5552f7f93f40d31dbca8/gramps_web_mcp-0.7.0.tar.gz"
   version "0.7.0"
   # The release workflow replaces this source URL/SHA with the verified PyPI
   # sdist via scripts/refresh-formula.py after publishing.
   sha256 "f1e26a1a029a53361d123ddaf0213fccd324728eb3d44422328d692e84f6c622"
   license "AGPL-3.0-or-later"
-  head "https://github.com/brent-holden/gramps-mcp.git", branch: "main"
+  head "https://github.com/brent-holden/gramps-web-mcp.git", branch: "main"
 
   depends_on "certifi" => :no_linkage
   depends_on "cryptography" => :no_linkage
@@ -22,8 +22,8 @@ class GrampsWebMcp < Formula
   # Python resources are generated from PyPI. Regenerate after dependency
   # changes (or before publishing) with:
   #
-  #   brew tap brent-holden/gramps-mcp "$PWD"
-  #   brew update-python-resources brent-holden/gramps-mcp/gramps-web-mcp
+  #   brew tap brent-holden/gramps-web-mcp "$PWD"
+  #   brew update-python-resources brent-holden/gramps-web-mcp/gramps-web-mcp
   #
   # Keep the pypi_packages exclude list so these packages come from Homebrew
   # instead of being built as Python resources. The checked-in set below was

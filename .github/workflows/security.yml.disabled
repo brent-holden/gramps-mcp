@@ -1,0 +1,76 @@
+# INERT: GitHub does not read the .disabled suffix.
+#
+# Activation is an explicit, user-approved external step:
+#   git mv .github/workflows/security.yml.disabled \
+#     .github/workflows/security.yml
+#
+# This workflow intentionally has no `schedule` trigger.  Before activation,
+# decide whether a scheduled run is wanted and add it in a reviewed change;
+# hosted alert destinations and branch-protection wiring are external.
+name: Security scans (inert template)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_trivy_image:
+        description: "Also scan the built container image"
+        required: false
+        default: "false"
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  python-dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project and audit tooling
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          python -m pip install -e .
+      - name: pip-audit
+        run: pip-audit --strict --desc
+
+  osv-scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: OSV-Scanner
+        uses: google/osv-scanner-action/osv-scanner-action@v2.0.0
+        with:
+          scan-args: |-
+            --recursive
+            .
+
+  trivy-filesystem:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+          ignore-unfixed: true
+
+  trivy-image:
+    if: ${{ inputs.run_trivy_image == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t gramps-mcp:security-scan .
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "gramps-mcp:security-scan"
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+          ignore-unfixed: true

@@ -228,3 +228,30 @@ Record behavior-preserving optimizations here with before/after numbers.
   cluster (at most 32 people), so scoped reads stay bounded on large trees.
   The fixture therefore measures request structure, not server-side
   projection/expansion behavior.
+## Budget gate
+
+`scripts/check-performance-budgets.py` is the standalone gate for a result
+file produced by `python -m benchmarks --output`. It enforces the
+deterministic request/count budgets by default and treats latency and memory
+as opt-in checks because shared CI runners are noisy:
+
+```bash
+python -m benchmarks --profile ci --output results.json
+python scripts/check-performance-budgets.py results.json
+python scripts/check-performance-budgets.py results.json \
+  --include-latency --include-memory --json
+```
+
+The gate understands the harness's "absent means not asserted" budget
+encoding, can require a profile or named scenarios, and exits non-zero on
+violations. The inert `benchmarks.yml.disabled` template runs the same gate
+on `workflow_dispatch`; activating it is a user-approved external step.
+
+Operational (non-harness) targets live in
+`benchmarks/budgets.py::OPERATIONAL_BUDGETS`:
+
+| Scenario | Budget | Notes |
+|---|---|---|
+| `audit-search` | p95 ≤ 250 ms, RSS ≤ 32 MB, no Gramps HTTP calls | Local JSONL audit search |
+| `audit-export` | p95 ≤ 1,000 ms, RSS ≤ 64 MB, no Gramps HTTP calls | Bounded redacted JSONL export |
+| `dr-restore` | RTO ≤ 15 minutes | Disposable-stack restore drill |

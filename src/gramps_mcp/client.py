@@ -294,8 +294,11 @@ class GrampsClient:
         settings: Settings,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        token_sink: Any = None,
     ):
         self.settings = settings
+        self._token_sink = token_sink
+        self._credential_unhealthy = False
         self._client = httpx.AsyncClient(
             timeout=settings.timeout,
             transport=transport,
@@ -488,10 +491,53 @@ class GrampsClient:
         message = f"{prefix}: {detail}" if detail else prefix
         return GrampsApiError(message, response.status_code)
 
+    async def _persist_token_update(
+        self,
+        access_token: str | None,
+        refresh_token: str | None,
+    ) -> None:
+        """Persist rotated token material or fail closed.
+
+        A write-back failure marks this client unhealthy so a stale in-memory
+        token is never reused after the encrypted record could not be updated.
+        """
+
+        if self._token_sink is None:
+            return
+        from .identity import CredentialWriteBackError, TokenUpdate
+
+        try:
+            await self._token_sink(
+                TokenUpdate(
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                )
+            )
+        except CredentialWriteBackError:
+            self._credential_unhealthy = True
+            raise
+        except Exception as exc:
+            self._credential_unhealthy = True
+            raise CredentialWriteBackError(
+                "credential write-back failed"
+            ) from exc
+
     async def _token(self) -> str:
+        if self._credential_unhealthy:
+            from .identity import CredentialWriteBackError
+
+            raise CredentialWriteBackError(
+                "credential write-back failed; re-register credentials"
+            )
         if self._access_token:
             return self._access_token
         async with self._token_lock:
+            if self._credential_unhealthy:
+                from .identity import CredentialWriteBackError
+
+                raise CredentialWriteBackError(
+                    "credential write-back failed; re-register credentials"
+                )
             if self._access_token:
                 return self._access_token
 
@@ -501,7 +547,14 @@ class GrampsClient:
                     headers={"Authorization": f"Bearer {self._refresh_token}"},
                 )
                 if response.status_code == 200:
-                    token = response.json()["access_token"]
+                    payload = response.json()
+                    token = payload["access_token"]
+                    rotated = payload.get("refresh_token")
+                    if isinstance(rotated, str) and rotated:
+                        self._refresh_token = rotated
+                    await self._persist_token_update(
+                        token, self._refresh_token
+                    )
                     await self._set_access_token(token)
                     return token
                 self._refresh_token = None
@@ -520,6 +573,9 @@ class GrampsClient:
                 payload = response.json()
                 self._refresh_token = payload.get("refresh_token")
                 token = payload["access_token"]
+                await self._persist_token_update(
+                    token, self._refresh_token
+                )
                 await self._set_access_token(token)
                 return token
 

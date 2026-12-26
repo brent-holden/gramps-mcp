@@ -32,11 +32,14 @@ python scripts/bump-version.py X.Y.Z
 # Prereleases use PEP 440: python scripts/bump-version.py 0.7.0rc1
 ```
 
-The bump script points the formula at the new GitHub tag URL and preserves a
-valid non-zero SHA. If no usable SHA exists it writes a non-zero placeholder;
+The bump script treats `pyproject.toml` as the canonical version source. A
+real version change points the formula at the new GitHub tag URL (even if the
+formula was pre-bumped to the new version's PyPI sdist) and preserves a valid
+non-zero SHA. If no usable SHA exists it writes a non-zero placeholder;
 all-zero SHAs are rejected. Re-running the same version leaves an
-already-current formula untouched. `refresh-formula.py` replaces the URL/SHA
-with the verified PyPI sdist after the release.
+already-current formula untouched, whether it points at the GitHub tag or the
+refreshed PyPI sdist. `refresh-formula.py` replaces the URL/SHA with the
+verified PyPI sdist after the release.
 
 Use semantic versioning: patch for fixes, minor for features, major for
 breaking changes.
@@ -101,11 +104,17 @@ ruff check src tests
 mypy src/gramps_mcp --ignore-missing-imports
 python scripts/check_gedcom_corpus.py --strict
 HYPOTHESIS_PROFILE=ci pytest tests/fuzz -q -m "not fuzz_long"
+pytest tests/security tests/protocol -q
 pytest tests/protocol -q
 python scripts/mcp_smoke.py >/tmp/mcp-smoke.json
 pytest -q
 python -m gramps_mcp.tool_docs --check
 ./scripts/integration-test.sh
+
+# Documentation site. The docs extra is mandatory; a missing MkDocs
+# dependency is a failure, not a skipped check.
+python -m pip install -e '.[dev,docs]'
+./scripts/check-docs.sh
 
 python scripts/check-packaging.py
 rm -rf dist/release
@@ -114,20 +123,37 @@ python scripts/check-packaging.py --wheel dist/release/gramps_web_mcp-*.whl
 python -m twine check dist/release/*
 ```
 
+The security suite is hermetic: it uses local fake Gramps/introspection/JWKS
+endpoints and mock transports, with no external services. Keep
+`docs/security/threat-model.md` and its mitigation-to-test traceability table
+current when security controls change.
+
+The wheel must declare the direct `cryptography` dependency and the
+`gramps-mcp-credentials` console script. Per-user credential storage is
+optional at runtime; when it is enabled, back up the credential key before
+upgrading. Key loss is unrecoverable by design, and key rotation is an
+explicit `gramps-mcp-credentials rotate` operation, never a release side
+effect.
+
 Validate each distribution artifact where the tooling is available:
 
 ```bash
 # Homebrew formula syntax and style (macOS/Linux with Homebrew)
 ruby -c Formula/gramps-web-mcp.rb
-brew tap brent-holden/gramps-mcp "$PWD"
-brew style brent-holden/gramps-mcp/gramps-web-mcp
+brew tap brent-holden/gramps-web-mcp "$PWD"
+brew style brent-holden/gramps-web-mcp/gramps-web-mcp
 
-# Nix package, app, and checks. `nix flake lock` creates an ephemeral lock
-# in CI; commit a real flake.lock when Nix is available.
-nix flake lock
-nix flake check
-nix build .#gramps-web-mcp
+# Nix package, app, and checks. flake.lock is committed; the
+# --no-update-lock-file flag keeps CI and local runs from silently
+# re-resolving nixpkgs. scripts/nix-verify.sh runs the same steps and uses
+# the pinned Nix container when nix is not installed.
+./scripts/nix-verify.sh
+# Or, with Nix installed:
+nix flake check --no-update-lock-file
+nix build --no-update-lock-file .#gramps-web-mcp
 ./result/bin/gramps-mcp --help
+./result/bin/gramps-mcp-doctor --help
+./result/bin/gramps-mcp-tool-docs --help
 
 # Nomad job template
 nomad fmt -check deploy/nomad/gramps-mcp.nomad.hcl
@@ -138,14 +164,23 @@ npx --yes @anthropic-ai/mcpb@2.1.2 validate mcpb/manifest.json
 MCPB_CLI_VERSION=2.1.2 ./scripts/build-mcpb.sh
 npx --yes @anthropic-ai/mcpb@2.1.2 info dist/gramps-mcp-*.mcpb
 
-# Container
+# Container (native architecture)
 docker build -t gramps-mcp:test .
+
+# Multi-architecture manifest and per-architecture /health checks
+./scripts/build-multiarch.sh
 ```
 
 The `packaging` workflow runs equivalent checks in CI, including real MCP
 sessions against the extracted MCPB (stdio) and the Docker image
-(streamable HTTP) via `scripts/mcp_smoke.py`. Homebrew install/test runs
-against the stable PyPI URL, so those are post-publish checks. The `tests`
+(streamable HTTP) via `scripts/mcp_smoke.py`. The MCPB job also runs the
+extracted bundle under an isolated `HOME`: `gramps-mcp-doctor --first-run`
+must create writable `data`, `review`, `diff`, `journal`, and `temp`
+directories with POSIX mode `0700`/`0600`, a second run must be idempotent,
+and the output must not contain the test secrets. A separate launch through
+the UV `gramps-mcp` entrypoint must create the same directories. Homebrew
+install/test runs against the stable PyPI URL, so those are post-publish
+checks. The `tests`
 workflow also runs the corpus checker, deterministic fuzz smoke, the
 Python 3.11-3.13 / MCP SDK 2.4.0-and-latest protocol matrix, `actionlint`,
 `shellcheck`, `bash -n`, and `py_compile` over the release scripts and
@@ -167,8 +202,9 @@ then:
 
 - builds the `gramps-web-mcp` distribution, runs the metadata/wheel checks,
   and publishes to PyPI using trusted publishing;
-- pushes `ghcr.io/brent-holden/gramps-mcp` with `latest`, `vX.Y.Z`, and `X.Y.Z`
-  tags. Prereleases do not move `latest`;
+- pushes `ghcr.io/brent-holden/gramps-web-mcp` as one multi-architecture
+  (`linux/amd64`, `linux/arm64`) manifest list with `latest`, `vX.Y.Z`, and
+  `X.Y.Z` tags. Prereleases do not move `latest`;
 - builds the `.mcpb`, signs it when signing secrets are configured, and
   attaches the bundle plus `MCPB-SIGNING.txt` to the GitHub release;
 - refreshes the Homebrew formula from the published PyPI sdist and opens a PR
@@ -178,6 +214,57 @@ The container and MCPB jobs are independent of PyPI. A missing or misconfigured
 PyPI trusted publisher fails only the PyPI job. The formula job runs after
 PyPI and fails the workflow if the published sdist cannot be downloaded,
 verified, or fetched by Homebrew.
+
+### Multi-architecture container publishing
+
+The `container` job uses pinned `docker/setup-qemu-action` and
+`docker/setup-buildx-action` actions and pushes one manifest list containing
+`linux/amd64` and `linux/arm64`. `ghcr-smoke` resolves every release tag to the
+same digest, asserts both platforms are present, and starts the published image
+on each architecture before checking `/health`.
+
+Local verification never writes to a registry:
+
+```bash
+# Build both architectures and check /health on each.
+# buildah/podman uses manifest lists; docker buildx uses per-platform --load.
+./scripts/build-multiarch.sh
+
+# Verify a published manifest list, tag digests, and both architectures.
+./scripts/verify-container-manifest.sh \
+  --image ghcr.io/brent-holden/gramps-web-mcp \
+  --tag X.Y.Z --tag vX.Y.Z --tag latest \
+  --expected-version X.Y.Z
+```
+
+The following commands are the **authorized manual publish path**. They write
+to GHCR and must only be run with explicit release authorization; the pipeline
+and local verification do not run them:
+
+```bash
+# Requires prior `docker login ghcr.io` or equivalent buildah/skopeo auth.
+./scripts/build-multiarch.sh \
+  --image ghcr.io/brent-holden/gramps-web-mcp \
+  --tag X.Y.Z --tag vX.Y.Z --tag latest \
+  --push
+
+# Verify the authorized publish.
+./scripts/verify-container-manifest.sh \
+  --image ghcr.io/brent-holden/gramps-web-mcp \
+  --tag X.Y.Z --tag vX.Y.Z --tag latest \
+  --expected-version X.Y.Z
+```
+
+The buildx `--push` path creates and uses a `docker-container` builder named
+`gramps-mcp-multiarch` (override with `--builder` or `BUILDX_BUILDER`). The
+classic `docker` driver on the default image store cannot build a
+multi-platform image, so the script refuses to use a non-`docker-container`
+builder rather than failing partway through a release.
+
+For an anonymous-pull check, run the verification from a host with no GHCR
+credentials (or `docker logout ghcr.io` first). The manifest check uses
+`docker buildx imagetools inspect` when available and falls back to `skopeo`;
+the runtime checks use `docker` or `podman`.
 
 ## 4. One-time PyPI setup
 
@@ -235,8 +322,8 @@ python scripts/refresh-formula.py --version X.Y.Z --check
 Then regenerate the Python resources with Homebrew:
 
 ```bash
-brew tap brent-holden/gramps-mcp "$PWD"
-brew update-python-resources brent-holden/gramps-mcp/gramps-web-mcp
+brew tap brent-holden/gramps-web-mcp "$PWD"
+brew update-python-resources brent-holden/gramps-web-mcp/gramps-web-mcp
 ```
 
 Keep the `pypi_packages exclude_packages` list so `certifi`, `cryptography`,
@@ -245,11 +332,27 @@ Keep the `pypi_packages exclude_packages` list so `certifi`, `cryptography`,
 After publishing, validate the formula:
 
 ```bash
-brew fetch --formula brent-holden/gramps-mcp/gramps-web-mcp
-brew install --build-from-source brent-holden/gramps-mcp/gramps-web-mcp
-brew test brent-holden/gramps-mcp/gramps-web-mcp
-brew audit --formula brent-holden/gramps-mcp/gramps-web-mcp
+brew fetch --formula brent-holden/gramps-web-mcp/gramps-web-mcp
+brew install --build-from-source brent-holden/gramps-web-mcp/gramps-web-mcp
+brew test brent-holden/gramps-web-mcp/gramps-web-mcp
+brew audit --formula brent-holden/gramps-web-mcp/gramps-web-mcp
 ```
+
+On a Homebrew host, `scripts/verify-homebrew.sh` runs the same tap, fetch,
+build/install, and `brew test` sequence against this checkout:
+
+```bash
+./scripts/verify-homebrew.sh            # tap, fetch, install, test
+./scripts/verify-homebrew.sh --audit    # also run brew audit --formula
+```
+
+The wrapper never creates a repository and exits with a clear message when
+`brew` is not installed. It reuses an existing tap only when the source
+matches, and fails rather than verifying a different source than requested.
+On Homebrew versions that enforce tap trust, pass `--trust` to run
+`brew trust --formula` before fetching. To verify the published tap, point it
+at `--tap-url https://github.com/brent-holden/homebrew-gramps-web-mcp` (see §11
+for the required untap/uninstall steps).
 
 ## 6. MCPB signing
 
@@ -274,7 +377,12 @@ Signing behavior:
   downgrading to an unsigned release.
 
 The result is recorded in the workflow log, the job summary, and the release
-asset `MCPB-SIGNING.txt`.
+asset `MCPB-SIGNING.txt`. Local `scripts/build-mcpb.sh` builds never sign;
+they write `dist/MCPB-SIGNING.txt` with an explicit
+`MCPB signing: unsigned local build` label and the bundle checksum. The
+release job overwrites that file with the authoritative signed/unsigned
+outcome before publishing, so an unsigned artifact is never presented as a
+signed one.
 
 CI checks for the `MCPB_SIG_V1`/`MCPB_SIG_END` signature block but does **not**
 gate the release on `mcpb verify`. Verification requires the certificate chain
@@ -291,11 +399,20 @@ npx --yes @anthropic-ai/mcpb@2.1.2 verify dist/gramps-mcp-X.Y.Z.mcpb
 ## 7. Nix and Nomad release notes
 
 - Nix reads the package version from `pyproject.toml`. The flake pins `mcp` and
-  `mcp-types` 2.4.1 wheels because nixpkgs currently has `mcp` 2.3.0; revisit
-  those overrides when nixpkgs catches up. CI runs `nix flake lock` before
-  `nix flake check`, but that lock is ephemeral. `flake.lock` is intentionally
-  not committed yet because Nix is unavailable in the authoring environment;
-  until a maintainer commits it, Nix builds are not fully reproducible.
+  `mcp-types` 2.4.1 wheels because nixpkgs may still ship an older MCP SDK;
+  revisit those overrides when nixpkgs catches up. `flake.lock` is committed,
+  and CI runs `nix flake check --no-update-lock-file`, builds
+  `.#gramps-web-mcp`, and smoke-tests `gramps-mcp`, `gramps-mcp-doctor`, and
+  `gramps-mcp-tool-docs`. Run `./scripts/nix-verify.sh` for the same checks
+  locally; without a native `nix`, it uses the pinned
+  `docker.io/nixos/nix:2.28.3` image through podman or docker. Regenerate the
+  lock deliberately with `nix flake update` and review the diff.
+- The flake's `tool-docs` check is a generation smoke test, not a diff against
+  the checked-in docs. Python 3.13+ strips indentation from `__doc__`, so
+  output generated by the nixpkgs Python differs from docs generated on the
+  CI's Python 3.11/3.12; the authoritative
+  `python -m gramps_mcp.tool_docs --check` runs in the Python 3.12 test and
+  release workflows.
 - The Nomad template is a job file, not a Nomad Pack. Update its image tag
   when bumping the release, and see `deploy/nomad/README.md` for volume,
   secret, validation, and deployment steps.
@@ -328,9 +445,24 @@ Before publishing the GitHub release:
       `src/gramps_mcp/tool_manifest.json`, and `docs/` reference files.
 - [ ] `python scripts/check-packaging.py` and
       `python scripts/check-packaging.py --release-tag vX.Y.Z` pass.
+- [ ] `./scripts/check-docs.sh` passes with `.[dev,docs]` installed:
+      generated tool-reference freshness, strict MkDocs build, required
+      pages, internal link/anchor checks, and the built-site secret scan.
 - [ ] Wheel/sdist build, `twine check`, MCPB validate/build/info, and container
       build pass in the `packaging` workflow, including the MCPB stdio and
-      Docker streamable-HTTP smoke sessions.
+      Docker streamable-HTTP smoke sessions. `./scripts/build-multiarch.sh`
+      builds `linux/amd64` and `linux/arm64` and both serve `/health`. The
+      wheel includes the
+      `gramps-mcp-credentials` entry point and direct `cryptography`
+      dependency.
+- [ ] If per-user credential storage is in use, the credential key is backed
+      up and the release notes call out that key loss is unrecoverable.
+- [ ] Public deployment remains blocked until an independent human security
+      review artifact (`docs/security/independent-review.md` or a linked
+      external report) exists for the release commit with an explicit
+      approval decision. Agent/pipeline code reviews do not satisfy this gate.
+- [ ] Windows `per-user` mode remains blocked until Windows CI validates the
+      owner/DACL checks for the key file, store directory, and store file.
 - [ ] The PyPI pending trusted publisher exists (first release only).
 - [ ] MCPB signing secrets are configured, or the unsigned fallback is
       explicitly accepted and documented in the release notes.
@@ -354,19 +486,74 @@ A PR created by `GITHUB_TOKEN` does not trigger normal PR workflows. Check out
 the formula PR locally and run `ruby -c`, `brew style`, `brew fetch`, and
 ideally `brew install --build-from-source`/`brew test` before merging.
 
-## 11. Homebrew tap naming
+## 11. Homebrew tap naming and external runbook
 
 This repository is named `gramps-mcp`, not `homebrew-gramps-mcp`. A plain
-`brew tap brent-holden/gramps-mcp` would look for the latter, so user-facing
-commands must use the explicit URL:
+`brew tap brent-holden/gramps-web-mcp` would look for the latter, so until the
+dedicated tap exists, user-facing commands must use the explicit URL:
 
 ```bash
-brew tap brent-holden/gramps-mcp https://github.com/brent-holden/gramps-mcp
+brew tap brent-holden/gramps-web-mcp https://github.com/brent-holden/gramps-web-mcp
 ```
 
-If a dedicated `homebrew-gramps-mcp` tap is created later, the shorter tap
-command works and the formula-refresh automation must be updated to push to
-that repository with a cross-repository token or GitHub App.
+`Formula/gramps-web-mcp.rb` stays in this repository as the source of truth
+and the fallback install path. On a Homebrew host, verify it end to end with
+`./scripts/verify-homebrew.sh` (see §5).
+
+### External tap runbook (authorization required)
+
+Creating a public repository, publishing the formula, and changing release
+credentials are outward-facing actions. They are intentionally not automated
+here and must not run without explicit maintainer authorization.
+
+1. Create `brent-holden/homebrew-gramps-web-mcp` and publish the formula. The
+   formula must live at `Formula/gramps-web-mcp.rb` in the tap:
+
+   ```bash
+   gh repo create brent-holden/homebrew-gramps-web-mcp --public \
+     --description "Homebrew tap for the Gramps MCP server"
+   git clone https://github.com/brent-holden/homebrew-gramps-web-mcp.git
+   mkdir -p homebrew-gramps-mcp/Formula
+   cp Formula/gramps-web-mcp.rb homebrew-gramps-mcp/Formula/
+   git -C homebrew-gramps-mcp add Formula/gramps-web-mcp.rb
+   git -C homebrew-gramps-mcp commit -m "Add gramps-web-mcp formula"
+   git -C homebrew-gramps-mcp push
+   ```
+
+2. Verify tap/fetch/install/test on a clean Homebrew host (preferred). If the
+   host already has the checkout-backed tap, remove it first so the dedicated
+   repository is exercised. `brew untap` refuses while the formula is
+   installed, so uninstall first; do not proceed while the tap still points
+   at the checkout:
+
+   ```bash
+   brew uninstall brent-holden/gramps-web-mcp/gramps-web-mcp  # if installed
+   brew untap brent-holden/gramps-web-mcp
+   ./scripts/verify-homebrew.sh \
+     --trust \
+     --tap-url https://github.com/brent-holden/homebrew-gramps-web-mcp
+   ```
+
+   The wrapper compares the existing tap source with `--tap-url` and fails on
+   a mismatch, so a checkout tap cannot produce a false pass. `--retap`
+   performs the untap/tap replacement, but only after the formula is
+   uninstalled. `--trust` runs `brew trust --formula` before fetching, which
+   Homebrew requires once for third-party taps on versions that enforce tap
+   trust. Once the tap exists, the shorter
+   `brew tap brent-holden/gramps-web-mcp` works without an explicit URL.
+
+3. Update the release `formula` job to push the refreshed formula to the tap
+   after the in-repo refresh PR is merged (or in place of opening it),
+   authenticated at job runtime with a GitHub App installation token minted
+   from App ID/private-key secrets (for example
+   `actions/create-github-app-token`), or with a fine-grained
+   cross-repository PAT stored as a repository secret. The default
+   `GITHUB_TOKEN` cannot write to another repository. Keep the in-repo
+   formula and its refresh PR as the fallback; the tap is a published copy,
+   not the source of truth.
+
+Until those steps are authorized and completed, the in-repo formula remains
+authoritative and the explicit-URL tap above is the supported install path.
 
 ## 12. Post-release verification
 
@@ -381,19 +568,30 @@ python3 -m venv /tmp/gramps-pypi-verify
 /tmp/gramps-pypi-verify/bin/gramps-mcp --help
 uvx --from 'gramps-web-mcp==X.Y.Z' gramps-mcp --help
 
-# GHCR: all non-prerelease tags must resolve to one digest
-docker buildx imagetools inspect ghcr.io/brent-holden/gramps-mcp:X.Y.Z
-docker buildx imagetools inspect ghcr.io/brent-holden/gramps-mcp:vX.Y.Z
-docker buildx imagetools inspect ghcr.io/brent-holden/gramps-mcp:latest
+# GHCR: one manifest list, all non-prerelease tags at one digest, and
+# healthy startup on linux/amd64 and linux/arm64
+./scripts/verify-container-manifest.sh \
+  --image ghcr.io/brent-holden/gramps-web-mcp \
+  --tag X.Y.Z --tag vX.Y.Z --tag latest \
+  --expected-version X.Y.Z
+# Equivalent raw inspection:
+docker buildx imagetools inspect ghcr.io/brent-holden/gramps-web-mcp:X.Y.Z
 
 # MCPB
 npx --yes @anthropic-ai/mcpb@2.1.2 info gramps-mcp-X.Y.Z.mcpb
 python scripts/smoke-stdio.py --expect read -- uv run --directory /tmp/mcpb-smoke gramps-mcp
+# Isolated-HOME first-run check (expects redacted JSON and 0700/0600 dirs)
+HOME=/tmp/mcpb-verify-home uv run --directory /tmp/mcpb-smoke \
+  gramps-mcp-doctor --first-run
 
-# Homebrew, after the formula refresh PR merges
-brew fetch --formula brent-holden/gramps-mcp/gramps-web-mcp
-brew install --build-from-source brent-holden/gramps-mcp/gramps-web-mcp
-brew test brent-holden/gramps-mcp/gramps-web-mcp
+# Homebrew, after the formula refresh PR merges. The wrapper runs the same
+# tap/fetch/install/test sequence; use --tap-url for the dedicated tap once
+# it is published (see §11).
+./scripts/verify-homebrew.sh
+# Or the individual commands:
+brew fetch --formula brent-holden/gramps-web-mcp/gramps-web-mcp
+brew install --build-from-source brent-holden/gramps-web-mcp/gramps-web-mcp
+brew test brent-holden/gramps-web-mcp/gramps-web-mcp
 ```
 
 For Claude Desktop, install the `.mcpb`, leave writes/admin disabled, and
@@ -409,8 +607,9 @@ untrusted on another OS.
 - **PyPI:** do not delete and re-upload the same version. Yank `X.Y.Z` with a
   reason and publish `X.Y.Z+1` with the fix. Yanked versions may still install
   when exactly pinned.
-- **GHCR:** retag `latest` to the previous good digest and delete bad version
-  tags through the Packages UI/API if necessary.
+- **GHCR:** retag `latest` to the previous good manifest-list digest and
+  delete bad version tags through the Packages UI/API if necessary. Verify the
+  restored tags with `scripts/verify-container-manifest.sh`.
 - **GitHub release/MCPB:** mark the release draft/prerelease or add a warning;
   replace bad assets and update `MCPB-SIGNING.txt` and the notes.
 - **Homebrew:** revert the formula refresh PR. If the PyPI release is yanked,

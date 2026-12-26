@@ -125,11 +125,11 @@ PROFILE_ORDER = (
 # generated docs. They are a fallback for --list-client-profiles when the
 # manifest is unavailable.
 DOCUMENTED_COUNTS: dict[str, dict[str, int]] = {
-    "generic": {"read_only": 24, "writes": 75, "admin": 93},
-    "claude-desktop": {"read_only": 24, "writes": 75, "admin": 93},
-    "claude-code": {"read_only": 73, "writes": 124, "admin": 142},
-    "hermes": {"read_only": 84, "writes": 135, "admin": 153},
-    "legacy": {"read_only": 129, "writes": 177, "admin": 192},
+    "generic": {"read_only": 24, "writes": 75, "admin": 95},
+    "claude-desktop": {"read_only": 24, "writes": 75, "admin": 95},
+    "claude-code": {"read_only": 78, "writes": 129, "admin": 149},
+    "hermes": {"read_only": 89, "writes": 140, "admin": 160},
+    "legacy": {"read_only": 148, "writes": 196, "admin": 213},
 }
 
 

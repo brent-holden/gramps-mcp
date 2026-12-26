@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
@@ -201,11 +202,18 @@ TOOL_STRATEGIES: dict[str, str] = {
     "gramps_suggest_research_questions": STRATEGY_EVIDENCE_RESEARCH,
     "gramps_recommend_next_records": STRATEGY_EVIDENCE_RESEARCH,
     "gramps_research_query": STRATEGY_EVIDENCE_RESEARCH,
+    "gramps_suggest_matches": STRATEGY_EVIDENCE_RESEARCH,
+    "gramps_research_plan": STRATEGY_EVIDENCE_RESEARCH,
+    "gramps_suggest_source_quality": STRATEGY_EVIDENCE_RESEARCH,
+    "gramps_explain_conflicts": STRATEGY_EVIDENCE_RESEARCH,
+    "gramps_record_match_feedback": STRATEGY_PRIVACY_NATIVE,
     # Diff read tools and record-bearing local diff tools (diff_tools.py).
     "gramps_list_diff_sessions": STRATEGY_DIFF,
     "gramps_get_diff_session": STRATEGY_DIFF,
     "gramps_get_diff_change": STRATEGY_DIFF,
     "gramps_compare_gedcom": STRATEGY_DIFF,
+    "gramps_compare_csv": STRATEGY_DIFF,
+    "gramps_export_csv": STRATEGY_SOURCE_ENFORCED,
     "gramps_compare_trees": STRATEGY_DIFF,
     "gramps_resolve_diff": STRATEGY_DIFF,
     "gramps_select_diff_changes": STRATEGY_DIFF,
@@ -233,6 +241,21 @@ TOOL_STRATEGIES: dict[str, str] = {
     "gramps_comment_proposal": STRATEGY_REVIEW,
     "gramps_approve_proposal": STRATEGY_REVIEW,
     "gramps_reject_proposal": STRATEGY_REVIEW,
+    # Shared collaboration tools (collaboration.py).  Proposal,
+    # assignment, mention, notification, and audit payloads are user-authored
+    # review content; workspace/member/role metadata is not record content.
+    "gramps_collaboration_status": STRATEGY_METADATA,
+    "gramps_list_collaboration_members": STRATEGY_METADATA,
+    "gramps_grant_collaboration_role": STRATEGY_METADATA,
+    "gramps_revoke_collaboration_role": STRATEGY_METADATA,
+    "gramps_list_assignments": STRATEGY_REVIEW,
+    "gramps_assign_proposal": STRATEGY_REVIEW,
+    "gramps_update_assignment": STRATEGY_REVIEW,
+    "gramps_list_mentions": STRATEGY_REVIEW,
+    "gramps_ack_mentions": STRATEGY_REVIEW,
+    "gramps_list_notifications": STRATEGY_REVIEW,
+    "gramps_ack_notifications": STRATEGY_REVIEW,
+    "gramps_collaboration_audit": STRATEGY_REVIEW,
     # Local write-batch read tools (write_safety.py).
     "gramps_list_write_batches": STRATEGY_REVIEW,
     "gramps_get_write_batch": STRATEGY_REVIEW,
@@ -281,6 +304,8 @@ def _build_write_admin_tool_names() -> frozenset[str]:
             "gramps_repair_tree",
             "gramps_migrate_tree",
             "gramps_set_tree_config",
+            "gramps_audit_search",
+            "gramps_audit_export",
             "gramps_create_person_with_birth_death",
             "gramps_add_event_to_person",
             "gramps_link_family",
@@ -332,7 +357,7 @@ _PRIVACY_NATIVE_POLICY_TOOLS = frozenset(
     }
 )
 _DIFF_COMPARE_TOOLS = frozenset(
-    {"gramps_compare_gedcom", "gramps_compare_trees"}
+    {"gramps_compare_gedcom", "gramps_compare_csv", "gramps_compare_trees"}
 )
 _DIFF_SESSION_TOOLS = frozenset(
     {"gramps_get_diff_session", "gramps_get_diff_change"}
@@ -722,6 +747,8 @@ class PrivacyAuditWriter:
         counts: Mapping[str, Any] | None = None,
         lookups: Mapping[str, Any] | None = None,
         duration_ms: float = 0.0,
+        tenant: str | None = None,
+        authenticated_actor: str | None = None,
     ) -> None:
         safe_counts = {
             str(key): value
@@ -743,10 +770,17 @@ class PrivacyAuditWriter:
             "lookups": safe_lookups,
             "duration_ms": round(float(duration_ms), 3),
         }
+        if tenant is not None:
+            record["tenant"] = str(tenant)
+        if authenticated_actor is not None:
+            record["authenticated_actor"] = str(authenticated_actor)
         line = json.dumps(record, sort_keys=True, separators=(",", ":"))
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        from .identity import confine_tenant_path
+
+        path = confine_tenant_path(self.path)
+        path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(
-            self.path,
+            path,
             os.O_WRONLY | os.O_CREAT | os.O_APPEND,
             0o600,
         )
@@ -755,7 +789,7 @@ class PrivacyAuditWriter:
         finally:
             os.close(descriptor)
         try:
-            os.chmod(self.path, 0o600)
+            os.chmod(path, 0o600)
         except OSError:
             pass
 
@@ -2846,6 +2880,21 @@ class SourceEnforcedAdapter(PrivacyAdapter):
                 )
             kwargs = dict(kwargs)
             kwargs["policy"] = policy
+            invocation.envelope["warnings"].extend(warnings)
+            return args, kwargs
+
+        if tool == "gramps_export_csv":
+            requested = kwargs.get("privacy")
+            base = PrivacyPolicy() if requested is None else requested
+            policy, warnings = clamp_policy(invocation.server.policy, base)
+            if invocation.mode == "strict" and policy.living != "include_all":
+                policy = policy.model_copy(update={"living": "exclude_all"})
+                warnings.append(
+                    "Strict mode forces ExcludeAll for generated exports "
+                    "and reports."
+                )
+            kwargs = dict(kwargs)
+            kwargs["privacy"] = policy.model_dump()
             invocation.envelope["warnings"].extend(warnings)
             return args, kwargs
 
@@ -6243,6 +6292,332 @@ def _resolve_runtime(
     return PrivacyRuntime(ServerPrivacy.from_env())
 
 
+class PrivacyLeakError(ValueError):
+    """Raised when an AI prompt/output violates privacy or grounding rules."""
+
+
+_AI_DROP = object()
+_AI_PRIVATE_PLACEHOLDER = "[Private]"
+_AI_LIVING_PLACEHOLDER = LIVING_NAME
+_AI_NAME_KEYS = frozenset(
+    {
+        "name",
+        "first_name",
+        "given_name",
+        "surname",
+        "title",
+        "primary_name",
+        "alternate_names",
+    }
+)
+_AI_HANDLE_KEYS = frozenset(
+    {
+        "handle",
+        "subject_handle",
+        "person_handle",
+        "left_handle",
+        "right_handle",
+        "source_handle",
+        "repository_handle",
+        "event_handle",
+        "family_handle",
+        "note_handle",
+        "media_handle",
+        "place_handle",
+        "child_handle",
+        "father_handle",
+        "mother_handle",
+    }
+)
+_AI_HANDLE_LIST_KEYS = frozenset(
+    {
+        "handles",
+        "evidence_handles",
+        "related_handles",
+        "source_handles",
+        "fact_handles",
+        "event_handles",
+        "family_handles",
+        "note_handles",
+        "media_handles",
+        "place_handles",
+        "repository_handles",
+        "child_handles",
+    }
+)
+_AI_CITATION_KEYS = frozenset({"citation_handle"})
+_AI_CITATION_LIST_KEYS = frozenset({"citation_handles"})
+_AI_REFERENCE_KEYS = frozenset(
+    {
+        "handle",
+        "gramps_id",
+        "citation_list",
+        "note_list",
+        "media_list",
+        "parent_family_list",
+        "family_list",
+    }
+)
+
+
+def _ai_is_handle_key(key: str | None) -> bool:
+    if not key:
+        return False
+    lowered = key.casefold()
+    return (
+        lowered in _AI_REFERENCE_KEYS
+        or lowered.endswith("_handle")
+        or lowered.endswith("_handles")
+    )
+
+
+def _ai_replace_markers(text: str, markers: Sequence[str]) -> tuple[str, bool]:
+    replaced = text
+    found = False
+    for marker in markers:
+        if not marker:
+            continue
+        if marker.casefold() in replaced.casefold():
+            found = True
+            # Case-insensitive replacement without regex escaping surprises.
+            pattern = re.compile(re.escape(marker), re.IGNORECASE)
+            replaced = pattern.sub(_AI_PRIVATE_PLACEHOLDER, replaced)
+    return replaced, found
+
+
+def guard_ai_prompt(
+    payload: Any,
+    *,
+    policy: PrivacyPolicy | Mapping[str, Any] | None = None,
+    private_handles: Iterable[str] = (),
+    living_handles: Iterable[str] = (),
+    private_markers: Sequence[str] = (),
+) -> tuple[Any, dict[str, Any]]:
+    """Return a privacy-filtered copy of an AI prompt payload.
+
+    Records marked ``private`` are dropped unless the policy includes private
+    data.  Records explicitly identified as private or living are dropped or
+    name-redacted according to ``policy``.  Configured markers are replaced in
+    free text.  The returned report records omissions/redactions so callers
+    can surface warnings without exposing the removed values.
+    """
+
+    resolved = _coerce_policy(policy)
+    private = {str(item) for item in private_handles if item}
+    living = {str(item) for item in living_handles if item}
+    markers = tuple(str(item) for item in private_markers if item)
+    report: dict[str, Any] = {
+        "omitted_handles": [],
+        "redacted_handles": [],
+        "markers_replaced": 0,
+        "warnings": [],
+    }
+
+    def note(bucket: str, handle: str) -> None:
+        values = report[bucket]
+        if handle not in values:
+            values.append(handle)
+
+    def walk(value: Any, *, key: str | None = None) -> Any:
+        if isinstance(value, dict):
+            handle = value.get("handle")
+            handle = handle if isinstance(handle, str) and handle else None
+            is_private = value.get("private") is True
+            if is_private and not resolved.include_private:
+                if handle:
+                    note("omitted_handles", handle)
+                return _AI_DROP
+            if handle and handle in private and not resolved.include_private:
+                note("omitted_handles", handle)
+                return _AI_DROP
+            living_restricted = bool(
+                handle and handle in living and resolved.living != "include_all"
+            )
+            if living_restricted and resolved.living == "exclude_all":
+                if handle is not None:
+                    note("omitted_handles", handle)
+                return _AI_DROP
+            cleaned: dict[str, Any] = {}
+            for child_key, child_value in value.items():
+                child = walk(child_value, key=str(child_key))
+                if child is _AI_DROP:
+                    continue
+                cleaned[child_key] = child
+            if living_restricted:
+                if handle is not None:
+                    note("redacted_handles", handle)
+                for name_key in _AI_NAME_KEYS:
+                    if name_key in cleaned:
+                        cleaned[name_key] = _redact_ai_names(
+                            cleaned[name_key], resolved.living
+                        )
+            return cleaned
+        if isinstance(value, list):
+            items = []
+            for child_value in value:
+                child = walk(child_value, key=key)
+                if child is not _AI_DROP:
+                    items.append(child)
+            return items
+        if isinstance(value, str) and markers:
+            if _ai_is_handle_key(key):
+                return value
+            replaced, found = _ai_replace_markers(value, markers)
+            if found:
+                report["markers_replaced"] += 1
+                return replaced
+        return value
+
+    sanitized = walk(payload)
+    if sanitized is _AI_DROP:
+        sanitized = {}
+    if report["omitted_handles"] or report["redacted_handles"]:
+        report["warnings"].append(
+            "Private or living records were removed or redacted before the "
+            "AI provider call."
+        )
+    return sanitized, report
+
+
+def _redact_ai_names(value: Any, mode: str) -> Any:
+    if mode == "include_all":
+        return value
+    if isinstance(value, dict):
+        return {
+            key: _redact_ai_names(item, mode)
+            for key, item in value.items()
+            if key not in {"citation_list", "note_list", "media_list"}
+        }
+    if isinstance(value, list):
+        return [_redact_ai_names(item, mode) for item in value]
+    if isinstance(value, str):
+        if mode == "full_name_only":
+            return value
+        if mode == "last_name_only":
+            return _AI_LIVING_PLACEHOLDER
+        if mode == "initials":
+            parts = [part[:1] + "." for part in value.split() if part]
+            return " ".join(parts) or _AI_LIVING_PLACEHOLDER
+        return _AI_LIVING_PLACEHOLDER
+    return value
+
+
+def _ai_output_citations(value: Mapping[str, Any]) -> list[str]:
+    citations: list[str] = []
+    for key in ("citation_handles", "citations"):
+        raw = value.get(key)
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, str) and item:
+                    citations.append(item)
+                elif isinstance(item, dict):
+                    handle = item.get("citation_handle") or item.get("handle")
+                    if isinstance(handle, str) and handle:
+                        citations.append(handle)
+    return citations
+
+
+def guard_ai_output(
+    payload: Any,
+    *,
+    allowed_handles: Iterable[str] = (),
+    allowed_citations: Iterable[str] = (),
+    private_markers: Sequence[str] = (),
+    require_citations: bool = True,
+) -> dict[str, Any]:
+    """Validate handles/citations in provider output.
+
+    Raises :class:`PrivacyLeakError` on unknown handles, unknown citations,
+    missing claim citations, or private markers.  Returns a small report when
+    the payload is accepted.
+    """
+
+    handles = {str(item) for item in allowed_handles if item}
+    citations = {str(item) for item in allowed_citations if item}
+    markers = tuple(str(item) for item in private_markers if item)
+    violations: list[str] = []
+    seen_handles: set[str] = set()
+    seen_citations: set[str] = set()
+
+    def check_handle(handle: str, path: str) -> None:
+        seen_handles.add(handle)
+        if handle not in handles:
+            violations.append(f"{path}: unknown handle {handle!r}")
+
+    def check_citation(handle: str, path: str) -> None:
+        seen_citations.add(handle)
+        if handle not in citations:
+            violations.append(f"{path}: unknown citation {handle!r}")
+
+    def walk(value: Any, path: str, *, key: str | None = None) -> None:
+        if isinstance(value, dict):
+            is_claim = "claim_id" in value or (
+                "kind" in value and isinstance(value.get("text"), str)
+            )
+            if is_claim and require_citations:
+                claim_citations = _ai_output_citations(value)
+                if not claim_citations:
+                    violations.append(f"{path}: claim has no citations")
+            for child_key, child_value in value.items():
+                child_path = f"{path}.{child_key}"
+                if child_key in _AI_CITATION_KEYS and isinstance(child_value, str):
+                    check_citation(child_value, child_path)
+                elif child_key in _AI_CITATION_LIST_KEYS and isinstance(
+                    child_value, list
+                ):
+                    for index, item in enumerate(child_value):
+                        if isinstance(item, str):
+                            check_citation(item, f"{child_path}[{index}]")
+                elif child_key in _AI_HANDLE_KEYS and isinstance(child_value, str):
+                    check_handle(child_value, child_path)
+                elif child_key in _AI_HANDLE_LIST_KEYS and isinstance(
+                    child_value, list
+                ):
+                    for index, item in enumerate(child_value):
+                        if isinstance(item, str):
+                            check_handle(item, f"{child_path}[{index}]")
+                elif child_key == "citations" and isinstance(child_value, list):
+                    for index, item in enumerate(child_value):
+                        if isinstance(item, str):
+                            check_citation(item, f"{child_path}[{index}]")
+                        elif isinstance(item, dict):
+                            citation_handle = item.get(
+                                "citation_handle"
+                            ) or item.get("handle")
+                            if isinstance(citation_handle, str):
+                                check_citation(
+                                    citation_handle, f"{child_path}[{index}]"
+                                )
+                            source_handle = item.get("source_handle")
+                            if isinstance(source_handle, str):
+                                check_handle(
+                                    source_handle,
+                                    f"{child_path}[{index}].source_handle",
+                                )
+                walk(child_value, child_path, key=child_key)
+            return
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                walk(item, f"{path}[{index}]", key=key)
+            return
+        if isinstance(value, str) and markers:
+            if _ai_is_handle_key(key):
+                return
+            for marker in markers:
+                if marker and marker.casefold() in value.casefold():
+                    violations.append(f"{path}: private marker present")
+                    break
+
+    walk(payload, "$")
+    if violations:
+        raise PrivacyLeakError("; ".join(violations[:10]))
+    return {
+        "handles": sorted(seen_handles),
+        "citations": sorted(seen_citations),
+        "warnings": [],
+    }
+
+
 def privacy_guard(
     func: Any = None,
     *,
@@ -6345,6 +6720,16 @@ def privacy_guard(
                 audit_path = runtime.server.audit_log
                 if audit_path is not None:
                     try:
+                        from .shared import identity_mode, tenant_paths
+                        from .tenancy import audit_identity
+
+                        if identity_mode(invocation.ctx) != "local":
+                            audit_path = tenant_paths(
+                                invocation.ctx
+                            ).privacy_audit_log
+                        if audit_path is None:
+                            raise ValueError("privacy audit path unavailable")
+                        attribution = audit_identity(invocation.ctx)
                         PrivacyAuditWriter(audit_path).write(
                             tool=name,
                             mode=mode,
@@ -6353,6 +6738,23 @@ def privacy_guard(
                             counts=_audit_counts(envelope),
                             lookups=envelope.get("lookups") or {},
                             duration_ms=(time.monotonic() - started) * 1000,
+                            tenant=attribution.get("tenant"),
+                            authenticated_actor=attribution.get(
+                                "authenticated_actor"
+                            ),
+                        )
+                    except Exception:
+                        pass
+                if outcome == "blocked":
+                    try:
+                        from .telemetry import emit_privacy_block
+
+                        reasons = _reason_codes(envelope, outcome)
+                        emit_privacy_block(
+                            invocation.ctx,
+                            name,
+                            mode,
+                            ",".join(reasons)[:200] or "policy",
                         )
                     except Exception:
                         pass
@@ -6412,6 +6814,7 @@ __all__ = [
     "LookupBudget",
     "PrivacyAdapter",
     "PrivacyAuditWriter",
+    "PrivacyLeakError",
     "PrivacyMode",
     "PrivacyRedactor",
     "PrivacyRuntime",
@@ -6421,6 +6824,8 @@ __all__ = [
     "apply_privacy",
     "clamp_policy",
     "collect_record_slots",
+    "guard_ai_output",
+    "guard_ai_prompt",
     "is_fully_permissive",
     "is_write_or_admin_tool",
     "new_privacy_envelope",

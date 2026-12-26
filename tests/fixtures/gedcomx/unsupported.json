@@ -1,0 +1,113 @@
+{
+  "description": "Synthetic GEDCOM X document with deliberately unsupported members",
+  "events": [
+    {
+      "id": "event-top-level",
+      "type": "http://gedcomx.org/Birth"
+    }
+  ],
+  "documents": [
+    {
+      "id": "document-1",
+      "text": "Synthetic document text"
+    }
+  ],
+  "extension": {
+    "https://example.invalid/some-other-extension": {
+      "custom": true
+    }
+  },
+  "persons": [
+    {
+      "id": "person-unsupported",
+      "customField": "this member is outside the subset",
+      "identifiers": {
+        "https://example.invalid/unknown-identifier": [
+          "X-1"
+        ]
+      },
+      "gender": {
+        "type": "https://example.invalid/gender/unknown"
+      },
+      "names": [
+        {
+          "nameForms": [
+            {
+              "fullText": "Unsupported Example",
+              "parts": [
+                {
+                  "type": "https://example.invalid/name-part/custom",
+                  "value": "Custom"
+                },
+                {
+                  "type": "http://gedcomx.org/Given",
+                  "value": "Unsupported"
+                },
+                {
+                  "type": "http://gedcomx.org/Surname",
+                  "value": "Example"
+                }
+              ]
+            }
+          ],
+          "type": "https://example.invalid/name-type/custom"
+        }
+      ],
+      "facts": [
+        {
+          "id": "fact-custom",
+          "type": "https://example.invalid/fact-type/custom",
+          "date": {
+            "original": "not a structured date",
+            "bogusDate": true
+          },
+          "place": {
+            "original": "Unknown Place"
+          }
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "rel-custom",
+      "type": "https://example.invalid/relationship/custom",
+      "person1": {
+        "resource": "#person-unsupported",
+        "bogusRef": true
+      },
+      "person2": {
+        "resource": "#person-missing"
+      }
+    }
+  ],
+  "sourceDescriptions": [
+    {
+      "id": "source-unsupported",
+      "resourceType": "http://gedcomx.org/Collection",
+      "titles": [
+        {
+          "value": "Synthetic Source",
+          "bogusTitle": true
+        }
+      ],
+      "citations": [
+        {
+          "value": "p. 1",
+          "bogusCit": true
+        }
+      ]
+    }
+  ],
+  "agents": [
+    {
+      "id": "agent-unsupported",
+      "names": [
+        {
+          "value": "Synthetic Agent",
+          "bogusName": true
+        }
+      ]
+    }
+  ]
+}

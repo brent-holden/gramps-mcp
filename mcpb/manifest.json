@@ -10,11 +10,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/brent-holden/gramps-mcp.git"
+    "url": "https://github.com/brent-holden/gramps-web-mcp.git"
   },
-  "homepage": "https://github.com/brent-holden/gramps-mcp",
-  "documentation": "https://github.com/brent-holden/gramps-mcp#readme",
-  "support": "https://github.com/brent-holden/gramps-mcp/issues",
+  "homepage": "https://github.com/brent-holden/gramps-web-mcp",
+  "documentation": "https://github.com/brent-holden/gramps-web-mcp#readme",
+  "support": "https://github.com/brent-holden/gramps-web-mcp/issues",
   "server": {
     "type": "uv",
     "entry_point": "src/gramps_mcp/server.py",
@@ -43,8 +43,16 @@
         "GRAMPS_MCP_PRIVACY_AUDIT_LOG": "${user_config.privacy_audit_log}",
         "GRAMPS_MCP_TOOLSETS": "${user_config.toolsets}",
         "GRAMPS_MCP_CLIENT_PROFILE": "${user_config.client_profile}",
+        "GRAMPS_MCP_IDENTITY_MODE": "${user_config.identity_mode}",
+        "GRAMPS_MCP_SERVICE_PRINCIPAL": "${user_config.service_principal}",
+        "GRAMPS_MCP_TREE_ID": "${user_config.tree_id}",
+        "GRAMPS_MCP_CREDENTIAL_STORE": "${user_config.credential_store}",
+        "GRAMPS_MCP_CREDENTIAL_KEY": "${user_config.credential_key}",
+        "GRAMPS_MCP_CREDENTIAL_KEY_FILE": "${user_config.credential_key_file}",
+        "GRAMPS_MCP_CREDENTIAL_WRITE_BACK": "${user_config.credential_write_back}",
         "GRAMPS_MCP_REVIEW_DIR": "${user_config.review_dir}",
         "GRAMPS_MCP_REVIEW_ACTOR": "${user_config.review_actor}",
+        "GRAMPS_MCP_DIFF_DIR": "${user_config.diff_dir}",
         "GRAMPS_MCP_JOURNAL_DIR": "${user_config.journal_dir}",
         "GRAMPS_MCP_WRITE_AUTO_BACKUP": "${user_config.auto_backup}",
         "GRAMPS_MCP_DATA_DIR": "${user_config.data_dir}",
@@ -166,6 +174,55 @@
       "default": "claude-desktop",
       "required": false
     },
+    "identity_mode": {
+      "type": "string",
+      "title": "Identity mode",
+      "description": "local for this single-user stdio bundle. per-user and service require the HTTP transport and are documented for completeness.",
+      "default": "local",
+      "required": false
+    },
+    "service_principal": {
+      "type": "string",
+      "title": "Service principal",
+      "description": "Stable service identity label used only when Identity mode is service.",
+      "default": "service:local",
+      "required": false
+    },
+    "tree_id": {
+      "type": "string",
+      "title": "Gramps tree ID",
+      "description": "Optional stable tree identifier for multi-user modes. Leave blank to resolve it from Gramps Web.",
+      "default": "",
+      "required": false
+    },
+    "credential_store": {
+      "type": "string",
+      "title": "Encrypted credential store",
+      "description": "Per-user credential file. Leave blank to use <data directory>/credentials/credentials.json.",
+      "default": "",
+      "required": false
+    },
+    "credential_key": {
+      "type": "string",
+      "title": "Credential encryption key",
+      "description": "Base64 32-byte key for per-user credentials. Prefer a key file; leave blank in local mode.",
+      "sensitive": true,
+      "required": false
+    },
+    "credential_key_file": {
+      "type": "string",
+      "title": "Credential key file",
+      "description": "Path to a private credential key file (POSIX mode 0600; Windows user-only ACL).",
+      "default": "",
+      "required": false
+    },
+    "credential_write_back": {
+      "type": "boolean",
+      "title": "Persist refreshed credentials",
+      "description": "Write rotated per-user tokens back to the encrypted credential store.",
+      "default": true,
+      "required": false
+    },
     "review_dir": {
       "type": "directory",
       "title": "Review directory",
@@ -178,6 +235,13 @@
       "title": "Review actor label",
       "description": "Local label recorded on proposals and decisions. Not an authenticated identity.",
       "default": "local",
+      "required": false
+    },
+    "diff_dir": {
+      "type": "directory",
+      "title": "Diff directory",
+      "description": "Local directory for GEDCOM/tree diff sessions.",
+      "default": "${HOME}/.local/state/gramps-mcp/diffs",
       "required": false
     },
     "journal_dir": {

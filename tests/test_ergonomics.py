@@ -296,6 +296,10 @@ async def test_resources_and_prompts(gramps_env):
             "gramps_suggest_research_questions",
             "gramps_recommend_next_records",
             "gramps_research_query",
+            "gramps_suggest_matches",
+            "gramps_research_plan",
+            "gramps_suggest_source_quality",
+            "gramps_explain_conflicts",
         }
 
         changes = await client.read_resource("gramps://changes")

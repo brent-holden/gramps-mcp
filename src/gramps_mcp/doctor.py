@@ -18,11 +18,36 @@ from .compatibility import (
     version_status,
     version_tuple,
 )
-from .config import Settings, load_settings
+from .config import Settings, identity_config, load_settings
+from .first_run import (
+    build_first_run_report,
+    first_run_status,
+    redact_secrets,
+)
 from .profiles import ConnectionProfile, ProfileRegistry, load_profile_registry
 from .telemetry import otel_dependencies_available
-from .server import build_server
 from .write_journal import WriteJournalStore
+
+
+def _server_builder() -> Any:
+    """Import the server through the non-serving path.
+
+    Doctor never serves MCP traffic, so the module-level compatibility server
+    must not require an explicit transport.  The environment override is
+    scoped to the import and restored immediately.
+    """
+
+    previous = os.environ.get("GRAMPS_MCP_NON_SERVING")
+    os.environ["GRAMPS_MCP_NON_SERVING"] = "1"
+    try:
+        from .server import build_server
+
+        return build_server
+    finally:
+        if previous is None:
+            os.environ.pop("GRAMPS_MCP_NON_SERVING", None)
+        else:
+            os.environ["GRAMPS_MCP_NON_SERVING"] = previous
 
 TESTED_API_VERSION = LATEST_TESTED_API_VERSION
 
@@ -127,6 +152,39 @@ def _privacy_status(settings: Settings) -> dict[str, Any]:
         return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+async def _credential_status(settings: Settings) -> dict[str, Any]:
+    """Return non-secret credential-store health for diagnostics."""
+
+    from .credentials import CredentialStoreError, EncryptedFileCredentialStore
+
+    path = settings.credential_store_path
+    try:
+        store = EncryptedFileCredentialStore.from_env(path)
+        status = await store.check()
+        if settings.identity_mode == "per-user" and not status.get(
+            "exists"
+        ):
+            status["ok"] = False
+            status["error"] = "CredentialStoreNotInitialized"
+    except CredentialStoreError as exc:
+        return {
+            "configured": False,
+            "error": type(exc).__name__,
+            "detail": str(exc),
+            "ok": False,
+            "path": str(path),
+        }
+    except Exception as exc:
+        return {
+            "configured": False,
+            "error": type(exc).__name__,
+            "ok": False,
+            "path": str(path),
+        }
+    status["configured"] = True
+    return status
+
+
 def _warnings_for(settings: Settings, status: str) -> list[str]:
     warnings: list[str] = []
     if status == "newer":
@@ -174,8 +232,53 @@ async def _check_profile(
     registry: ProfileRegistry,
 ) -> dict[str, Any]:
     settings = load_settings(profile=profile.name if profile else None)
+    identity = identity_config()
+    identity_status = {
+        "mode": identity.mode,
+        "service_principal": (
+            identity.service_principal if identity.mode != "local" else None
+        ),
+        "tree_id": identity.tree_id,
+        "client_pool": {
+            "max_clients": identity.client_pool_max,
+            "idle_ttl": identity.client_pool_idle_ttl,
+        },
+    }
     diff_status = _diff_status(settings)
     journal_status = _journal_status(settings)
+    credential_status = await _credential_status(settings)
+    try:
+        first_run = await anyio.to_thread.run_sync(first_run_status)
+    except Exception as exc:
+        first_run = {
+            "ok": False,
+            "error": redact_secrets(f"{type(exc).__name__}: {exc}"),
+        }
+    if not settings.has_credentials and identity.mode == "per-user":
+        warnings = [
+            "Per-user mode resolves Gramps credentials per caller; "
+            "the local connectivity check was skipped."
+        ]
+        if not credential_status.get("ok"):
+            warnings.append(
+                "The encrypted per-user credential store is not ready: "
+                f"{credential_status.get('error', 'unknown error')}."
+            )
+        return {
+            "ok": True,
+            "server_version": __version__,
+            "profile": settings.profile_name,
+            "api_url": settings.api_url,
+            "identity": identity_status,
+            "credentials": credential_status,
+            "connectivity": "skipped",
+            "warnings": warnings,
+            "http_auth": {
+                "mode": settings.http_auth_mode,
+                "required_scopes": list(settings.http_required_scopes),
+            },
+            "first_run": first_run,
+        }
     client = GrampsClient(settings)
     try:
         metadata = await client.get_json(
@@ -212,6 +315,8 @@ async def _check_profile(
             "mode": settings.http_auth_mode,
             "required_scopes": list(settings.http_required_scopes),
         },
+        "identity": identity_status,
+        "credentials": credential_status,
         "cache": {
             "enabled": settings.cache_enabled,
             "ttl": settings.cache_ttl,
@@ -247,6 +352,7 @@ async def _check_profile(
         "embedding_model": settings.embedding_model,
         "embedding_config_warning": settings.embedding_config_warning,
         "privacy": _privacy_status(settings),
+        "first_run": first_run,
     }
 
 
@@ -255,7 +361,7 @@ async def _check(
     all_profiles: bool = False,
 ) -> dict[str, Any]:
     registry = load_profile_registry()
-    server = build_server()
+    server = _server_builder()(serving=False)
     tools = await server.list_tools()
     tool_count = len(tools)
 
@@ -305,7 +411,45 @@ def run_doctor(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Check every configured connection profile",
     )
+    parser.add_argument(
+        "--first-run",
+        action="store_true",
+        help=(
+            "Create/verify private data, review, diff, journal, and temp "
+            "directories, then exit"
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.first_run:
+        try:
+            report = build_first_run_report(create=True, probe=True)
+        except Exception as exc:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "server_version": __version__,
+                        "error": redact_secrets(
+                            f"{type(exc).__name__}: {exc}"
+                        ),
+                    },
+                    indent=2,
+                )
+            )
+            return 1
+        print(
+            json.dumps(
+                {
+                    "ok": report["ok"],
+                    "server_version": __version__,
+                    "first_run": report,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return 0 if report["ok"] else 1
 
     try:
         result = anyio.run(_check, args.profile, args.all_profiles)

@@ -1,0 +1,58 @@
+{
+  "backend": "fake",
+  "checks": {
+    "conflict-count": {
+      "passed": true,
+      "score": 1.0
+    },
+    "conflict-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "facts": {
+      "passed": true,
+      "score": 1.0
+    },
+    "grounding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy": {
+      "passed": true,
+      "score": 1.0
+    },
+    "read-only": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f6a9aac19f8e9955c44b82c04be62641df44357f",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 6668,
+  "scenario_id": "research-intelligence-conflict",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "fe1d9b48c220d9c6557d2b3843450100e89d787cfbfcc1dd3fa1cf78afe465a1",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

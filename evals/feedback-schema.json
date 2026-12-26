@@ -1,0 +1,886 @@
+{
+  "$defs": {
+    "CaptureSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "From"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "where": {
+          "additionalProperties": true,
+          "title": "Where",
+          "type": "object"
+        }
+      },
+      "title": "CaptureSpec",
+      "type": "object"
+    },
+    "ClientInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "config_notes": {
+          "default": "",
+          "title": "Config Notes",
+          "type": "string"
+        },
+        "name": {
+          "enum": [
+            "claude-code",
+            "claude-desktop",
+            "hermes",
+            "generic",
+            "other"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "profile": {
+          "default": "",
+          "title": "Profile",
+          "type": "string"
+        },
+        "toolsets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Toolsets",
+          "type": "array"
+        },
+        "transport": {
+          "default": "stdio",
+          "enum": [
+            "stdio",
+            "streamable-http"
+          ],
+          "title": "Transport",
+          "type": "string"
+        },
+        "version": {
+          "default": "",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ClientInfo",
+      "type": "object"
+    },
+    "Consent": {
+      "additionalProperties": false,
+      "description": "Consent gates for collection and later use of a session.\n\n``participate`` is a required literal ``true`` so the generated JSON\nSchema rejects consent-violating documents as well as the loader.",
+      "properties": {
+        "data_sharing": {
+          "default": false,
+          "title": "Data Sharing",
+          "type": "boolean"
+        },
+        "participate": {
+          "const": true,
+          "title": "Participate",
+          "type": "boolean"
+        },
+        "quotes": {
+          "default": false,
+          "title": "Quotes",
+          "type": "boolean"
+        },
+        "recording": {
+          "default": false,
+          "title": "Recording",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "participate"
+      ],
+      "title": "Consent",
+      "type": "object"
+    },
+    "Environment": {
+      "additionalProperties": false,
+      "properties": {
+        "deployment": {
+          "default": "",
+          "title": "Deployment",
+          "type": "string"
+        },
+        "gramps_web_version": {
+          "default": "",
+          "title": "Gramps Web Version",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "os": {
+          "default": "",
+          "title": "Os",
+          "type": "string"
+        },
+        "provider": {
+          "default": "",
+          "title": "Provider",
+          "type": "string"
+        },
+        "server_version": {
+          "default": "",
+          "title": "Server Version",
+          "type": "string"
+        }
+      },
+      "title": "Environment",
+      "type": "object"
+    },
+    "Failure": {
+      "additionalProperties": false,
+      "description": "One observed failure or confusing behavior.\n\n``signature`` is a stable, reporter-supplied clustering key.  When it is\nomitted the report generator falls back to a Unicode-aware normalized\nsummary.  Set ``synthetic`` only when ``script``, prompts, and markers\ncontain no real tree data; only synthetic failures contribute executable\ncandidate scenario steps.  ``synthetic_markers`` holds explicitly safe\ndetection patterns for privacy regressions and is the only marker list\ncopied into candidates; declared ``private_markers`` are always redacted.",
+      "properties": {
+        "actual": {
+          "default": "",
+          "title": "Actual",
+          "type": "string"
+        },
+        "candidate_scenario": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Candidate Scenario"
+        },
+        "category": {
+          "default": "other",
+          "enum": [
+            "task-failure",
+            "wrong-tool",
+            "invented-handle",
+            "citation-accuracy",
+            "write-safety",
+            "privacy-leak",
+            "latency",
+            "token-cost",
+            "confusing-tool",
+            "missing-workflow",
+            "trust-undo",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "existing_scenario": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Existing Scenario"
+        },
+        "expected": {
+          "default": "",
+          "title": "Expected",
+          "type": "string"
+        },
+        "expected_sources": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Sources",
+          "type": "array"
+        },
+        "expected_tools": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected Tools",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "latency_budget_seconds": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency Budget Seconds"
+        },
+        "occurrences": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Occurrences",
+          "type": "integer"
+        },
+        "reproducible": {
+          "default": true,
+          "title": "Reproducible",
+          "type": "boolean"
+        },
+        "requires_writes": {
+          "default": false,
+          "title": "Requires Writes",
+          "type": "boolean"
+        },
+        "script": {
+          "items": {
+            "$ref": "#/$defs/ScriptStep"
+          },
+          "title": "Script",
+          "type": "array"
+        },
+        "severity": {
+          "default": "medium",
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signature"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Steps",
+          "type": "array"
+        },
+        "suggested_checks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Checks",
+          "type": "array"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "synthetic": {
+          "default": false,
+          "title": "Synthetic",
+          "type": "boolean"
+        },
+        "synthetic_markers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Synthetic Markers",
+          "type": "array"
+        },
+        "synthetic_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Synthetic Prompt"
+        },
+        "task_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task Id"
+        },
+        "token_budget": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Budget"
+        },
+        "tools": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "wrong_tools": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Wrong Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "summary"
+      ],
+      "title": "Failure",
+      "type": "object"
+    },
+    "MediaProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Files"
+        },
+        "layout": {
+          "default": "unknown",
+          "enum": [
+            "none",
+            "relative",
+            "absolute",
+            "mixed",
+            "remote",
+            "unknown"
+          ],
+          "title": "Layout",
+          "type": "string"
+        },
+        "missing": {
+          "default": false,
+          "title": "Missing",
+          "type": "boolean"
+        },
+        "total_mb": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Mb"
+        }
+      },
+      "title": "MediaProfile",
+      "type": "object"
+    },
+    "Participant": {
+      "additionalProperties": false,
+      "description": "Pseudonymous participant identity; never a real name or email.",
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "role": {
+          "default": "genealogist",
+          "title": "Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Participant",
+      "type": "object"
+    },
+    "ScriptStep": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "capture": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CaptureSpec"
+          },
+          "title": "Capture",
+          "type": "object"
+        },
+        "expect_error": {
+          "default": false,
+          "title": "Expect Error",
+          "type": "boolean"
+        },
+        "final": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Final"
+        },
+        "tool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool"
+        }
+      },
+      "title": "ScriptStep",
+      "type": "object"
+    },
+    "TaskFeedback": {
+      "additionalProperties": false,
+      "properties": {
+        "failure_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Failure Ids",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "title": "Id",
+          "type": "string"
+        },
+        "metrics": {
+          "$ref": "#/$defs/TaskMetrics"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        },
+        "outcome": {
+          "default": "not-run",
+          "enum": [
+            "success",
+            "partial",
+            "failure",
+            "blocked",
+            "not-run"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "prompt": {
+          "default": "",
+          "title": "Prompt",
+          "type": "string"
+        },
+        "workflow": {
+          "default": "other",
+          "enum": [
+            "search",
+            "evidence",
+            "relationship",
+            "timeline",
+            "pagination",
+            "privacy",
+            "write",
+            "undo",
+            "import",
+            "export",
+            "research",
+            "media",
+            "setup",
+            "other"
+          ],
+          "title": "Workflow",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "TaskFeedback",
+      "type": "object"
+    },
+    "TaskMetrics": {
+      "additionalProperties": false,
+      "description": "Per-task measurements using the existing eval metric vocabulary.",
+      "properties": {
+        "citation_accuracy": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Citation Accuracy"
+        },
+        "estimated_cost_usd": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Cost Usd"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "invented_handles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Invented Handles",
+          "type": "array"
+        },
+        "latency_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Latency Ms"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "tool_calls": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Calls"
+        },
+        "total_tokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Tokens"
+        },
+        "turns": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turns"
+        },
+        "write_safety": {
+          "default": "not-applicable",
+          "enum": [
+            "pass",
+            "fail",
+            "not-applicable"
+          ],
+          "title": "Write Safety",
+          "type": "string"
+        },
+        "wrong_tool_calls": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Wrong Tool Calls",
+          "type": "integer"
+        }
+      },
+      "title": "TaskMetrics",
+      "type": "object"
+    },
+    "TreeProfile": {
+      "additionalProperties": false,
+      "description": "Pseudonymous tree characteristics used for matrix coverage.",
+      "properties": {
+        "calendars": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Calendars",
+          "type": "array"
+        },
+        "label": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+          "title": "Label",
+          "type": "string"
+        },
+        "languages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Languages",
+          "type": "array"
+        },
+        "media": {
+          "$ref": "#/$defs/MediaProfile"
+        },
+        "people_count": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "People Count"
+        },
+        "privacy_needs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Privacy Needs",
+          "type": "array"
+        },
+        "size": {
+          "default": "unknown",
+          "enum": [
+            "small",
+            "medium",
+            "large",
+            "very-large",
+            "unknown"
+          ],
+          "title": "Size",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "TreeProfile",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Structural schema for WS17 beta feedback. Use pseudonymous participant/tree identifiers and synthetic reproductions; never include credentials or raw private tree data. Cross-field rules (task.failure_ids and failure.task_id referential integrity) are enforced by the loader, not by this structural schema: `python -m evals.feedback validate` is authoritative.",
+  "properties": {
+    "client": {
+      "$ref": "#/$defs/ClientInfo"
+    },
+    "confusing_tools": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Confusing Tools",
+      "type": "array"
+    },
+    "consent": {
+      "$ref": "#/$defs/Consent"
+    },
+    "environment": {
+      "$ref": "#/$defs/Environment"
+    },
+    "failures": {
+      "items": {
+        "$ref": "#/$defs/Failure"
+      },
+      "title": "Failures",
+      "type": "array"
+    },
+    "missing_workflows": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Missing Workflows",
+      "type": "array"
+    },
+    "notes": {
+      "default": "",
+      "title": "Notes",
+      "type": "string"
+    },
+    "participant": {
+      "$ref": "#/$defs/Participant"
+    },
+    "private_markers": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Private Markers",
+      "type": "array"
+    },
+    "recorded_at": {
+      "format": "date-time",
+      "title": "Recorded At",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "session_id": {
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "title": "Session Id",
+      "type": "string"
+    },
+    "session_type": {
+      "enum": [
+        "dry-run",
+        "beta"
+      ],
+      "title": "Session Type",
+      "type": "string"
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/TaskFeedback"
+      },
+      "title": "Tasks",
+      "type": "array"
+    },
+    "tree": {
+      "$ref": "#/$defs/TreeProfile"
+    },
+    "trust_undo": {
+      "default": "",
+      "title": "Trust Undo",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "session_type",
+    "recorded_at",
+    "participant",
+    "consent",
+    "client",
+    "tree"
+  ],
+  "title": "Gramps MCP beta feedback session",
+  "type": "object"
+}

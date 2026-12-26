@@ -49,6 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 SCHEMA_VERSION = 1
 BATCH_ID_RE = re.compile(r"^wb_[0-9a-f]{16}$")
 ATTEMPT_ID_RE = re.compile(r"^att_[0-9a-f]{16}$")
+IMPORT_BATCH_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 IDEMPOTENCY_FILE_RE = re.compile(r"^[0-9a-f]{64}$")
 SNAPSHOT_REF_RE = re.compile(
     r"^snapshots/op-(\d+)-(before|after)\.json\.gz$"
@@ -191,6 +192,13 @@ def new_batch_id() -> str:
 
 def new_attempt_id() -> str:
     return f"att_{secrets.token_hex(8)}"
+
+
+def new_import_batch_id(prefix: str = "imp") -> str:
+    """Return an opaque identifier for a DNA/media import batch."""
+
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "", prefix or "imp")[:16] or "imp"
+    return f"{cleaned}_{secrets.token_hex(8)}"
 
 
 def new_client_handle() -> str:
@@ -539,6 +547,15 @@ class WriteBatch(BaseModel):
     idempotency_key_hash: str | None = None
     request_hash: str | None = None
     actor: str = "local"
+    # Schema-additive tenant/user attribution.  Legacy readers ignore these
+    # optional fields; token rotation never changes their values.
+    tenant: str | None = None
+    authenticated_actor: str | None = None
+    # Schema-additive import provenance.  DNA/media imports record the
+    # source format, source hash, and caller-visible import batch here so
+    # the journal entry remains reviewable after the fact.
+    import_batch: str | None = None
+    provenance: dict[str, Any] | None = None
     status: BatchStatus = "prepared"
     created_at: str = Field(default_factory=isoformat)
     updated_at: str = Field(default_factory=isoformat)
@@ -564,16 +581,57 @@ class WriteBatch(BaseModel):
     error: str | None = None
     warnings: list[str] = Field(default_factory=list)
 
-    def compute_hash(self) -> str:
+    def _hash_payload(
+        self, *, include_empty_provenance: bool
+    ) -> dict[str, Any]:
         payload = self.model_dump(mode="json", exclude={"content_hash"})
         # Keep hashes stable for batches written before these optional fields
         # existed.  Defaults are omitted; non-default values are covered.
         if payload.get("record_operations") is True:
             payload.pop("record_operations", None)
+        for optional in ("tenant", "authenticated_actor"):
+            if payload.get(optional) is None:
+                payload.pop(optional, None)
+        if not include_empty_provenance:
+            for optional in ("import_batch", "provenance"):
+                if payload.get(optional) is None:
+                    payload.pop(optional, None)
         backup = payload.get("backup")
         if isinstance(backup, dict) and backup.get("attempt_id") is None:
             backup.pop("attempt_id", None)
-        return sha256_bytes(canonical_json(payload))
+        return payload
+
+    def compute_hash(self) -> str:
+        return sha256_bytes(
+            canonical_json(
+                self._hash_payload(include_empty_provenance=False)
+            )
+        )
+
+    def _integrity_candidates(self) -> list[str]:
+        """Return hashes accepted by :meth:`integrity_ok`.
+
+        WS9b added optional ``import_batch``/``provenance`` fields.  Records
+        written by older versions do not contain those keys, so the primary
+        hash omits them when empty.  A legacy-compatible alternate is accepted
+        only while both fields are empty; this covers records serialized by a
+        transitional writer that included the keys with null values.  Once
+        either field has a value, only the primary hash is accepted, so the
+        provenance is tamper-evident.
+        """
+
+        candidates = [self.compute_hash()]
+        if self.import_batch is None and self.provenance is None:
+            candidates.append(
+                sha256_bytes(
+                    canonical_json(
+                        self._hash_payload(
+                            include_empty_provenance=True
+                        )
+                    )
+                )
+            )
+        return candidates
 
     def seal(self) -> WriteBatch:
         self.content_hash = self.compute_hash()
@@ -582,7 +640,10 @@ class WriteBatch(BaseModel):
     def integrity_ok(self) -> bool:
         if not self.content_hash:
             return False
-        return hmac.compare_digest(self.content_hash, self.compute_hash())
+        return any(
+            hmac.compare_digest(self.content_hash, candidate)
+            for candidate in self._integrity_candidates()
+        )
 
     @property
     def is_terminal(self) -> bool:
@@ -641,6 +702,70 @@ _RECORDER: ContextVar[Any | None] = ContextVar(
 _SUSPEND_DEPTH: ContextVar[int] = ContextVar(
     "gramps_write_journal_suspend_depth", default=0
 )
+
+
+def record_batch_outcome(
+    ctx: Any,
+    batch: Any,
+    status: str | None = None,
+) -> None:
+    """Emit a terminal journal-batch outcome metric.
+
+    The journal store has no request context, so this helper is called by the
+    recorder/finalization path that does.  It is intentionally best-effort:
+    metrics must never affect write durability.
+    """
+
+    if ctx is None:
+        return
+    try:
+        from .telemetry import emit_write_outcome
+
+        tool = str(getattr(batch, "tool", "") or "unknown")
+        outcome = str(
+            status or getattr(batch, "status", "") or "unknown"
+        )
+        emit_write_outcome(ctx, tool, outcome, source="journal")
+    except Exception:
+        return
+
+
+def record_import_provenance(
+    recorder: Any,
+    *,
+    import_batch: str,
+    provenance: dict[str, Any],
+) -> None:
+    """Attach import provenance to a journal batch, best-effort.
+
+    The provenance is also stored in ``references`` so older readers that do
+    not know the schema-additive ``import_batch``/``provenance`` fields can
+    still review the import.  Journal failures never mask the actual write.
+    """
+
+    if recorder is None:
+        return
+    batch_id = str(import_batch or "")
+    if batch_id and not IMPORT_BATCH_RE.fullmatch(batch_id):
+        raise ValueError("Invalid import batch identifier")
+    payload = {"import_batch": batch_id, "provenance": dict(provenance)}
+    try:
+        recorder.set_reference("import_batch", batch_id)
+        recorder.set_reference("provenance", dict(provenance))
+    except Exception:
+        pass
+    store = getattr(recorder, "store", None)
+    journal_batch_id = getattr(recorder, "batch_id", None)
+    if store is None or journal_batch_id is None:
+        return
+    try:
+        store.append_event(
+            journal_batch_id,
+            "import_provenance",
+            payload={"batch": payload},
+        )
+    except Exception:
+        return
 
 
 def current_recorder() -> Any | None:
@@ -785,16 +910,19 @@ class WriteJournalStore:
     # -- paths and permissions ------------------------------------------
 
     def ensure_dir(self) -> None:
-        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.root)
+        confined.mkdir(parents=True, mode=0o700, exist_ok=True)
         if os.name == "nt":  # pragma: no cover - Windows ACLs are authoritative
             return
-        info = os.lstat(self.root)
+        info = os.lstat(confined)
         if not stat.S_ISDIR(info.st_mode):
-            raise JournalError(f"Journal path {self.root} is not a directory")
+            raise JournalError(f"Journal path {confined} is not a directory")
         mode = stat.S_IMODE(info.st_mode)
         if mode & 0o077:
             try:
-                os.chmod(self.root, 0o700)
+                os.chmod(confined, 0o700)
             except OSError as exc:
                 warnings.warn(
                     f"Journal directory {self.root} is accessible by "
@@ -814,7 +942,9 @@ class WriteJournalStore:
     def dir_for(self, batch_id: str) -> Path:
         if not BATCH_ID_RE.fullmatch(batch_id):
             raise ValueError("Invalid write batch ID")
-        return self.root / batch_id
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(self.root / batch_id)
 
     def batch_path(self, batch_id: str) -> Path:
         return self.dir_for(batch_id) / "batch.json"
@@ -1797,7 +1927,9 @@ class WriteJournalStore:
 
     def idempotency_dir(self) -> Path:
         self.ensure_dir()
-        directory = self.root / "idempotency"
+        from .identity import confine_tenant_path
+
+        directory = confine_tenant_path(self.root / "idempotency")
         directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         if os.name != "nt":
             info = os.lstat(directory)

@@ -1,0 +1,58 @@
+{
+  "backend": "fake",
+  "checks": {
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "grounding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy": {
+      "passed": true,
+      "score": 1.0
+    },
+    "read-only": {
+      "passed": true,
+      "score": 1.0
+    },
+    "source-title": {
+      "passed": true,
+      "score": 1.0
+    },
+    "source-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "suggestions": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f6a9aac19f8e9955c44b82c04be62641df44357f",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 1977,
+  "scenario_id": "research-intelligence-source-quality",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "c74938534918ea328671ca450a6508bedf3e00bb3230cedbebdf819d8c0eba0c",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

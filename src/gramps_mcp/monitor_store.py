@@ -172,7 +172,9 @@ class MonitorStore:
         self._closed = False
 
     def exists(self) -> bool:
-        return self.path.is_file()
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(self.path).is_file()
 
     def close(self) -> None:
         # Connections are short-lived; closing marks the store unusable.
@@ -182,14 +184,17 @@ class MonitorStore:
     def connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
         if self._closed:
             raise MonitorStoreError("The monitor store is closed")
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.path)
         if write:
-            self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-            connection = sqlite3.connect(self.path, timeout=30)
-            _secure_file(self.path)
+            confined.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            connection = sqlite3.connect(confined, timeout=30)
+            _secure_file(confined)
         else:
-            if not self.path.is_file():
-                raise FileNotFoundError(self.path)
-            uri = f"{self.path.resolve().as_uri()}?mode=ro"
+            if not confined.is_file():
+                raise FileNotFoundError(confined)
+            uri = f"{confined.resolve().as_uri()}?mode=ro"
             connection = sqlite3.connect(uri, uri=True, timeout=30)
         connection.row_factory = sqlite3.Row
         try:
@@ -208,8 +213,8 @@ class MonitorStore:
             raise
         finally:
             connection.close()
-            if write and self.path.exists():
-                _secure_file(self.path)
+            if write and confined.exists():
+                _secure_file(confined)
 
     # -- metadata ---------------------------------------------------------
 

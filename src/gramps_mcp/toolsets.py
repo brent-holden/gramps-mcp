@@ -13,6 +13,11 @@ BASE_WRITE_TOOL_NAMES = {
     "gramps_undo_transaction",
 }
 
+AUDIT_TOOL_NAMES = {
+    "gramps_audit_search",
+    "gramps_audit_export",
+}
+
 ADMIN_TOOL_NAMES = {
     "gramps_list_backups",
     "gramps_download_backup",
@@ -32,7 +37,7 @@ ADMIN_TOOL_NAMES = {
     "gramps_repair_tree",
     "gramps_migrate_tree",
     "gramps_set_tree_config",
-}
+} | AUDIT_TOOL_NAMES
 
 REVIEW_READ_TOOL_NAMES = {
     "gramps_list_proposals",
@@ -48,6 +53,29 @@ REVIEW_LOCAL_WRITE_TOOL_NAMES = {
     "gramps_reject_proposal",
 }
 REVIEW_WRITE_TOOL_NAMES = {"gramps_apply_proposal"}
+
+# WS7 shared collaboration.  These are review-category tools; the local
+# single-user JSON store remains the local-mode backend, while per-user mode
+# uses the tree-scoped collaboration store.
+COLLABORATION_READ_TOOL_NAMES = {
+    "gramps_collaboration_status",
+    "gramps_list_collaboration_members",
+    "gramps_list_assignments",
+    "gramps_list_mentions",
+    "gramps_list_notifications",
+    "gramps_collaboration_audit",
+}
+COLLABORATION_LOCAL_WRITE_TOOL_NAMES = {
+    "gramps_assign_proposal",
+    "gramps_update_assignment",
+    "gramps_ack_mentions",
+    "gramps_ack_notifications",
+    "gramps_grant_collaboration_role",
+    "gramps_revoke_collaboration_role",
+}
+COLLABORATION_TOOL_NAMES = (
+    COLLABORATION_READ_TOOL_NAMES | COLLABORATION_LOCAL_WRITE_TOOL_NAMES
+)
 
 JOURNAL_READ_TOOL_NAMES = {
     "gramps_list_write_batches",
@@ -68,6 +96,7 @@ DIFF_READ_TOOL_NAMES = {
 }
 DIFF_LOCAL_WRITE_TOOL_NAMES = {
     "gramps_compare_gedcom",
+    "gramps_compare_csv",
     "gramps_compare_trees",
     "gramps_resolve_diff",
     "gramps_select_diff_changes",
@@ -85,6 +114,7 @@ REVIEW_TOOL_NAMES = (
     REVIEW_READ_TOOL_NAMES
     | REVIEW_LOCAL_WRITE_TOOL_NAMES
     | REVIEW_WRITE_TOOL_NAMES
+    | COLLABORATION_TOOL_NAMES
     | DIFF_TOOL_NAMES
 )
 
@@ -115,6 +145,7 @@ CORE_TOOL_NAMES = {
     "gramps_filter",
     "gramps_get_tree_stats",
     "gramps_get_types",
+    "gramps_export_csv",
     "gramps_get_metadata",
     "gramps_get_researcher",
     "gramps_get_server_metadata",
@@ -170,9 +201,10 @@ DISCOVERY_TOOL_NAMES = {
 # gate, but the read-only default deliberately excludes them.
 LOCAL_WRITE_TOOL_NAMES = (
     REVIEW_LOCAL_WRITE_TOOL_NAMES
+    | COLLABORATION_LOCAL_WRITE_TOOL_NAMES
     | MONITOR_LOCAL_WRITE_TOOL_NAMES
     | DIFF_LOCAL_WRITE_TOOL_NAMES
-    | {"gramps_semantic_index"}
+    | {"gramps_semantic_index", "gramps_record_match_feedback"}
 )
 
 KNOWN_TOOLSETS = frozenset(
@@ -276,6 +308,10 @@ def tool_enabled(
 
     if tool_name in DISCOVERY_TOOL_NAMES:
         return True
+    # Audit tools are read-only but registration-gated by the admin flag;
+    # runtime visibility is still decided by collaboration roles.
+    if tool_name in AUDIT_TOOL_NAMES and not admin_enabled:
+        return False
     is_write = is_write_tool(tool_name, extra_write_names)
     if is_write:
         if not writes_enabled:

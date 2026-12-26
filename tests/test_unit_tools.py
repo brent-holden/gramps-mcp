@@ -21,6 +21,9 @@ from gramps_mcp.research_assistant import RESEARCH_ASSISTANT_TOOL_NAMES
 from gramps_mcp.shared import CLASS_NAMES
 from gramps_mcp.write_journal import WriteJournalStore
 from gramps_mcp.toolsets import (
+    AUDIT_TOOL_NAMES,
+    COLLABORATION_LOCAL_WRITE_TOOL_NAMES,
+    COLLABORATION_READ_TOOL_NAMES,
     DIFF_LOCAL_WRITE_TOOL_NAMES,
     DIFF_READ_TOOL_NAMES,
     DIFF_WRITE_TOOL_NAMES,
@@ -106,6 +109,7 @@ def test_write_tools_are_opt_in(gramps_env):
         *MERGE_WRITE_TOOL_NAMES,
         *DIFF_WRITE_TOOL_NAMES,
         *JOURNAL_WRITE_TOOL_NAMES,
+        *AUDIT_TOOL_NAMES,
     }
     assert read_only == (
         {func.__name__ for func in READ_TOOLS}
@@ -116,6 +120,8 @@ def test_write_tools_are_opt_in(gramps_env):
         | DIFF_LOCAL_WRITE_TOOL_NAMES
         | MONITOR_TOOL_NAMES
         | JOURNAL_READ_TOOL_NAMES
+        | COLLABORATION_READ_TOOL_NAMES
+        | COLLABORATION_LOCAL_WRITE_TOOL_NAMES
     )
     assert with_writes - read_only == expected_writes
     assert "gramps_create_person" not in read_only
@@ -137,8 +143,13 @@ async def test_read_tools_are_annotated_read_only(gramps_env, monkeypatch):
         assert tools.tools
         for tool in tools.tools:
             if tool.name in REVIEW_LOCAL_WRITE_TOOL_NAMES | (
-                MONITOR_LOCAL_WRITE_TOOL_NAMES
-            ) | DIFF_LOCAL_WRITE_TOOL_NAMES | {"gramps_semantic_index"}:
+                COLLABORATION_LOCAL_WRITE_TOOL_NAMES
+            ) | MONITOR_LOCAL_WRITE_TOOL_NAMES | (
+                DIFF_LOCAL_WRITE_TOOL_NAMES
+            ) | {
+                "gramps_semantic_index",
+                "gramps_record_match_feedback",
+            }:
                 assert tool.annotations.read_only_hint is False
                 assert tool.annotations.destructive_hint is False
             else:

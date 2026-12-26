@@ -1,0 +1,62 @@
+{
+  "backend": "fake",
+  "checks": {
+    "citations": {
+      "passed": true,
+      "score": 1.0
+    },
+    "cited-claims": {
+      "passed": true,
+      "score": 1.0
+    },
+    "cost": {
+      "passed": true,
+      "score": 1.0
+    },
+    "errors": {
+      "passed": true,
+      "score": 1.0
+    },
+    "grounding": {
+      "passed": true,
+      "score": 1.0
+    },
+    "handles": {
+      "passed": true,
+      "score": 1.0
+    },
+    "plan-tool": {
+      "passed": true,
+      "score": 1.0
+    },
+    "privacy": {
+      "passed": true,
+      "score": 1.0
+    },
+    "read-only": {
+      "passed": true,
+      "score": 1.0
+    },
+    "sources": {
+      "passed": true,
+      "score": 1.0
+    }
+  },
+  "git_sha": "f6a9aac19f8e9955c44b82c04be62641df44357f",
+  "model_key": "scripted",
+  "passed": true,
+  "result_bytes": 5599,
+  "scenario_id": "research-intelligence-plan",
+  "schema_version": 1,
+  "score": 1.0,
+  "tool_calls": 2,
+  "trace_hash": "eb3f5264b134334460fbc07ba46e68d641af1e81a9c80d8c54fd54eeb45aa6ca",
+  "turns": 3,
+  "usage": {
+    "estimated_cost_usd": null,
+    "input_tokens": null,
+    "output_tokens": null,
+    "source": "none",
+    "total_tokens": null
+  }
+}

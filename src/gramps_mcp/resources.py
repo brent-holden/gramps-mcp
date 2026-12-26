@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -996,6 +997,56 @@ def _register_recent_changes(mcp: MCPServer) -> None:
         return json.dumps(payload, indent=2)
 
 
+def _multi_user_mode(ctx: Context) -> bool:
+    try:
+        state = ctx.request_context.lifespan_context
+    except Exception:
+        return False
+    if not hasattr(state, "get"):
+        return False
+    return str(state.get("identity_mode", "local")) != "local"
+
+
+def _monitoring_disabled_payload() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "monitoring": "disabled",
+        "error": "monitoring_disabled",
+        "reason": (
+            "multi-user background monitoring is disabled; set "
+            "GRAMPS_MCP_MONITOR_SUPERVISOR_ENABLED=true and select the "
+            "monitor toolset"
+        ),
+    }
+
+
+def _supervisor_available(state: Any) -> bool:
+    """Return whether the WS2b supervisor is enabled and healthy."""
+
+    if state is None or not hasattr(state, "get"):
+        return False
+    supervisor = state.get("monitor_supervisor")
+    if supervisor is None:
+        return False
+    return bool(
+        getattr(supervisor, "enabled", False)
+        and getattr(supervisor, "healthy", False)
+    )
+
+
+def _state_context(state: Any) -> Any:
+    """Build a minimal request-like context for static resource handlers.
+
+    The SDK does not inject ``Context`` into a static (non-template) resource,
+    so ``gramps://changes`` reuses the lifespan state directly.  Multi-user
+    identity still comes from the middleware-installed ``ResolvedContext``.
+    """
+
+    return SimpleNamespace(
+        request_context=SimpleNamespace(lifespan_context=state)
+    )
+
+
 def _register_change_resources(
     mcp: MCPServer, *, state: dict[str, Any] | None = None
 ) -> None:
@@ -1009,15 +1060,62 @@ def _register_change_resources(
         mime_type="application/json",
     )
     def changes() -> str:
-        from .monitoring import public_subscription
+        mode = (
+            state.get("identity_mode", "local")
+            if state is not None and hasattr(state, "get")
+            else "local"
+        )
+        if mode != "local":
+            from .identity import (
+                MissingResolvedContextError,
+                current_resolved_context,
+            )
 
-        store = state.get("monitor_store") if state is not None else None
-        items = (
-            [
+            if current_resolved_context() is None:
+                raise MissingResolvedContextError(
+                    "no resolved identity for this request"
+                )
+            if not _supervisor_available(state):
+                return json.dumps(
+                    {
+                        "generated_at": datetime.now(timezone.utc).isoformat(),
+                        **_monitoring_disabled_payload(),
+                        "subscriptions": [],
+                        "count": 0,
+                    },
+                    indent=2,
+                )
+            # WS2b: the caller's own tenant/user store only.  Subscription
+            # IDs from another scope are never resolved here.  Static
+            # resources cannot receive an injected Context, so reuse the
+            # lifespan state; identity still comes from ResolvedContext.
+            from .monitoring import (
+                existing_tenant_monitor_store,
+                public_subscription,
+            )
+
+            store = existing_tenant_monitor_store(_state_context(state))
+            items = [
                 public_subscription(record, store=store)
                 for record in store.list_subscriptions()
+            ] if store is not None else []
+            return json.dumps(
+                {
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "subscriptions": items,
+                    "count": len(items),
+                },
+                indent=2,
+            )
+        from .monitoring import public_subscription
+
+        local_store = state.get("monitor_store") if state is not None else None
+        items = (
+            [
+                public_subscription(record, store=local_store)
+                for record in local_store.list_subscriptions()
             ]
-            if store is not None
+            if local_store is not None
             else []
         )
         return json.dumps(
@@ -1041,6 +1139,42 @@ def _register_change_resources(
     async def _events_payload(
         ctx: Context, subscription_id: str
     ) -> dict[str, Any]:
+        if _multi_user_mode(ctx):
+            # Fail closed when middleware was bypassed; a normally resolved
+            # multi-user request only ever reads its own tenant/user store.
+            from .shared import tenant_paths
+
+            tenant_paths(ctx)
+            if not _supervisor_available(state):
+                payload = _monitoring_disabled_payload()
+                # Do not disclose whether another scope's subscription exists.
+                payload["error"] = "not_found"
+                return payload
+            from .monitoring import (
+                existing_monitor_store,
+                public_subscription,
+            )
+
+            store = await existing_monitor_store(ctx)
+            record = (
+                store.get_subscription(subscription_id)
+                if store is not None
+                else None
+            )
+            if record is None:
+                return {
+                    "error": "not_found",
+                    "subscription_id": subscription_id,
+                }
+            assert store is not None
+            events = store.read_events(subscription_id, limit=50)
+            return {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "subscription": public_subscription(
+                    record, store=store, detail=True
+                ),
+                **events,
+            }
         from .monitoring import ensure_monitor_store, public_subscription
 
         store = await ensure_monitor_store(ctx)

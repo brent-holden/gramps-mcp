@@ -1,0 +1,215 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "Prometheus-compatible store receiving OTLP metrics",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "title": "Gramps MCP Overview",
+  "uid": "gramps-mcp-overview",
+  "description": "Operational view of the Gramps MCP server. OTel metric names are listed in the gramps_mcp.otel_metrics field; panel queries use the Prometheus OTLP translation.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "label": "Metrics store",
+        "current": {}
+      }
+    ]
+  },
+  "gramps_mcp": {
+    "otel_metrics": [
+      "gramps_mcp.tool.calls",
+      "gramps_mcp.tool.duration",
+      "gramps_mcp.http.requests",
+      "gramps_mcp.http.duration",
+      "gramps_mcp.cache.events",
+      "gramps_mcp.privacy.blocks",
+      "gramps_mcp.write.outcomes",
+      "gramps_mcp.background.tasks",
+      "gramps_mcp.background.duration"
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Tool latency (p50 / p95)",
+      "description": "OTel: gramps_mcp.tool.duration (unit s).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum(rate(gramps_mcp_tool_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum(rate(gramps_mcp_tool_duration_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p50"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Errors",
+      "description": "OTel: gramps_mcp.tool.calls and gramps_mcp.http.requests with error outcome/status.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(gramps_mcp_tool_calls_total{mcp_tool_outcome=\"error\"}[5m]))",
+          "legendFormat": "tool errors/s"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(gramps_mcp_http_requests_total{http_response_status_class=\"5xx\"}[5m]))",
+          "legendFormat": "Gramps 5xx/s"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Cache hit ratio",
+      "description": "OTel: gramps_mcp.cache.events (event=hit / all cache events).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(gramps_mcp_cache_events_total{event=\"hit\"}[5m])) / clamp_min(sum(rate(gramps_mcp_cache_events_total{event=~\"hit|miss\"}[5m])), 1)"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Privacy blocks",
+      "description": "OTel: gramps_mcp.privacy.blocks by privacy.mode and privacy.reason.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (privacy_mode, privacy_reason) (rate(gramps_mcp_privacy_blocks_total[5m]))",
+          "legendFormat": "{{privacy_mode}} / {{privacy_reason}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Write outcomes",
+      "description": "OTel: gramps_mcp.write.outcomes by mcp.tool.outcome and write.source.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (mcp_tool_outcome, write_source) (rate(gramps_mcp_write_outcomes_total[5m]))",
+          "legendFormat": "{{mcp_tool_outcome}} / {{write_source}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Background tasks",
+      "description": "OTel: gramps_mcp.background.tasks and gramps_mcp.background.duration.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (background_task, background_outcome) (rate(gramps_mcp_background_tasks_total[5m]))",
+          "legendFormat": "{{background_task}} / {{background_outcome}}"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum(rate(gramps_mcp_background_duration_seconds_bucket[5m])) by (le, background_task))",
+          "legendFormat": "p95 {{background_task}}"
+        }
+      ]
+    }
+  ]
+}

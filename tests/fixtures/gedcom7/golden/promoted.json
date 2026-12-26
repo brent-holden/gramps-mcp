@@ -1,0 +1,243 @@
+{
+  "family": {
+    "attributes": [
+      [
+        "GEDCOM:DATE",
+        "1 JAN 1921"
+      ],
+      [
+        "GEDCOM:TYPE",
+        "exact"
+      ],
+      [
+        "Number of Children",
+        "2"
+      ]
+    ],
+    "events": [
+      {
+        "attributes": [],
+        "date": {
+          "_class": "Date",
+          "calendar": 0,
+          "dateval": [
+            2,
+            1,
+            1921,
+            false
+          ],
+          "modifier": 0,
+          "quality": 0
+        },
+        "identifiers": {
+          "afn": [],
+          "exid": [],
+          "exid_types": [],
+          "gramps_id": null,
+          "refn": [],
+          "rfn": [],
+          "rin": [],
+          "uid": []
+        },
+        "place": "Springfield",
+        "sort_date": null,
+        "type": "Residence"
+      }
+    ]
+  },
+  "person": {
+    "attributes": [
+      [
+        "Creation Date",
+        "2 JAN 2020 03:04:05"
+      ],
+      [
+        "GEDCOM:NOTE",
+        "Synthetic change note"
+      ],
+      [
+        "GEDCOM:TYPE",
+        "exact"
+      ],
+      [
+        "Number of Children",
+        "2"
+      ]
+    ],
+    "change": 1609646706,
+    "created": 1577934245,
+    "events": [
+      {
+        "attributes": [
+          [
+            "Address",
+            "123 Main St, Springfield, IL, USA"
+          ]
+        ],
+        "date": {
+          "_class": "Date",
+          "calendar": 0,
+          "dateval": [
+            1,
+            1,
+            1920,
+            false
+          ],
+          "modifier": 0,
+          "quality": 0
+        },
+        "identifiers": {
+          "afn": [],
+          "exid": [],
+          "exid_types": [],
+          "gramps_id": null,
+          "refn": [],
+          "rfn": [],
+          "rin": [],
+          "uid": []
+        },
+        "place": "Springfield",
+        "sort_date": null,
+        "type": "Residence"
+      },
+      {
+        "attributes": [
+          [
+            "Sort Date",
+            "2 JAN 1900; PHRASE=alternate sort; TIME=12:30:00"
+          ]
+        ],
+        "date": {
+          "_class": "Date",
+          "calendar": 0,
+          "dateval": [
+            1,
+            1,
+            1900,
+            false
+          ],
+          "modifier": 0,
+          "quality": 0
+        },
+        "identifiers": {
+          "afn": [],
+          "exid": [
+            "EVT-1"
+          ],
+          "exid_types": [
+            "https://example.invalid/event"
+          ],
+          "gramps_id": null,
+          "refn": [],
+          "rfn": [],
+          "rin": [],
+          "uid": []
+        },
+        "place": "Boston",
+        "sort_date": {
+          "_class": "Date",
+          "calendar": 0,
+          "dateval": [
+            2,
+            1,
+            1900,
+            false
+          ],
+          "modifier": 0,
+          "quality": 0,
+          "text": "alternate sort 12:30:00"
+        },
+        "type": "Birth"
+      },
+      {
+        "attributes": [],
+        "date": {
+          "_class": "Date",
+          "calendar": 0,
+          "dateval": [
+            1,
+            1,
+            1950,
+            false
+          ],
+          "modifier": 0,
+          "quality": 0
+        },
+        "identifiers": {
+          "afn": [],
+          "exid": [],
+          "exid_types": [],
+          "gramps_id": null,
+          "refn": [],
+          "rfn": [],
+          "rin": [],
+          "uid": []
+        },
+        "place": "Boston",
+        "sort_date": null,
+        "type": "Death"
+      }
+    ],
+    "identifiers": {
+      "afn": [],
+      "exid": [
+        "PERSON-1"
+      ],
+      "exid_types": [
+        "https://example.invalid/person"
+      ],
+      "gramps_id": null,
+      "refn": [],
+      "rfn": [],
+      "rin": [],
+      "uid": []
+    }
+  },
+  "place": {
+    "alt_names": [
+      {
+        "_class": "PlaceName",
+        "lang": "fr",
+        "value": "Boston-FR"
+      },
+      {
+        "_class": "PlaceName",
+        "lang": "es",
+        "value": "Boston-ES"
+      }
+    ],
+    "attributes": [],
+    "identifiers": {
+      "afn": [],
+      "exid": [],
+      "exid_types": [],
+      "gramps_id": null,
+      "refn": [],
+      "rfn": [],
+      "rin": [],
+      "uid": [
+        "PLACE-UID-1",
+        "PLACE-UID-2"
+      ]
+    }
+  },
+  "source": {
+    "attributes": [
+      [
+        "GEDCOM:CALN",
+        "SECOND-456; MEDI=ELECTRONIC; PHRASE=Online database"
+      ],
+      [
+        "GEDCOM:PHRASE",
+        "Synthetic media phrase"
+      ]
+    ],
+    "reporef_list": [
+      {
+        "_class": "RepoRef",
+        "call_number": "ABC-123",
+        "media_type": "Book"
+      }
+    ]
+  }
+}

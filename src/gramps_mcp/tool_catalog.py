@@ -17,6 +17,7 @@ from typing import Any, Iterable, Mapping
 
 from .toolsets import (
     ADMIN_TOOL_NAMES,
+    AUDIT_TOOL_NAMES,
     KNOWN_TOOLSETS,
     LOCAL_WRITE_TOOL_NAMES,
     categories_for,
@@ -401,6 +402,57 @@ TOOL_GUIDANCE: dict[str, ToolGuidance] = {
         ),
         related=("gramps_find_tools", "gramps_get_person_briefing"),
     ),
+    "gramps_suggest_matches": ToolGuidance(
+        use_when="you want duplicate match suggestions with feature evidence; AI is optional and never merges",
+        tags=("duplicates", "matching", "suggestions", "evidence", "learning"),
+        examples=(
+            _ex("Suggest duplicate matches", object_type="person", limit=10),
+            _ex(
+                "Compare two people",
+                object_type="person",
+                left_handle="HANDLE1",
+                right_handle="HANDLE2",
+            ),
+        ),
+        related=("gramps_find_duplicate_people", "gramps_preview_merge"),
+    ),
+    "gramps_research_plan": ToolGuidance(
+        use_when="you want a citation-grounded research plan for one person",
+        tags=("research", "plan", "citations", "evidence", "ai"),
+        examples=(
+            _ex(
+                "Plan research for a person",
+                handle="HANDLE",
+                question="Which records support the birth date?",
+            ),
+        ),
+        related=("gramps_get_person_briefing", "gramps_suggest_research_questions"),
+    ),
+    "gramps_suggest_source_quality": ToolGuidance(
+        use_when="you want source-quality improvements grounded in an existing source",
+        tags=("source", "quality", "citations", "repository", "ai"),
+        examples=(_ex("Review source quality", source_handle="HANDLE"),),
+        related=("gramps_get_source_backed_biography", "gramps_find_uncited_records"),
+    ),
+    "gramps_explain_conflicts": ToolGuidance(
+        use_when="you want conflicting evidence explained without choosing a winner",
+        tags=("conflicts", "evidence", "citations", "proof", "ai"),
+        examples=(_ex("Explain conflicts", handle="HANDLE"),),
+        related=("gramps_find_evidence_conflicts", "gramps_get_proof_summary"),
+    ),
+    "gramps_record_match_feedback": ToolGuidance(
+        use_when="you want to record an explicit accept/reject decision for private local learning",
+        tags=("feedback", "learning", "duplicates", "review", "local"),
+        examples=(
+            _ex(
+                "Reject a false duplicate",
+                left_handle="HANDLE1",
+                right_handle="HANDLE2",
+                decision="reject",
+            ),
+        ),
+        related=("gramps_suggest_matches", "gramps_find_duplicate_people"),
+    ),
     # -- discovery ---------------------------------------------------------
     "gramps_find_tools": ToolGuidance(
         use_when="you do not know which tool fits a goal, including tools disabled in this profile",
@@ -503,6 +555,20 @@ TOOL_GUIDANCE: dict[str, ToolGuidance] = {
         examples=(_ex("Compare a GEDCOM file", file_path="tree.ged"),),
         related=("gramps_compare_trees", "gramps_get_diff_session"),
         avoid_when="you only need to read the tree; this creates a local diff session",
+    ),
+    "gramps_compare_csv": ToolGuidance(
+        use_when="you need to compare a people CSV against the active tree",
+        tags=("compare", "csv", "diff", "import", "review", "spreadsheet"),
+        examples=(_ex("Compare a people CSV", file_path="people.csv"),),
+        related=("gramps_compare_gedcom", "gramps_get_diff_session"),
+        avoid_when="you only need to read the tree; this creates a local diff session",
+    ),
+    "gramps_export_csv": ToolGuidance(
+        use_when="you need a bounded, privacy-filtered people CSV",
+        tags=("export", "csv", "spreadsheet", "privacy", "people"),
+        examples=(_ex("Export people CSV", privacy={"living": "include_all"}),),
+        related=("gramps_export_tree", "gramps_compare_csv"),
+        avoid_when="you need a complete GEDCOM export; CSV is a people/vital-events subset",
     ),
     "gramps_compare_trees": ToolGuidance(
         use_when="you need to compare another configured Gramps tree with the active one",
@@ -1417,6 +1483,13 @@ def enable_hint_for(
 ) -> str:
     if enabled:
         return "Enabled in the current server."
+    if name in AUDIT_TOOL_NAMES:
+        return (
+            "Set GRAMPS_MCP_ENABLE_ADMIN=true and add the 'admin' toolset "
+            "to GRAMPS_MCP_TOOLSETS (or use a profile with admin), then "
+            "restart the server. Runtime access additionally requires the "
+            "collaboration audit:read permission."
+        )
     category_list = tuple(categories)
     if safety == "local_write":
         category = primary_category

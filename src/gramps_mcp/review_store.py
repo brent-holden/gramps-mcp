@@ -10,9 +10,11 @@ import warnings
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Literal
+from typing import Any, Callable, Iterator, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
+
+REVIEW_SCHEMA_VERSION = 1
 
 PROPOSAL_ID_RE = re.compile(r"^prop_[0-9a-f]{16}$")
 MAX_PROPOSAL_BYTES = 4 * 1024 * 1024
@@ -41,6 +43,26 @@ class IntegrityError(ValueError):
 
 class ApplyAttemptError(RuntimeError):
     """An apply attempt was superseded or recovered before it finished."""
+
+
+class CollaborationError(RuntimeError):
+    """Base class for collaboration-store failures."""
+
+
+class RevisionConflictError(CollaborationError):
+    """An optimistic ``expected_revision`` did not match current state."""
+
+    def __init__(
+        self, proposal_id: str, expected_revision: int, actual_revision: int
+    ) -> None:
+        self.proposal_id = proposal_id
+        self.expected_revision = expected_revision
+        self.actual_revision = actual_revision
+        super().__init__(
+            f"Proposal {proposal_id} was modified concurrently: expected "
+            f"revision {expected_revision}, current revision "
+            f"{actual_revision}. Re-read the proposal and retry."
+        )
 
 
 def _now() -> str:
@@ -123,8 +145,13 @@ class HistoryEntry(BaseModel):
 class Proposal(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    schema_version: int = 1
+    schema_version: int = REVIEW_SCHEMA_VERSION
     id: str = Field(pattern=r"^prop_[0-9a-f]{16}$")
+    # Monotonic mutation counter used by the collaboration backend for
+    # optimistic concurrency.  Local JSON stores also increment it, but it is
+    # only included in the integrity hash once it leaves the legacy default
+    # so v1/v2 fixtures keep validating.
+    revision: int = 1
     operation: Literal["create", "update", "merge"]
     status: Literal[
         "pending",
@@ -171,7 +198,7 @@ class Proposal(BaseModel):
         or unsophisticated edits to those fields are detected.
         """
 
-        return {
+        payload = {
             "schema_version": self.schema_version,
             "operation": self.operation,
             "status": self.status,
@@ -195,6 +222,9 @@ class Proposal(BaseModel):
             "apply_history": [entry.model_dump() for entry in self.apply_history],
             "history": [entry.model_dump() for entry in self.history],
         }
+        if self.revision != 1:
+            payload["revision"] = self.revision
+        return payload
 
     def legacy_hash_payload(self) -> dict[str, Any]:
         """Payload covered by v1 hashes (payload corruption detection only)."""
@@ -264,16 +294,19 @@ class ReviewStore:
         self.root = Path(root).expanduser()
 
     def ensure_dir(self) -> None:
-        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.root)
+        confined.mkdir(parents=True, mode=0o700, exist_ok=True)
         if os.name == "nt":  # pragma: no cover - Windows ACLs are authoritative
             return
-        info = os.lstat(self.root)
+        info = os.lstat(confined)
         if not stat.S_ISDIR(info.st_mode):
-            raise ValueError(f"Review path {self.root} is not a directory")
+            raise ValueError(f"Review path {confined} is not a directory")
         mode = stat.S_IMODE(info.st_mode)
         if mode & 0o077:
             try:
-                os.chmod(self.root, 0o700)
+                os.chmod(confined, 0o700)
             except OSError as exc:
                 warnings.warn(
                     f"Review directory {self.root} is accessible by group/other "
@@ -292,12 +325,16 @@ class ReviewStore:
     def path_for(self, proposal_id: str) -> Path:
         if not PROPOSAL_ID_RE.fullmatch(proposal_id):
             raise ValueError("Invalid proposal ID")
-        return self.root / f"{proposal_id}.json"
+        from .identity import confine_tenant_path
+
+        return confine_tenant_path(self.root / f"{proposal_id}.json")
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
         self.ensure_dir()
-        lock_path = self.root / ".lock"
+        from .identity import confine_tenant_path
+
+        lock_path = confine_tenant_path(self.root / ".lock")
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         locked = False
         try:
@@ -345,7 +382,7 @@ class ReviewStore:
             if fd != -1:
                 os.close(fd)
         proposal = Proposal.model_validate(payload)
-        if proposal.schema_version != 1:
+        if proposal.schema_version != REVIEW_SCHEMA_VERSION:
             raise ValueError("Unsupported proposal schema version")
         if path.stem != proposal.id:
             raise ValueError("Proposal ID does not match filename")
@@ -425,17 +462,22 @@ class ReviewStore:
                 )
             )
             current.updated_at = now
+            current.revision += 1
             return self._write(current)
 
     def _write(self, proposal: Proposal) -> Proposal:
         self.ensure_dir()
+        from .identity import confine_tenant_path
+
         path = self.path_for(proposal.id)
         proposal.content_hash = proposal.compute_hash()
         payload = proposal.model_dump(mode="json")
         encoded = json.dumps(payload, indent=2, sort_keys=True).encode()
         if len(encoded) > MAX_PROPOSAL_BYTES:
             raise ValueError("Proposal exceeds the 4 MiB file limit")
-        temporary = self.root / f".{proposal.id}.{secrets.token_hex(4)}.tmp"
+        temporary = confine_tenant_path(
+            self.root / f".{proposal.id}.{secrets.token_hex(4)}.tmp"
+        )
         fd = os.open(
             temporary,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL,
@@ -458,6 +500,7 @@ class ReviewStore:
                 raise ValueError("The review store has reached 10,000 proposals")
             if self.path_for(proposal.id).exists():
                 raise ValueError("Proposal ID already exists")
+            proposal.revision = 1
             return self._write(proposal)
 
     def get(self, proposal_id: str) -> Proposal | None:
@@ -467,15 +510,22 @@ class ReviewStore:
         proposal = self._read_path(path)
         return self._recover_stale(proposal)
 
-    def list_all(self) -> tuple[list[Proposal], list[str]]:
-        if not self.root.is_dir():
+    def list_all(
+        self, *, recover: bool = True
+    ) -> tuple[list[Proposal], list[str]]:
+        from .identity import confine_tenant_path
+
+        confined = confine_tenant_path(self.root)
+        if not confined.is_dir():
             return [], []
         proposals: list[Proposal] = []
         skipped: list[str] = []
-        for path in sorted(self.root.glob("prop_*.json")):
+        for path in sorted(confined.glob("prop_*.json")):
             try:
                 proposal = self._read_path(path)
-                proposals.append(self._recover_stale(proposal))
+                proposals.append(
+                    self._recover_stale(proposal) if recover else proposal
+                )
             except Exception:
                 skipped.append(path.name)
         return proposals, skipped
@@ -486,12 +536,15 @@ class ReviewStore:
         mutator: Callable[[Proposal], None],
         *,
         expected_attempt_id: str | None = None,
+        expected_revision: int | None = None,
     ) -> Proposal:
         """Apply a mutation to freshly read, integrity-checked state.
 
         When ``expected_attempt_id`` is supplied, the update is a
         compare-and-swap on the active apply attempt. A recovered or
         superseded attempt can therefore never overwrite newer state.
+        ``expected_revision`` provides the same optimistic check for the
+        proposal's mutation counter.
         """
 
         with self._locked():
@@ -503,6 +556,13 @@ class ReviewStore:
                 raise IntegrityError(
                     f"Proposal {proposal_id} failed its integrity check"
                 )
+            if (
+                expected_revision is not None
+                and proposal.revision != expected_revision
+            ):
+                raise RevisionConflictError(
+                    proposal_id, expected_revision, proposal.revision
+                )
             if expected_attempt_id is not None and (
                 proposal.status != "applying"
                 or proposal.apply is None
@@ -512,8 +572,25 @@ class ReviewStore:
                     "This apply attempt is no longer active; verify the tree "
                     "before retrying."
                 )
+            before = proposal.model_copy(deep=True)
             mutator(proposal)
+            if proposal.id != proposal_id:
+                raise ValueError("Proposal ID is immutable")
+            if not PROPOSAL_ID_RE.fullmatch(proposal.id):
+                raise ValueError("Invalid proposal ID")
+            for field_name in (
+                "created_by",
+                "created_at",
+                "schema_version",
+            ):
+                if getattr(proposal, field_name) != getattr(
+                    before, field_name
+                ):
+                    raise ValueError(
+                        f"Proposal {field_name} is immutable"
+                    )
             proposal.updated_at = _now()
+            proposal.revision += 1
             return self._write(proposal)
 
     def heartbeat(
@@ -542,3 +619,34 @@ class ReviewStore:
             ).isoformat()
             self._write(proposal)
             return True
+
+@runtime_checkable
+class ReviewBackend(Protocol):
+    """Storage protocol shared by the JSON and collaboration backends.
+
+    ``review.py`` only depends on this surface.  Implementations are bound to
+    one caller (the collaboration adapter) or to the local single-user store,
+    so callers never pass authorization context through this protocol.
+    """
+
+    def create(self, proposal: Proposal) -> Proposal: ...
+
+    def get(self, proposal_id: str) -> Proposal | None: ...
+
+    def list_all(self) -> tuple[list[Proposal], list[str]]: ...
+
+    def update(
+        self,
+        proposal_id: str,
+        mutator: Callable[[Proposal], None],
+        *,
+        expected_attempt_id: str | None = None,
+        expected_revision: int | None = None,
+    ) -> Proposal: ...
+
+    def heartbeat(
+        self,
+        proposal_id: str,
+        attempt_id: str,
+        lease: timedelta = STALE_APPLYING_AFTER,
+    ) -> bool: ...
