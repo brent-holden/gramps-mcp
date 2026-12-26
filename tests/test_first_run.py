@@ -548,6 +548,7 @@ def test_uv_entrypoint_initializes_isolated_home(tmp_path):
             "XDG_DATA_HOME": str(home / "data"),
             "XDG_STATE_HOME": str(home / "state"),
             "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
+            "UV_PROJECT_ENVIRONMENT": str(tmp_path / "uv-project-venv"),
             "RUNNER_TEMP": str(tmp_path),
             "GRAMPS_MCP_CONFIG": str(home / "missing.env"),
             "GRAMPS_PASSWORD": "uv-first-run-secret",
@@ -557,7 +558,6 @@ def test_uv_entrypoint_initializes_isolated_home(tmp_path):
     doctor_cmd = [
         uv,
         "run",
-        "--no-sync",
         "--directory",
         str(ROOT),
         "gramps-mcp-doctor",
@@ -566,7 +566,6 @@ def test_uv_entrypoint_initializes_isolated_home(tmp_path):
     smoke = [
         uv,
         "run",
-        "--no-sync",
         "--directory",
         str(ROOT),
         "python",
@@ -576,7 +575,6 @@ def test_uv_entrypoint_initializes_isolated_home(tmp_path):
         "--",
         uv,
         "run",
-        "--no-sync",
         "--directory",
         str(ROOT),
         "gramps-mcp",
