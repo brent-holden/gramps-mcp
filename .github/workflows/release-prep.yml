@@ -34,6 +34,10 @@ jobs:
       - run: pip install -e '.[dev,docs]'
       - name: Bump version files
         run: python scripts/bump-version.py "$VERSION"
+      - name: Refresh uv lock
+        run: |
+          python -m pip install --quiet uv
+          uv lock
       - name: Regenerate tool manifest and reference docs
         run: python -m gramps_mcp.tool_docs
       - name: Regenerate tool-surface fixtures
@@ -68,6 +72,8 @@ jobs:
           )
           print(f"read={len(read)} write={len(write)}")
           PY
+      - name: Regenerate terminal demos
+        run: python scripts/record-demos.py
       - name: Verify generated tool docs
         run: python -m gramps_mcp.tool_docs --check
       - name: Check packaging metadata
@@ -91,12 +97,14 @@ jobs:
             src/gramps_mcp/__init__.py \
             mcpb/manifest.json \
             Formula/gramps-web-mcp.rb \
+            uv.lock \
             deploy/nomad/gramps-mcp.nomad.hcl \
             deploy/nomad/gramps-mcp.vars.hcl.example \
             src/gramps_mcp/tool_manifest.json \
             docs/tool-catalog.json \
             docs/tool-reference.md \
             docs/client-profiles.md \
+            demos \
             tests/fixtures/read_tools.txt \
             tests/fixtures/write_tools.txt
           if git diff --cached --quiet; then
