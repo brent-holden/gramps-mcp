@@ -7,6 +7,8 @@ this module calls the Gramps API.
 
 from __future__ import annotations
 
+from inspect import cleandoc
+
 import difflib
 import hashlib
 import json
@@ -1011,18 +1013,22 @@ def _tokens(text: str) -> list[str]:
 def compose_description(name: str, base_docstring: str | None) -> str:
     """Append concise usage guidance and one example to a tool description."""
 
-    base = (base_docstring or "").strip()
+    # Python 3.13 dedents docstring literals at compile time while earlier
+    # versions leave the source indentation in ``__doc__``. Normalize each
+    # component so tool descriptions (and generated docs) are identical on
+    # every supported Python version.
+    base = cleandoc(base_docstring or "")
     guidance = TOOL_GUIDANCE.get(name)
     if guidance is None:
         return base
     parts = [base] if base else []
     if guidance.use_when and "use when" not in base.lower():
-        parts.append(f"Use when {guidance.use_when.rstrip('.')}.")
+        parts.append(f"Use when {cleandoc(guidance.use_when).rstrip('.')}.")
     has_example = "example" in base.lower()
     if guidance.examples and not has_example:
         example = guidance.examples[0]
         parts.append(
-            f"Example: {example.title}: "
+            f"Example: {cleandoc(example.title)}: "
             f"{json.dumps(example.arguments, sort_keys=True)}"
         )
     return "\n\n".join(part for part in parts if part)
