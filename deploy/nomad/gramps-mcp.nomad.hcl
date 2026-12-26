@@ -31,7 +31,7 @@ variable "http_port" {
 variable "image" {
   type        = string
   description = "Gramps MCP image. Pin a release in production."
-  default     = "ghcr.io/brent-holden/gramps-web-mcp:0.7.0"
+  default     = "ghcr.io/brent-holden/gramps-web-mcp:0.8.0"
 }
 
 variable "config_volume" {
